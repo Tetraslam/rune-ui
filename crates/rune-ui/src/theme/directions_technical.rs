@@ -411,6 +411,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 590.0, -0.05),
         )
         .idiom(Idiom::new().divider(Divider::None))
+        .tiled()
         .feel(MotionProfile::Studio, ShellStyle::FloatingSidebar, Density::Roomy),
 
         _ => d,

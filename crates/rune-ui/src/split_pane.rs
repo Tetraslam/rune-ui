@@ -9,6 +9,8 @@ use crate::theme::{Paint, SurfaceStyle};
 const HANDLE_W: f32 = 10.0;
 const GRIP_W: f32 = 3.0;
 const GRIP_H: f32 = 40.0;
+/// The gutter round and between tiled panes.
+const TILE_GUTTER: f32 = 10.0;
 
 /// Host-owned split pane state: secondary pane width, bounds, and visibility.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,14 +112,13 @@ impl SplitPane {
                         .a11y_hidden(),
                 );
             } else {
-                handle = handle.child(
-                    el().key("split-grip")
-                        .w(GRIP_W)
-                        .h(GRIP_H)
-                        .radius(GRIP_W / 2.0)
-                        .fill(grip_color)
-                        .a11y_hidden(),
-                );
+                let grip = el().key("split-grip").w(GRIP_W).h(GRIP_H).radius(GRIP_W / 2.0).fill(grip_color).a11y_hidden();
+                // Between tiles the gutter is the divider; its grip waits for the pointer.
+                handle = if p.spec.tiled_panes {
+                    handle.hover_group().child(grip.group_opacity(if dragging { 1.0 } else { 0.0 }, 1.0))
+                } else {
+                    handle.child(grip)
+                };
             }
             handle
         });
@@ -138,19 +139,36 @@ impl SplitPane {
 
     pub fn build(mut self, p: Paint) -> El {
         let show_detail = self.state.open && !(self.collapse_below_compact && p.layout.compact_nav);
-        let primary = col().key("split-primary").grow(1.0).shrink().min_w(0.0).h_full().child(self.primary);
-        let mut root = row().key(self.key).w_full().h_full().min_w(0.0).min_h(0.0).child(primary);
+        // A tiled direction stands each pane off the page as a tile of its own, with the
+        // divider's hit area as the gutter between them.
+        let tiled = p.spec.tiled_panes;
+        let tile = |pane: El| {
+            if tiled {
+                let r = p.m.radii.xl;
+                crate::surface::apply(pane, p, crate::surface::SurfaceLevel::Card, r).clip_rounded(p.round(r))
+            } else {
+                pane
+            }
+        };
+        let primary = tile(col().key("split-primary").grow(1.0).shrink().min_w(0.0).h_full().child(self.primary));
+        let mut root = row().key(self.key).w_full().h_full().min_w(0.0).min_h(0.0);
+        if tiled {
+            root = root.px(TILE_GUTTER).pb(TILE_GUTTER);
+        }
+        root = root.child(primary);
         if show_detail {
             if let Some(div) = self.divider.take() {
                 root = root.child(div(p));
             }
-            let detail = col()
-                .key("split-detail")
-                .w(self.state.width)
-                .min_w(self.state.min)
-                .h_full()
-                .min_h(0.0)
-                .child(self.detail);
+            let detail = tile(
+                col()
+                    .key("split-detail")
+                    .w(self.state.width)
+                    .min_w(self.state.min)
+                    .h_full()
+                    .min_h(0.0)
+                    .child(self.detail),
+            );
             root = root.child(detail);
         }
         root

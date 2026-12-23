@@ -325,7 +325,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Square),
         )
         .ground(Texture::Grain, if dark { 0.16 } else { 0.09 })
-        .field(Texture::Dither, if dark { 0.34 } else { 0.20 })
+        .field(Texture::Dither, if dark { 0.26 } else { 0.18 })
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 
         // Kyoto Animation: light through a window, a pale ground, one sharp reading surface in

@@ -563,6 +563,8 @@ pub struct ThemeSpec {
     pub button_radius: Option<f32>,
     /// Multiplier on hard offset shadows: how far a raised thing stands off the page.
     pub lift: f32,
+    /// Panes stand apart as separate tiles instead of sharing one sheet (Bento).
+    pub tiled_panes: bool,
     pub type_voice: TypeVoice,
     pub idiom: Idiom,
     pub material: Material,
@@ -610,6 +612,7 @@ pub struct ThemeDraft {
     pub continuous_corners: bool,
     pub button_radius: Option<f32>,
     pub lift: f32,
+    pub tiled_panes: bool,
     pub type_voice: TypeVoice,
     pub idiom: Idiom,
     /// `(texture, strength)` printed on the window ground, on panels, and on input surfaces.
@@ -658,6 +661,7 @@ impl ThemeDraft {
             continuous_corners: true,
             button_radius: None,
             lift: 1.0,
+            tiled_panes: false,
             type_voice: TypeVoice::new(),
             idiom: Idiom::new(),
             ground: (Texture::None, 0.0),
@@ -733,6 +737,11 @@ impl ThemeDraft {
 
     pub const fn lift(self, lift: f32) -> Self {
         Self { lift, ..self }
+    }
+
+    /// Split panes stand apart as separate tiles.
+    pub const fn tiled(self) -> Self {
+        Self { tiled_panes: true, ..self }
     }
 
     pub const fn voice(self, voice: TypeVoice) -> Self {
@@ -939,6 +948,7 @@ impl ThemeDraft {
             continuous_corners: self.continuous_corners,
             button_radius: self.button_radius,
             lift: self.lift,
+            tiled_panes: self.tiled_panes,
             type_voice: self.type_voice,
             idiom: self.idiom,
             material,
