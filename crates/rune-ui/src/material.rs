@@ -163,13 +163,14 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
             (0.55 * fine + 0.45 * soft).powf(1.6)
         }
         Texture::Fiber => {
-            let tooth = 0.35 * hash2(px, py).powf(2.0);
-            // Fibres: thin ridges where two slow fields cross their midlines.
-            let a = fbm(x, y, tile, 5, 11);
-            let b = fbm(x * 0.5 + 40.0, y * 2.0, tile, 10, 17);
-            let ridge = 1.0 - ((a - 0.5).abs() * 26.0).min(1.0);
-            let gate = edge(b - 0.56, 0.08);
-            (tooth + ridge * gate * 0.9).min(1.0)
+            let tooth = 0.42 * hash2(px, py).powf(2.0);
+            // Fibres: hair-thin ridges where a slow field crosses its midline, let through only
+            // in short stretches so they read as strands, never as stains.
+            let a = fbm(x, y, tile, 6, 11);
+            let b = fbm(x + 40.0, y * 1.5, tile, 14, 17);
+            let ridge = 1.0 - ((a - 0.5).abs() * 90.0).min(1.0);
+            let gate = edge(b - 0.60, 0.05);
+            (tooth + ridge * gate * 0.75).min(1.0)
         }
         Texture::Laid => {
             let wires = stripe(y, 1.5, 0.5, aa) * 0.55;

@@ -181,38 +181,65 @@ pub fn selected_inks(p: Paint) -> (Color, Color) {
     (p.spec.select_ink, p.spec.select_muted)
 }
 
+/// How long a selection takes to glide from one row to the next: quick enough to hold a key
+/// down, slow enough to see where it went.
+pub fn glide_spring(p: Paint) -> rune::Spring {
+    match p.spec.motion {
+        crate::theme::MotionProfile::Lively => rune::Spring::new(0.16, 0.18),
+        crate::theme::MotionProfile::Dreamy => rune::Spring::new(0.16, 0.0),
+        _ => rune::Spring::new(0.10, 0.0),
+    }
+}
+
+/// Whether this direction moves its selection or cuts to it.
+pub fn glides(p: Paint) -> bool {
+    !p.reduced_motion && p.spec.motion != crate::theme::MotionProfile::Instant
+}
+
 /// Dresses `row` (not yet given its content) as the selected one, in the direction's selection
 /// idiom. Call it before adding children: the shapes it draws go underneath them.
 pub fn selected(row: El, p: Paint, radius: f32) -> El {
+    selected_gliding(row, p, radius, None)
+}
+
+/// [`selected`], with the selection's shapes shared across every row that names the same
+/// `glide` id: when the selection moves, they fly from the old row to the new one instead of
+/// vanishing and reappearing. Directions that cut (and reduced motion) land at once.
+pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> El {
     let s = p.spec;
     let fill = s.select_fill;
     let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
-    match s.idiom.selection {
-        Selection::Wash => p.corner(row, radius).fill(fill),
-        Selection::Invert => p.corner(row, radius.min(s.radii.sm)).fill(fill),
-        Selection::Bar => row
-            .fill(fill)
-            .child(el().key("select-bar").absolute(0.0, 0.0).w(3.0).h_full().fill(s.accent).inert().a11y_hidden()),
+    let shapes: Vec<(&str, El)> = match s.idiom.selection {
+        Selection::Wash => vec![("select-wash", p.corner(under("select-wash"), radius).fill(fill))],
+        Selection::Invert => vec![("select-block", p.corner(under("select-block"), radius.min(s.radii.sm)).fill(fill))],
+        Selection::Bar => vec![
+            ("select-wash", under("select-wash").fill(fill)),
+            ("select-bar", el().key("select-bar").absolute(0.0, 0.0).w(3.0).h_full().fill(s.accent).inert().a11y_hidden()),
+        ],
         Selection::Outline => {
             let bw = s.border_width.max(1.0);
-            let lined = p.corner(row, radius).fill(fill).border(bw, s.border_strong);
-            if s.surface_style == SurfaceStyle::HardOffset {
+            let lined = p.corner(under("select-outline"), radius).fill(fill).border(bw, s.border_strong);
+            let lined = if s.surface_style == SurfaceStyle::HardOffset {
                 lined.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: s.shadow_color, ..Shadow::default() })
             } else {
                 lined
-            }
+            };
+            vec![("select-outline", lined)]
         }
-        Selection::Slab => row
-            .child(under("select-backing").fill(s.shadow_color).slant(LEAN).offset(3.0, 3.0))
-            .child(under("select-slab").fill(fill).slant(LEAN)),
+        Selection::Slab => vec![
+            ("select-backing", under("select-backing").fill(s.shadow_color).slant(LEAN).offset(3.0, 3.0)),
+            ("select-slab", under("select-slab").fill(fill).slant(LEAN)),
+        ],
         Selection::Rules => {
             let hair = p.hair.max(0.5);
-            row.border_sides([hair, 0.0, hair, 0.0], s.border_strong)
+            vec![("select-rules", under("select-rules").border_sides([hair, 0.0, hair, 0.0], s.border_strong))]
         }
-        Selection::Cursor => row.child(
-            el().key("select-cursor").absolute(2.0, 0.0).h_full().center().inert().child(pointer(s.ink)),
-        ),
-        Selection::Marker => row.child(
+        Selection::Cursor => vec![(
+            "select-cursor",
+            el().key("select-cursor").absolute(2.0, 0.0).h_full().center().inert().a11y_hidden().child(pointer(s.ink)),
+        )],
+        Selection::Marker => vec![(
+            "select-stroke",
             el().key("select-stroke")
                 .absolute(2.0, 0.0)
                 .w_full()
@@ -222,17 +249,27 @@ pub fn selected(row: El, p: Paint, radius: f32) -> El {
                 .inert()
                 .a11y_hidden()
                 .child(el().w_full().h_full().radius(3.0).fill(fill).rotate(TILT)),
-        ),
+        )],
         Selection::Gloss => {
             let top = mix_srgb(fill, Color::WHITE, 0.26);
             let bottom = mix_srgb(fill, Color::BLACK, 0.12);
-            p.corner(row, radius)
-                .fill(fill)
-                .gradient(top, bottom)
-                .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.32), inset: true, ..Shadow::default() })
-                .box_shadow(Shadow { y: 1.0, blur: 2.0, color: s.shadow_color.alpha(0.22), ..Shadow::default() })
+            vec![(
+                "select-gel",
+                p.corner(under("select-gel"), radius)
+                    .fill(fill)
+                    .gradient(top, bottom)
+                    .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.32), inset: true, ..Shadow::default() })
+                    .box_shadow(Shadow { y: 1.0, blur: 2.0, color: s.shadow_color.alpha(0.22), ..Shadow::default() }),
+            )]
         }
-    }
+    };
+    let flying = glide.filter(|_| glides(p));
+    shapes.into_iter().fold(row, |row, (part, shape)| {
+        row.child(match flying {
+            Some(id) => shape.matched(format!("{id}-{part}")).matched_in_place().matched_motion(glide_spring(p)),
+            None => shape,
+        })
+    })
 }
 
 /// Lights `row` as the highlighted one in a menu, palette or picker: the direction's selection

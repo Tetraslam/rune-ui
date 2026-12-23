@@ -245,7 +245,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .header(HeaderStyle::Masthead),
         )
         .accent_selection()
-        .ground(Texture::Fiber, if dark { 0.14 } else { 0.11 })
+        .ground(Texture::Fiber, if dark { 0.12 } else { 0.09 })
         .panel(Texture::Grain, 0.06)
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Roomy),
 

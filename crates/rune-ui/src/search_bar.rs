@@ -130,6 +130,7 @@ impl<S: 'static> SearchBar<S> {
             .child(
                 text_input(&self.state.edit, p.row_title())
                     .key(input_key)
+                    .single_line()
                     .label(self.placeholder.clone())
                     .placeholder(self.placeholder, p.faint())
                     .color(p.text())

@@ -1,29 +1,37 @@
 //! # rune-ui
 //!
-//! Personal reusable desktop UI kit on [Rune](https://github.com/anomalyco/rune):
-//! - **43 design-direction themes** (Light & Dark = **86 complete themes**) covering every direction
-//!   in `tetrastack/directions/` — with genuine surface physics ([`SurfaceStyle`]), radii,
-//!   bundled typography ([`fonts`]), and motion profiles ([`MotionProfile`]).
-//! - **Desktop workspace primitives**: [`SplitPane`], [`ListState`] + [`ListRow`] + [`SelectionBar`],
-//!   [`TabBar`], [`SearchBar`], [`TextField`], [`Composer`], [`Badge`], [`AttachmentChip`],
-//!   [`StatusBar`], [`KeyHintBar`], and [`ChordState`] / [`ChordBar`].
-//! - **Core UI & chrome**: [`SettingsShell`] (`AppShell`), [`Button`], [`ConfirmButton`],
-//!   [`CopyButton`], [`Callout`], [`StatusPill`], [`EmptyState`], [`ActionMenu`], [`Picker`],
-//!   [`Segmented`], [`ModalPanel`], [`CommandPalette`], [`ToastHost`]/[`ToastOverlay`],
-//!   [`keycap`]/[`ShortcutRecorder`], [`FactRow`]/[`SecretRow`]/[`OtpRow`], [`DecisionCard`],
-//!   [`PermissionChecklist`], [`StepIndicator`]/[`DropZone`], and [`AboutPane`].
+//! A personal desktop UI kit on [Rune](https://github.com/anomalyco/rune).
+//!
+//! - **43 design directions** in light and dark ([`DirectionTheme`]). Each one sets its own
+//!   typefaces ([`TypeVoice`]), the shapes its states and labels take ([`Idiom`]), what its
+//!   surfaces are printed with ([`material`]), its surface physics ([`SurfaceStyle`]) and how it
+//!   moves ([`MotionProfile`]).
+//! - **One [`Paint`]** that every component draws from: type roles, inks, corners, and the
+//!   direction's [`ornament`]s (section labels, dividers, selection shapes, tags, the window
+//!   backdrop).
+//! - **Workspace components**: [`SettingsShell`] (`AppShell`), [`SplitPane`], [`ListRow`],
+//!   [`TabBar`], [`SearchBar`], [`Composer`], [`Badge`], [`StatusBar`], [`KeyHintBar`], and the
+//!   controls, overlays and settings rows around them.
 //!
 //! ```ignore
-//! use rune_ui::{Density, DirectionTheme, Paint, SettingsRow, SettingsSection, page};
+//! use rune_ui::{DirectionTheme, ListRow, Paint, Tone};
+//!
+//! const THEME: DirectionTheme = DirectionTheme::MuseumArchive;
 //!
 //! fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
-//!     let p = Paint::from_cx_themed(cx, DirectionTheme::BraunFunctionalism, s.dark, Density::Standard);
-//!     let section = SettingsSection::new("startup", "Startup").row(
-//!         SettingsRow::new("login", "Launch at login")
-//!             .switch(s.launch_at_login, |s: &mut State, on| s.launch_at_login = on)
-//!             .build(p),
-//!     );
-//!     page(p, "general", [section.build(p)])
+//!     let p = Paint::from_cx_themed(cx, THEME, s.dark, THEME.recommended_density());
+//!     rune::col()
+//!         .child(p.section_label("Today"))
+//!         .child(
+//!             ListRow::new("row-1", "Ada Lovelace")
+//!                 .secondary("Kernel timings")
+//!                 .tag("Review", Tone::Accent)
+//!                 .selected(true)
+//!                 .glide("cursor")
+//!                 .build(p),
+//!         )
+//!         .child(p.divider())
+//!         .child(rune::text("The new scheduler removes the stall.").font(p.reading()).color(p.text()))
 //! }
 //! ```
 

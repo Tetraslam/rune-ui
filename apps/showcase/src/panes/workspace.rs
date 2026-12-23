@@ -80,9 +80,11 @@ fn build_list_pane(s: &Studio, p: Paint) -> El {
         .key("ws-toolbar")
         .w_full()
         .min_h(48.0)
-        .px(12.0)
-        .py(8.0)
-        .gap(8.0)
+        // The first tab starts on the list's text rail, under the pane title.
+        .pl(p.m.row_px - rune_ui::tabs::STRIP_PAD)
+        .pr(p.m.row_px - 4.0)
+        .py(5.0)
+        .gap(10.0)
         .center_y()
         .justify_between()
         .border_sides([0.0, 0.0, p.hair.max(0.5), 0.0], p.spec.border)
@@ -117,6 +119,7 @@ fn build_list_pane(s: &Studio, p: Paint) -> El {
                 .secondary(item.subject)
                 .trailing(item.time)
                 .tag(item.tag, item.tag_tone)
+                .glide("ws-cursor")
                 .unread(item.unread)
                 .selected(selected)
                 .picked(picked)
@@ -179,9 +182,10 @@ fn build_detail_pane(s: &Studio, p: Paint) -> El {
     let mut content = col()
         .key("ws-detail-body")
         .w_full()
-        .px(18.0)
-        .py(14.0)
-        .gap(12.0)
+        .px(22.0)
+        .pt(16.0)
+        .pb(18.0)
+        .gap(14.0)
         .child(header);
 
     if !item.attachments.is_empty() {
@@ -241,11 +245,13 @@ fn build_detail_pane(s: &Studio, p: Paint) -> El {
 
 fn detail_header(item: &ThreadItem, p: Paint) -> El {
     let tid = item.id.clone();
+    // A quiet toggle: the title is the hero of this pane, not its star.
     let star_btn = Button::new(if item.starred { "Starred" } else { "Star" })
         .key("detail-star")
         .size(ButtonSize::Small)
-        .tone(if item.starred { ButtonTone::Primary } else { ButtonTone::Neutral })
+        .tone(if item.starred { ButtonTone::Neutral } else { ButtonTone::GhostMuted })
         .icon(&icons::STAR)
+        .help(if item.starred { "Remove the star" } else { "Star this thread" })
         .on_press(move |st: &mut Studio| {
             if let Some(t) = st.workspace.threads.iter_mut().find(|x| x.id == tid) {
                 t.starred = !t.starred;
@@ -256,27 +262,22 @@ fn detail_header(item: &ThreadItem, p: Paint) -> El {
     col()
         .key("detail-head")
         .w_full()
-        .gap(6.0)
+        .gap(8.0)
         .child(
             row()
                 .gap(8.0)
                 .center_y()
-                .justify_between()
-                .child(
-                    row()
-                        .gap(6.0)
-                        .center_y()
-                        .child(Badge::new(item.tag).tone(item.tag_tone).build(p))
-                        .child(text(item.time).font(p.tabular(p.meta())).color(p.faint())),
-                )
+                .child(Badge::new(item.tag).tone(item.tag_tone).build(p))
+                .child(rune::el().grow(1.0))
                 .child(star_btn),
         )
-        .child(text(item.subject).font(p.display()).color(p.text()).wrap().w_full())
+        .child(text(p.format_title(item.subject)).font(p.headline()).color(p.text()).wrap().w_full())
         .child(
             row()
-                .gap(6.0)
+                .gap(8.0)
                 .center_y()
-                .child(text(item.sender).font(p.strong()).color(p.text()))
-                .child(text(format!("<{}>", item.handle)).font(p.mono()).color(p.muted()).truncate()),
+                .child(text(item.sender).font(p.strong()).color(p.text()).nowrap())
+                .child(text(item.handle).font(p.mono()).color(p.faint()).truncate().grow(1.0).shrink().min_w(0.0))
+                .child(text(item.time).font(p.tabular(p.meta())).color(p.muted()).nowrap()),
         )
 }

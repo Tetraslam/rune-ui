@@ -153,7 +153,8 @@ impl AttachmentChip {
             .border(p.spec.border_width.max(0.5), p.spec.border)
             .hover_fill(p.k.c.hover)
             .child(icon(&icons::PAPERCLIP, 12.5).color(p.muted()).a11y_hidden())
-            .child(text(self.filename).font(p.tag()).color(p.text()).nowrap());
+            // A filename is content, not a label: it keeps the body face and its own case.
+            .child(text(self.filename).font(p.k.ty.small_medium).color(p.text()).nowrap());
 
         if let Some(sz) = self.size_label {
             chip = chip.child(text(sz).font(p.tabular(p.mono())).color(p.faint()).nowrap());

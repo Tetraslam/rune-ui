@@ -1,6 +1,7 @@
 //! The Settings pane's header `⋯` action menu.
 
 use rune::{Align, El, Side, Tx, icon};
+use rune_ui::theme::Corners as _;
 use rune_ui::{ActionMenu, MenuEntry, MenuItem, Paint, Toast, icons};
 
 use crate::state::{General, PRIMARY, Studio};
@@ -70,11 +71,20 @@ pub fn header_button(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
     let trigger = menu.trigger(
         rune::row()
             .key("general-menu-btn")
+            .label("More settings actions")
             .size(28.0, 28.0)
             .center()
-            .radius(p.m.radii.sm)
+            .rounded_for(p, p.m.radii.sm)
             .hover_fill(p.k.c.hover)
-            .child(icon(&icons::MORE, 16.0).color(p.muted()).a11y_hidden()),
+            .child(
+                // On a filled caption bar or sign band the glyph takes the band's own ink.
+                icon(&icons::MORE, 16.0)
+                    .color(match p.spec.idiom.header {
+                        rune_ui::HeaderStyle::TitleBar | rune_ui::HeaderStyle::Band => p.spec.header_ink,
+                        _ => p.muted(),
+                    })
+                    .a11y_hidden(),
+            ),
     );
     menu.mount(p, "general-menu-btn", layer);
     trigger

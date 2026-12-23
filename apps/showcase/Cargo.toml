@@ -1,6 +1,6 @@
 [package]
 name = "rune-ui-showcase"
-description = "Interactive studio showcasing every rune-ui component, realistic desktop workspace, and all 42 design-direction themes in light and dark."
+description = "Rune UI Studio: every rune-ui component, a workspace mini-app, and a gallery of all 43 directions as live specimens."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

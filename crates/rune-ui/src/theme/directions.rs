@@ -276,50 +276,77 @@ impl DirectionTheme {
 
     pub const fn summary(self) -> &'static str {
         match self {
-            Self::WarmPaper => "Stepped warm ivory paper, ink overlays, one ember signal.",
-            Self::IllustratedSerif => "Sunlit terrace serif & terracotta-sage, twilight lantern dark.",
-            Self::EditorialGrandeur => "Palladium alabaster & obsidian folio, monumental restraint.",
-            Self::EditorialMagazine => "Crisp newsprint grid, bold serif headlines, vermilion markers.",
-            Self::TufteDataInk => "Maximum data, minimum chrome, ivory ET Book typography.",
-            Self::MuseumArchive => "Archival rag paper, specimen tags, botanical slate vitrine.",
-            Self::IlluminatedManuscript => "Vellum parchment, iron-gall ink, rubrication & gold leaf.",
-            Self::UkiyoeWoodblock => "Washi planes, carved sumi key-blocks, bero-ai & beni.",
-            Self::RisographZine => "Two-ink spot overprint: fluorescent rose & riso cobalt.",
-            Self::Scrapbook => "Postcard paper layers, postage-stamp orange & indigo ink.",
-            Self::HandDrawnSketch => "Whiteboard & chalkboard studio with crisp marker accents.",
-            Self::HardwareSpecimen => "Anodized chassis & rack console, phosphor-green clarity.",
-            Self::BraunFunctionalism => "Dieter Rams stone-gray & off-white, one signal orange.",
-            Self::RawText => "Content as design: crisp monospace document, bare chrome.",
-            Self::NativeMaterial => "Terminal-calibrated ANSI palette, medium-native restraint.",
-            Self::Blueprint => "Prussian cyanotype drafting blue & orthographic white lines.",
-            Self::Schematic => "Industrial control-panel charcoal, cream & cadmium yellow.",
-            Self::Fui => "Thin-line telemetry grid, optical ice-cyan & operational amber.",
-            Self::EvangelionNerv => "NERV ops console: stark black, emergency amber & crimson.",
-            Self::ReceiptThermal => "Narrow mono thermal print, carbon ink & dotted rules.",
-            Self::SwissTypographic => "Rigorous flat grid, stark monochrome & Swiss vermilion.",
-            Self::TransitSignage => "Vignelli wayfinding bands, bold sans & route-coded color.",
-            Self::BentoGrid => "Clean modular ceramic tiles, balanced elevation & cobalt.",
-            Self::TitleCard => "Extreme serif/sans contrast, stark black-and-white hard cuts.",
-            Self::KineticMenu => "High-contrast scarlet, black & white with angular energy.",
-            Self::Neobrutalism => "Flat saturated color, 2pt black borders, hard offset shadows.",
-            Self::Bauhaus => "Weimar geometric planes with primary red, blue & yellow.",
-            Self::Constructivism => "Bold poster stock, soot black & revolutionary red wedge.",
-            Self::Memphis => "Sottsass graphic cream, heavy black rules, teal & coral.",
-            Self::AcidGraphics => "Rave-flyer ultraviolet & pitch black with acid lime.",
-            Self::LiveDither => "Deep dormant blue-slate waking into emerald active signal.",
-            Self::Lens => "Soft pastel sky & twilight cobalt with gentle optical bloom.",
-            Self::Painterly => "Watercolor rag backdrop & pigment ochre behind crisp UI.",
-            Self::GrecoFuturism => "Travertine stone, Aegean sky & open classical proportion.",
-            Self::ArtDeco => "San Francisco cream travertine, stepped rules & old bronze.",
-            Self::Solarpunk => "Warm sunlit linen, lush botanical green & sunflower gold.",
-            Self::Skeuomorphism => "Tactile brushed aluminum & leather console, sculpted bevels.",
-            Self::RetroClassicMac => "System 7 platinum chrome, crisp 1pt rules & desktop clarity.",
-            Self::RetroWin95 => "Authentic 95/98 silver bevels, sunken fields & navy active bar.",
-            Self::FrutigerAero => "Airy sky & water glass, glossy cerulean & leaf highlights.",
-            Self::Y2kChrome => "Brushed liquid silver-chrome, ice translucency & electric blue.",
-            Self::GameBoyDmg => "Classic 4-shade olive LCD matrix with crisp 2px pixel borders.",
-            Self::Pico8 => "Fantasy console 16-color midnight navy, peach & pixel grit.",
+            Self::WarmPaper => "Stepped warm paper, ink-overlay states, viridian for what is yours, a dither field where you write.",
+            Self::IllustratedSerif => "A serif page with a sense of place: a sunlit terrace by day, lantern light by night.",
+            Self::EditorialGrandeur => "A didone masthead over unprinted page. Hairlines, small capitals, no ornament.",
+            Self::EditorialMagazine => "A hard grid, heavy serif headlines, condensed kickers in one section colour.",
+            Self::TufteDataInk => "ET Book on its own near-white. Rules instead of boxes, nothing that is not data.",
+            Self::MuseumArchive => "Laid paper, a serif object title, catalogue facts under ruled field labels.",
+            Self::IlluminatedManuscript => "Vellum and iron-gall ink, rubrication for what begins, gold for the frame.",
+            Self::UkiyoeWoodblock => "Flat pigment planes, a sumi key line, a bokashi sky, the title in a cartouche.",
+            Self::RisographZine => "Two spot inks on uncoated stock, the second printed a point out of register.",
+            Self::Scrapbook => "A kraft album page, white clippings, captions in a quick hand, one orange.",
+            Self::HandDrawnSketch => "A whiteboard by day, a chalkboard by night: a marker hand and hachure fills.",
+            Self::HardwareSpecimen => "A documented machine: light type, mono field names, a cell grid, green for live.",
+            Self::BraunFunctionalism => "Off-white and grey, black keys, one signal: orange by day, the ET55's yellow by night.",
+            Self::RawText => "The page is a plain-text document. Markdown is the chrome; links are blue.",
+            Self::NativeMaterial => "An interface made of terminal cells: an ANSI palette and a block cursor.",
+            Self::Blueprint => "White line on Prussian blue, a drafting grid, field names in ruled cells.",
+            Self::Schematic => "Fine linework on charcoal, cream fields, cadmium yellow for what you operate.",
+            Self::Fui => "One dot grid under everything, cold thin structure, amber only for what is operational.",
+            Self::EvangelionNerv => "A restrained ops screen so a warning can take it over: orange structure, heavy mincho.",
+            Self::ReceiptThermal => "A till roll on the counter: one mono measure, dotted rules, inverse print.",
+            Self::SwissTypographic => "A flat white field, one grotesque in two weights, shared axes, red used once.",
+            Self::TransitSignage => "Black sign bands with white lettering; colour only ever identifies a line.",
+            Self::BentoGrid => "A pale ground and white tiles on generous corners, each a self-contained idea.",
+            Self::TitleCard => "Black, white and a heavy mincho set large. The only accent is inversion.",
+            Self::KineticMenu => "A red ground, black shapes, white for what you choose, one family of angles.",
+            Self::Neobrutalism => "Flat colour, a two-point black line, a hard shadow that closes when you press.",
+            Self::Bauhaus => "Colour assigned to zones: a yellow navigation plane, a blue band, red for the active.",
+            Self::Constructivism => "Poster stock, soot black, one red that is the active force, the diagonal kept for titles.",
+            Self::Memphis => "Laminate colours on a stable silhouette, the dense pattern confined to the ground.",
+            Self::AcidGraphics => "Fluorescent yellow-green against violet: a heavy wide headline, mono for the logistics.",
+            Self::LiveDither => "Dark and grainy, with a breathing dither field on the one surface that takes input.",
+            Self::Lens => "Window light on a pale ground: one sharp reading surface in front of soft atmosphere.",
+            Self::Painterly => "Pigment pooling in the ground, a crisp hairlined sheet lying on it.",
+            Self::GrecoFuturism => "Sky and stone: an open ground, pale slabs, inscriptional capitals over a fine rule.",
+            Self::ArtDeco => "A San Francisco lobby: cream stone, old bronze lettering, a double rule for the cornice.",
+            Self::Solarpunk => "Sage linen and leaf green under one warm sun, in a soft old-style with nouveau curves.",
+            Self::Skeuomorphism => "Pinstripes, grouped white cards and a gel bar by day; brushed metal and an amber lamp by night.",
+            Self::RetroClassicMac => "System 7: white windows on a one-point line, a pinstriped title, Chicago.",
+            Self::RetroWin95 => "Grey control surfaces, raised to press and sunken to fill, a solid navy caption.",
+            Self::FrutigerAero => "Sky and water behind glass. Gloss is kept for what you can press.",
+            Self::Y2kChrome => "Brushed silver and lozenge gels by day, a gunmetal player with a green readout by night.",
+            Self::GameBoyDmg => "The DMG's four shades and its cell grid. Selection is a pointing marker.",
+            Self::Pico8 => "Sixteen fixed colours, a red caption bar, flat fills with no rims.",
         }
+    }
+
+    /// The font files this direction sets type in: the core trio plus its own display faces.
+    /// Pass it to `AppSpec::fonts` in place of [`fonts::FONTS`](crate::fonts::FONTS) to bundle
+    /// only what one direction needs.
+    pub fn fonts(self) -> &'static [&'static [u8]] {
+        static CACHE: [OnceLock<Vec<&'static [u8]>>; THEME_COUNT] = [const { OnceLock::new() }; THEME_COUNT];
+        CACHE[self.index()].get_or_init(|| {
+            let voice = self.spec(false).type_voice;
+            let mut files: Vec<&'static [u8]> = crate::fonts::CORE.to_vec();
+            let families = [
+                voice.display_family,
+                voice.body_family,
+                voice.mono_family,
+                voice.label_family,
+                voice.meta_family,
+                voice.reading_family,
+            ];
+            for family in families {
+                for &file in crate::fonts::files(family) {
+                    if !files.contains(&file) {
+                        files.push(file);
+                    }
+                }
+            }
+            files
+        })
     }
 
     /// Cached resolved [`ThemeSpec`] for this direction and appearance.

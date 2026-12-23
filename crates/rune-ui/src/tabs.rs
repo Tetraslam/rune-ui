@@ -7,6 +7,10 @@ use crate::ornament;
 use crate::surface;
 use crate::theme::{Paint, SurfaceStyle, TabStyle};
 
+/// Room round the strip for a leaning slab and a hard offset shadow. A toolbar that wants the
+/// first tab on its text rail pads its leading edge by the rail less this.
+pub const STRIP_PAD: f32 = 3.0;
+
 /// One tab in a [`TabBar`].
 #[derive(Clone, Debug)]
 pub struct TabItem {
@@ -64,7 +68,22 @@ impl TabBar {
             TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket => 14.0,
             _ => 3.0,
         };
-        let mut strip = row().key(self.key).role("tablist").gap(gap).center_y();
+        let strip_key = self.key.clone();
+        // A strip wider than its room scrolls sideways under the wheel, fading at the edge it
+        // runs past, instead of pushing its neighbours out of the toolbar. The padding leaves
+        // room for a slab's lean and a hard shadow inside the scroll clip.
+        let mut strip = row()
+            .key(self.key)
+            .role("tablist")
+            .gap(gap)
+            .center_y()
+            .shrink()
+            .min_w(0.0)
+            .px(STRIP_PAD)
+            .py(STRIP_PAD)
+            .scroll_x()
+            .scroll_x_wheel(true)
+            .scroll_edge_fade(18.0);
 
         for item in self.items {
             let on = item.id == self.active;
@@ -83,12 +102,23 @@ impl TabBar {
             };
             let mut tab = row().key(format!("tab-{}", item.id)).role("tab").h(h).px(px).gap(5.0).center_y();
             let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
+            // The active tab's indicator is one shared shape: it flies to the tab you pick.
+            let glide = |shape: El, part: &str| {
+                if ornament::glides(p) {
+                    shape.matched(format!("{strip_key}-{part}")).matched_in_place().matched_motion(ornament::glide_spring(p))
+                } else {
+                    shape
+                }
+            };
             tab = match (on, style) {
-                (true, TabStyle::Pill) => p.corner(tab, radius).fill(surface::tint(p, 0.11, 0.07)),
-                (true, TabStyle::Underline) => tab.child(
+                (true, TabStyle::Pill) => {
+                    tab.child(glide(p.corner(under("tab-pill"), radius).fill(surface::tint(p, 0.11, 0.07)), "pill"))
+                }
+                (true, TabStyle::Underline) => tab.child(glide(
                     el().key("tab-rule").absolute(0.0, h - 2.0).w_full().h(2.0).fill(spec.accent).inert().a11y_hidden(),
-                ),
-                (true, TabStyle::Invert) => p.corner(tab, radius).fill(spec.primary_fill),
+                    "rule",
+                )),
+                (true, TabStyle::Invert) => tab.child(glide(p.corner(under("tab-block"), radius).fill(spec.primary_fill), "block")),
                 (true, TabStyle::Folder) => {
                     // A raised index tab: lit on top and at the sides, open to the page below.
                     let (light, shade) = (spec.bevel_light, spec.bevel_dark);
@@ -99,26 +129,33 @@ impl TabBar {
                 }
                 (false, TabStyle::Folder) => tab.border_sides([0.0, 0.0, 1.0, 0.0], spec.border_strong),
                 (true, TabStyle::Slab) => tab
-                    .child(under("tab-backing").fill(spec.shadow_color).slant(ornament::LEAN).offset(2.0, 2.0))
-                    .child(under("tab-slab").fill(spec.primary_fill).slant(ornament::LEAN)),
+                    .child(glide(under("tab-backing").fill(spec.shadow_color).slant(ornament::LEAN).offset(2.0, 2.0), "backing"))
+                    .child(glide(under("tab-slab").fill(spec.primary_fill).slant(ornament::LEAN), "slab")),
                 (true, TabStyle::Gloss) => {
                     let fill = spec.select_fill;
-                    p.corner(tab, h / 2.0)
-                        .fill(fill)
-                        .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
-                        .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
-                        .box_shadow(Shadow { y: 1.0, blur: 2.0, color: spec.shadow_color.alpha(0.25), ..Shadow::default() })
+                    tab.child(glide(
+                        p.corner(under("tab-gel"), h / 2.0)
+                            .fill(fill)
+                            .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
+                            .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
+                            .box_shadow(Shadow { y: 1.0, blur: 2.0, color: spec.shadow_color.alpha(0.25), ..Shadow::default() }),
+                        "gel",
+                    ))
                 }
                 (true, TabStyle::Boxed) => {
+                    let hard = spec.surface_style == SurfaceStyle::HardOffset;
                     let boxed = p
-                        .corner(tab, radius)
-                        .fill(if spec.surface_style == SurfaceStyle::HardOffset { spec.primary_fill } else { spec.select_fill })
+                        .corner(under("tab-box"), radius)
+                        .fill(if hard { spec.primary_fill } else { spec.select_fill })
                         .border(spec.border_width.max(1.0), spec.border_strong);
-                    if spec.surface_style == SurfaceStyle::HardOffset {
-                        boxed.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: spec.shadow_color, ..Shadow::default() })
-                    } else {
-                        boxed
-                    }
+                    tab.child(glide(
+                        if hard {
+                            boxed.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: spec.shadow_color, ..Shadow::default() })
+                        } else {
+                            boxed
+                        },
+                        "box",
+                    ))
                 }
                 (false, TabStyle::Gloss) => p.corner(tab, h / 2.0).hover_fill(p.k.c.hover),
                 (false, TabStyle::Pill | TabStyle::Invert | TabStyle::Boxed) => p.corner(tab, radius).hover_fill(p.k.c.hover),

@@ -127,3 +127,76 @@ fn stevens_and_cvd_helpers_behave_consistently() {
     }
     let _ = color::lightness(white);
 }
+
+#[test]
+fn every_direction_bundles_the_faces_it_sets_type_in() {
+    use rune::tok::Family;
+    for theme in DirectionTheme::ALL {
+        let voice = theme.spec(false).type_voice;
+        let files = theme.fonts();
+        for core in crate::fonts::CORE {
+            assert!(files.contains(core), "{}: missing a core face", theme.id());
+        }
+        for family in [voice.display_family, voice.body_family, voice.label_family, voice.meta_family, voice.reading_family, voice.mono_family] {
+            if let Family::Named(name) = family {
+                let needed = crate::fonts::files(family);
+                assert!(!needed.is_empty(), "{}: no font file registered for {name}", theme.id());
+                for file in needed {
+                    assert!(files.contains(file), "{}: {name} is not bundled", theme.id());
+                }
+            }
+        }
+        // Nothing is listed twice, and the whole set stays inside the full registry.
+        for (at, file) in files.iter().enumerate() {
+            assert!(!files[..at].contains(file), "{}: a face is listed twice", theme.id());
+            assert!(crate::fonts::FONTS.contains(file), "{}: a face outside FONTS", theme.id());
+        }
+    }
+}
+
+#[test]
+fn type_roles_keep_their_order_in_every_direction() {
+    for theme in DirectionTheme::ALL {
+        let p = Paint::themed(theme, false, Density::Standard, 2.0);
+        let tag = theme.id();
+        // A headline never sets smaller than a content title, nor a title smaller than a caption.
+        assert!(p.headline().size >= p.display().size, "{tag}: headline under display");
+        assert!(p.display().size >= p.title().size, "{tag}: display under title");
+        assert!(p.title().size >= p.meta().size.min(p.row_title().size), "{tag}: title under body");
+        // Every role has a line that holds its own type.
+        for (role, style) in [
+            ("title", p.title()),
+            ("display", p.display()),
+            ("headline", p.headline()),
+            ("label", p.label()),
+            ("row", p.row_title()),
+            ("description", p.description()),
+            ("meta", p.meta()),
+            ("reading", p.reading()),
+        ] {
+            assert!(style.size >= 9.0, "{tag}: {role} at {} is too small to read", style.size);
+            assert!(style.line_height >= style.size, "{tag}: {role} line {} under its size {}", style.line_height, style.size);
+        }
+        // A pixel face only ever sets on its own grid.
+        let snap = p.spec.type_voice.snap;
+        if snap > 0.0 {
+            for style in [p.title(), p.display(), p.label(), p.row_title(), p.meta(), p.tag()] {
+                assert!((style.size / snap).fract().abs() < 1e-3, "{tag}: {} is off the pixel grid", style.size);
+            }
+        }
+    }
+}
+
+#[test]
+fn corners_follow_the_direction() {
+    let square = Paint::themed(DirectionTheme::RetroWin95, false, Density::Standard, 2.0);
+    assert_eq!(square.round(14.0), 0.0, "a square direction rounds nothing");
+    let soft = Paint::themed(DirectionTheme::BentoGrid, false, Density::Standard, 2.0);
+    assert_eq!(soft.round(14.0), 14.0, "a soft direction keeps a modal's corner");
+    let crisp = Paint::themed(DirectionTheme::HardwareSpecimen, false, Density::Standard, 2.0);
+    assert!(crisp.round(14.0) <= crisp.spec.radii.xl + 2.0, "a crisp direction caps it near its own largest");
+    for theme in DirectionTheme::ALL {
+        let p = Paint::themed(theme, true, Density::Standard, 2.0);
+        assert!(p.round(p.spec.radii.lg) <= p.spec.radii.lg, "{}: rounding never grows a corner", theme.id());
+    }
+}

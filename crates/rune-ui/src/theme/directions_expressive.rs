@@ -249,7 +249,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Diamond),
         )
         .ground(Texture::Terrazzo, if dark { 0.55 } else { 0.85 })
-        .sidebar_fade(0.22)
+        .sidebar_fade(0.14)
         .feel(MotionProfile::Lively, ShellStyle::FloatingPanel, Density::Roomy),
 
         // A rave flyer: fluorescent yellow-green against violet, one heavy wide face for the
@@ -673,7 +673,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body(Family::Sans, 450.0, 620.0)
                 .label(SQUARE, 400.0, 0.9)
                 .label_upper()
-                .label_scale(0.72)
+                .label_scale(0.84)
                 .meta(Family::Mono, false)
                 .scale(0.98),
         )
@@ -715,8 +715,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .divider(Divider::Thick)
                 .marker(Marker::Square),
         )
-        .ground(Texture::Lcd, if dark { 0.30 } else { 0.10 })
-        .panel(Texture::Lcd, if dark { 0.28 } else { 0.08 })
+        .ground(Texture::Lcd, if dark { 0.18 } else { 0.10 })
+        .panel(Texture::Lcd, if dark { 0.16 } else { 0.08 })
         .sidebar_fade(1.0)
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 

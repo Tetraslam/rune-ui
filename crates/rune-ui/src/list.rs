@@ -143,7 +143,9 @@ impl ListSectionHeader {
 fn row_inset(p: Paint) -> (f32, f32) {
     let flush = p.m.radii.md == 0.0
         || matches!(p.spec.idiom.selection, Selection::Bar | Selection::Rules | Selection::Slab | Selection::Cursor);
-    if flush { (0.0, 16.0) } else { (6.0, 10.0) }
+    // Either way the row's content starts on the pane's text rail, under its title.
+    let rail = p.m.row_px;
+    if flush { (0.0, rail) } else { (6.0, (rail - 6.0).max(4.0)) }
 }
 
 /// A desktop list row (mail thread, issue, note, log entry, file) with unread/selected/picked
@@ -162,6 +164,7 @@ pub struct ListRow {
     picked: bool,
     accent: Option<Color>,
     compact: bool,
+    glide: Option<String>,
     on_press: Option<TxHandler>,
     on_double_press: Option<TxHandler>,
 }
@@ -182,6 +185,7 @@ impl ListRow {
             picked: false,
             accent: None,
             compact: false,
+            glide: None,
             on_press: None,
             on_double_press: None,
         }
@@ -244,6 +248,14 @@ impl ListRow {
         self
     }
 
+    /// Shares this row's selection with every row given the same `id` (one per list), so the
+    /// selection glides from row to row as the cursor moves instead of jumping. Directions
+    /// that cut, and reduced motion, still land at once.
+    pub fn glide(mut self, id: impl Into<String>) -> Self {
+        self.glide = Some(id.into());
+        self
+    }
+
     pub fn on_press<M>(mut self, handler: impl IntoPressHandler<M>) -> Self {
         self.on_press = Some(handler.into_tx_handler());
         self
@@ -285,8 +297,10 @@ impl ListRow {
         let has_snippet = self.snippet.as_deref().is_some_and(|s| !s.is_empty()) && !self.compact;
         let mut mid = row().key("mid").grow(1.0).shrink().min_w(0.0).gap(8.0).center_y();
         if let Some(sec) = self.secondary {
+            // The subject is what the reader came for: full ink whenever the row is live, but
+            // only the sender's weight says unread, so two bold columns never compete.
             let mut sec_el = text(sec)
-                .font(if self.unread { p.strong() } else { p.row_title() })
+                .font(p.row_title())
                 .color(if lead { ink } else { muted })
                 .truncate()
                 .shrink()
@@ -305,7 +319,7 @@ impl ListRow {
         let lead_pad = if p.spec.idiom.selection == Selection::Cursor { px + 8.0 } else { px };
         let mut r = row().key(self.key).h(row_h).mx(mx).pl(lead_pad).pr(px).gap(8.0).center_y();
         r = if self.selected {
-            ornament::selected(r, p, radius)
+            ornament::selected_gliding(r, p, radius, self.glide.as_deref())
         } else if self.picked {
             p.corner(r, radius).fill(surface::tint(p, 0.07, 0.045)).hover_fill(p.k.c.hover)
         } else {

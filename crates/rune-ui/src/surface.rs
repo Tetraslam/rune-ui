@@ -321,7 +321,16 @@ pub fn tint(p: Paint, dark: f32, light: f32) -> Color {
 
 pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
     let small = h < MINI_CAP_SMALL;
-    let font = TextStyle { line_height: 12.0, family: p.spec.type_voice.mono_family, ..p.tag() };
+    // A key legend is the mono face, upright, whatever the direction does to its labels.
+    let font = TextStyle {
+        line_height: 12.0,
+        family: p.spec.type_voice.mono_family,
+        size: p.k.ty.small.size,
+        weight: 500.0,
+        italic: false,
+        tracking: 0.0,
+        ..p.k.ty.small_medium
+    };
     let font = if small { TextStyle { size: 10.5, ..font } } else { font };
     let inset = (h * 0.25).floor();
     let cap_radius = if p.m.radii.sm == 0.0 { 0.0 } else { inset.min(p.m.radii.sm) };

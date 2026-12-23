@@ -10,8 +10,14 @@ use rune_ui::{
 
 use crate::state::Studio;
 
-/// A specimen's size: three to a row on the content rail.
-const SPECIMEN: (f32, f32) = (236.0, 140.0);
+/// A specimen's height, and the gap between specimens.
+const SPECIMEN_H: f32 = 140.0;
+const GAP: f32 = 12.0;
+
+/// A specimen's width: three to a row on the content rail, whatever the density.
+fn specimen_w(p: Paint) -> f32 {
+    ((p.m.content_max - 2.0 * GAP) / 3.0).floor()
+}
 
 pub fn view(s: &Studio, p: Paint) -> El {
     let shell_labels: Vec<&str> = ShellStyle::ALL.iter().map(|sh| sh.label()).collect();
@@ -34,7 +40,7 @@ pub fn view(s: &Studio, p: Paint) -> El {
     let dark = p.dark();
 
     for category in DirectionCategory::ALL {
-        let mut grid = row().key(format!("cat-grid-{category:?}")).w_full().gap(12.0).flex_wrap();
+        let mut grid = row().key(format!("cat-grid-{category:?}")).w_full().gap(GAP).flex_wrap();
         let mut count = 0;
         for theme in DirectionTheme::ALL.into_iter().filter(|t| t.category() == category) {
             grid = grid.child(theme_card(theme, theme == s.theme, dark, p));
@@ -61,10 +67,10 @@ pub fn view(s: &Studio, p: Paint) -> El {
 }
 
 /// One direction, drawn in itself.
-fn specimen(theme: DirectionTheme, dark: bool, scale: f32) -> El {
+fn specimen(theme: DirectionTheme, dark: bool, scale: f32, w: f32) -> El {
     let tp = Paint::themed(theme, dark, theme.recommended_density(), scale);
     let spec = tp.spec;
-    let (w, h) = SPECIMEN;
+    let h = SPECIMEN_H;
 
     // A selected row in the direction's own selection idiom, mark and tag.
     let solid = ornament::selection_is_solid(tp);
@@ -129,14 +135,15 @@ fn short_name(theme: DirectionTheme) -> &'static str {
 
 fn theme_card(theme: DirectionTheme, active: bool, dark: bool, p: Paint) -> El {
     let scale = if p.hair > 0.0 { 1.0 / p.hair } else { 1.0 };
-    let (w, _) = SPECIMEN;
+    let inset = if active { 4.0 } else { 0.0 };
+    let w = specimen_w(p);
     let ring = if active { p.spec.accent } else { p.spec.border };
     let frame = el()
         .key("frame")
         .radius(7.0)
         .border(if active { 2.0 } else { p.hair.max(0.5) }, ring)
         .padding(if active { 2.0 } else { 0.0 })
-        .child(specimen(theme, dark, scale));
+        .child(specimen(theme, dark, scale, w - inset));
 
     let mut name = row()
         .key("name-row")
@@ -152,7 +159,7 @@ fn theme_card(theme: DirectionTheme, active: bool, dark: bool, p: Paint) -> El {
         .key(format!("theme-card-{}", theme.id()))
         .role("button")
         .label(format!("Use {}", theme.label()))
-        .w(w + if active { 4.0 } else { 0.0 })
+        .w(w)
         .gap(7.0)
         .pb(8.0)
         .hover_group()

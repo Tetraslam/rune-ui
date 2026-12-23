@@ -74,6 +74,7 @@ impl<S: 'static> TextField<S> {
         let on_submit = self.on_submit.clone();
         let mut input = text_input(&self.value, p.row_title())
             .key(format!("{}-input", self.key))
+            .single_line()
             .label(self.label.clone().unwrap_or_else(|| self.placeholder.clone()))
             .placeholder(self.placeholder, p.faint())
             .color(p.text())
@@ -215,7 +216,7 @@ impl<S: 'static> Composer<S> {
         let on_submit_key = self.on_submit.clone();
         let on_submit_btn = self.on_submit.clone();
 
-        let editor = text_input(&self.state.body, p.row_title())
+        let editor = text_input(&self.state.body, p.reading())
             .key(input_key.clone())
             .label(self.placeholder.clone())
             .wrap()

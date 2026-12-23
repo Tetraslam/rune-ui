@@ -101,6 +101,10 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
                     s.workspace.split.open = true;
                 }
             }
+            // The cursor never leaves the viewport: the row it lands on scrolls into view.
+            if let Some(id) = ids.get(s.workspace.list.selected) {
+                tx.scroll_into_view_in("ws-list-scroll", format!("row-{id}"));
+            }
             return true;
         }
     }
@@ -166,6 +170,17 @@ fn spec() -> AppSpec<Studio> {
                 s.palette.push_step(commands::theme_step(s.theme));
             }),
             ("modal-form", |s| s.open_modal(ModalKind::Form)),
+            // Designed states of the workspace: nothing matches, several rows picked, list alone.
+            ("workspace-empty", |s| {
+                s.workspace.search.open = true;
+                s.workspace.search.edit = rune::TextEdit::new("no such thread");
+            }),
+            ("workspace-picked", |s| {
+                let ids: Vec<String> = s.workspace.threads.iter().map(|t| t.id.clone()).collect();
+                s.workspace.list.handle_click(1, &ids, false, true);
+                s.workspace.list.handle_click(3, &ids, true, false);
+            }),
+            ("workspace-list", |s| s.workspace.split.open = false),
             ("toasts", |s| s.seed_sample_toasts()),
             ("shell-island", |s| {
                 s.shell = ShellStyle::FloatingSidebar;
