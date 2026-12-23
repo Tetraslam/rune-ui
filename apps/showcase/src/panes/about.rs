@@ -1,58 +1,45 @@
-//! About: the app's mark, an inline copy-version button with a checkmark morph, the update
-//! check with this version's notes folded into the same card, and links.
+//! Generic About pane with theme-reactive app mark, version copy, update check, and links.
 
-use anomaly_rune_ui::{AboutLink, AboutPane, Paint, SettingsDisclosure, SettingsRow, Toast};
 use rune::{El, Tx};
-use rune_theme_opencode::icons;
+use rune_ui::{AboutLink, AboutPane, Paint, SettingsDisclosure, SettingsRow, Toast, icons, page};
 
 use crate::state::Studio;
 
-pub fn render(s: &Studio, p: Paint) -> El {
-    let whats_new =
-        SettingsDisclosure::new("whats-new", format!("What's new in {}", s.about.version), s.about.release_notes_open)
-            .icon(&icons::BULLET_LIST)
-            .summary("3 highlights")
-            .on_toggle(|s: &mut Studio| s.about.release_notes_open = !s.about.release_notes_open)
-            .row(
-                SettingsRow::new("note-toasts", "Stacking toasts")
-                    .icon(&icons::NOTIFICATIONS)
-                    .description("Spread out on hover, wait while you read, and offer Undo.")
-                    .build(p),
-            )
-            .row(
-                SettingsRow::new("note-responsive", "Adaptive window")
-                    .icon(&icons::LAYOUT_LEFT)
-                    .description("Below 800 pt the sidebar becomes a top bar. Search jumps to any setting.")
-                    .build(p),
-            )
-            .row(
-                SettingsRow::new("note-palette", "Command palette steps")
-                    .icon(&icons::MAGNIFYING_GLASS_MENU)
-                    .description("Commands can open a second step. Matches highlight at word starts.")
-                    .build(p),
-            )
-            .build(p);
-
-    AboutPane::new("Anomaly Studio", s.about.version.clone())
-        .tagline("The shared Anomaly UI kit, in a working app.")
-        .build_id("2026.12.08")
+pub fn view(s: &Studio, p: Paint) -> El {
+    let about = AboutPane::new("Rune UI Studio", &s.about.version)
+        .tagline("43 design-direction themes & reusable desktop primitives on Rune")
+        .build_id("local-dev")
         .channel(s.general.channel)
+        .copy_version(
+            p,
+            &s.copy_version,
+            |st: &mut Studio| &mut st.copy_version,
+            |st: &mut Studio, tx: &mut Tx| st.toast(Toast::new("Copied version"), tx),
+        )
         .update(s.about.update.clone())
-        .on_update(|s: &mut Studio, tx: &mut Tx| s.update_action(tx))
-        .update_row(whats_new)
-        // The checkmark is the confirmation: no toast on top of it.
-        .copy_version(p, &s.copy_version, |s: &mut Studio| &mut s.copy_version, |_: &mut Studio, _: &mut Tx| {})
-        .link(AboutLink::new(
-            "changelog",
-            &icons::OUTLINE_LIST_CHANGELOG,
-            "Release history",
-            "Every version, newest first.",
-        ))
-        .link(AboutLink::new("docs", &icons::FILE_DOCUMENT, "Documentation", "Components, theming and density."))
-        .link(AboutLink::new("source", &icons::GITHUB, "Source", "github.com/anomalyco/anomaly-rune-ui"))
-        .on_link(|s: &mut Studio, id: &str, tx: &mut Tx| {
-            s.toast(Toast::new(format!("Would open {id}")), tx);
+        .on_update(|st: &mut Studio, tx: &mut Tx| st.update_action(tx))
+        .update_row(
+            SettingsDisclosure::new("whats-new", "What's new in 0.1.0", s.about.release_notes_open)
+                .on_toggle(|st: &mut Studio| st.about.release_notes_open = !st.about.release_notes_open)
+            .row(
+                SettingsRow::new("note-1", "43 direction themes (Light & Dark)")
+                    .description("Complete coverage of tetrastack/directions with distinct surface physics and bundled typography.")
+                    .build(p),
+            )
+            .row(
+                SettingsRow::new("note-2", "Desktop workspace primitives")
+                    .description("SplitPane, ListRow/ListState, TabBar, SearchBar, Composer, Badge, StatusBar, KeyHintBar, ChordBar.")
+                    .build(p),
+            )
+            .build(p),
+        )
+        .link(AboutLink::new("docs", &icons::BOOK, "Documentation", "README.md & component recipes"))
+        .link(AboutLink::new("themes", &icons::PALETTE, "Direction Sources", "~/Programming/tetrastack/directions"))
+        .on_link(|st: &mut Studio, id, tx| {
+            st.toast(Toast::new(format!("Opened {id}")), tx);
         })
-        .copyright("© 2026 Anomaly")
-        .build(p)
+        .copyright("Local personal UI kit · MIT")
+        .build(p);
+
+    page(p, "about", [about])
 }

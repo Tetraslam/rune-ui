@@ -1,0 +1,202 @@
+//! Expandable or persistent toolbar search & filter bar with `/` shortcut hint, clear control,
+//! and optional filter syntax hint strip.
+
+use std::rc::Rc;
+
+use rune::{El, Key, TextEdit, Tx, col, icon, row, text, text_input};
+
+use crate::icons;
+use crate::surface;
+use crate::theme::Paint;
+
+/// Host-owned state for a [`SearchBar`].
+#[derive(Clone, Debug, Default)]
+pub struct SearchBarState {
+    pub open: bool,
+    pub edit: TextEdit,
+}
+
+impl SearchBarState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn query(&self) -> &str {
+        self.edit.text.trim()
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.open || !self.edit.text.is_empty()
+    }
+
+    pub fn open_and_focus(&mut self, input_key: &str, tx: &mut Tx) {
+        self.open = true;
+        tx.focus_when_shown(input_key.to_owned(), false);
+    }
+
+    pub fn clear_and_close(&mut self, tx: &mut Tx) {
+        self.open = false;
+        self.edit = TextEdit::new("");
+        tx.blur();
+    }
+}
+
+type ChangeCb<S> = Rc<dyn Fn(&mut S, &str)>;
+
+/// Toolbar search bar: collapses to a compact trigger pill with `/` hint when idle, expands to
+/// an editable field on click or `/`, clears on Escape, and commits on Enter.
+pub struct SearchBar<S: 'static> {
+    key: String,
+    state: SearchBarState,
+    access: Rc<dyn Fn(&mut S) -> &mut SearchBarState>,
+    placeholder: String,
+    syntax_hint: Option<String>,
+    width: f32,
+    always_open: bool,
+    shortcut_hint: &'static str,
+    on_change: Option<ChangeCb<S>>,
+}
+
+impl<S: 'static> SearchBar<S> {
+    pub fn new(
+        key: impl Into<String>,
+        state: &SearchBarState,
+        access: impl Fn(&mut S) -> &mut SearchBarState + 'static,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            state: state.clone(),
+            access: Rc::new(access),
+            placeholder: "Search…".to_owned(),
+            syntax_hint: None,
+            width: 210.0,
+            always_open: false,
+            shortcut_hint: "/",
+            on_change: None,
+        }
+    }
+
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+        self.placeholder = text.into();
+        self
+    }
+
+    pub fn syntax_hint(mut self, hint: impl Into<String>) -> Self {
+        self.syntax_hint = Some(hint.into());
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub fn always_open(mut self, always: bool) -> Self {
+        self.always_open = always;
+        self
+    }
+
+    pub fn shortcut_hint(mut self, key: &'static str) -> Self {
+        self.shortcut_hint = key;
+        self
+    }
+
+    pub fn on_change(mut self, f: impl Fn(&mut S, &str) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
+        let input_key = format!("{}-input", self.key);
+        let active = self.always_open || self.state.is_active();
+        let access_open = Rc::clone(&self.access);
+        let access_edit = Rc::clone(&self.access);
+        let access_key = Rc::clone(&self.access);
+        let access_clear = Rc::clone(&self.access);
+        let access_change = Rc::clone(&self.access);
+        let on_change_edit = self.on_change.clone();
+        let on_change_esc = self.on_change.clone();
+        let on_change_clear = self.on_change.clone();
+
+        let field = if active {
+            let has_text = !self.state.edit.text.is_empty();
+            let mut input_row = surface::control_field(
+                row().key(self.key.clone()).w(self.width + 20.0).min_w(110.0).shrink().h(30.0).px(9.0).gap(7.0).center_y(),
+                p,
+                p.m.radii.md,
+                true,
+            )
+            .child(icon(&icons::SEARCH, 14.0).color(p.muted()).a11y_hidden())
+            .child(
+                text_input(&self.state.edit, p.row_title())
+                    .key(input_key)
+                    .label(self.placeholder.clone())
+                    .placeholder(self.placeholder, p.faint())
+                    .color(p.text())
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .on_edit(move |s: &mut S| &mut access_edit(s).edit)
+                    .on_input_change(move |s: &mut S, _| {
+                        let q = access_change(s).query().to_owned();
+                        if let Some(ref cb) = on_change_edit {
+                            cb(s, &q);
+                        }
+                    })
+                    .on_input_key(move |s: &mut S, ev, tx| match ev.key {
+                        Key::Escape => {
+                            access_key(s).clear_and_close(tx);
+                            if let Some(ref cb) = on_change_esc {
+                                cb(s, "");
+                            }
+                            true
+                        }
+                        Key::Enter => {
+                            access_key(s).open = false;
+                            tx.blur();
+                            true
+                        }
+                        _ => false,
+                    }),
+            );
+
+            if has_text {
+                input_row = input_row.child(
+                    p.corner(row().key("search-clear").size(20.0, 20.0).center(), p.m.radii.xs)
+                        .hover_fill(p.k.c.hover)
+                        .on_press(move |s: &mut S, tx: &mut Tx| {
+                            access_clear(s).clear_and_close(tx);
+                            if let Some(ref cb) = on_change_clear {
+                                cb(s, "");
+                            }
+                        })
+                        .child(icon(&icons::CLOSE, 11.0).color(p.muted()).a11y_hidden()),
+                );
+            }
+            input_row
+        } else {
+            let focus_key = input_key.clone();
+            surface::control_field(
+                row().key(self.key.clone()).w(self.width).min_w(108.0).shrink().h(30.0).px(9.0).gap(7.0).center_y(),
+                p,
+                p.m.radii.md,
+                false,
+            )
+            .on_press(move |s: &mut S, tx: &mut Tx| {
+                access_open(s).open_and_focus(&focus_key, tx);
+            })
+            .child(icon(&icons::SEARCH, 14.0).color(p.faint()).a11y_hidden())
+            .child(text(self.placeholder).font(p.description()).color(p.faint()).grow(1.0).truncate())
+            .child(surface::mini_caps(p, "search-hint", &[self.shortcut_hint], 18.0))
+        };
+
+        if let Some(hint) = self.syntax_hint.filter(|_| self.state.open && self.state.edit.text.trim().is_empty()) {
+            col()
+                .key("search-wrap")
+                .gap(4.0)
+                .child(field)
+                .child(text(hint).font(p.meta()).color(p.faint()).truncate())
+        } else {
+            field
+        }
+    }
+}

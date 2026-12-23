@@ -1,0 +1,464 @@
+//! Push buttons cut from the active theme's surface physics: studio top-lit squircles,
+//! neobrutalist hard-offset blocks, Win95/Classic Mac 3D bevels, Frutiger Aero glossy pills,
+//! or crisp technical/pixel controls.
+
+use rune::{Color, El, Icon, IntoPressHandler, Shadow, Tx, TxHandler, icon, row, text};
+use rune_headless::format_shortcut;
+use rune_kit::{ButtonMetrics, ControlSize, RollingText};
+
+use crate::color::mix_srgb;
+use crate::motion;
+use crate::surface::RIM;
+use crate::theme::{Paint, SurfaceStyle, ThemeSpec};
+
+pub const DISABLED_ALPHA: f32 = 0.45;
+const ICON_GAP: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ButtonTone {
+    #[default]
+    Neutral,
+    Primary,
+    Ghost,
+    GhostMuted,
+    Danger,
+}
+
+impl ButtonTone {
+    pub const ALL: [ButtonTone; 5] = [Self::Neutral, Self::Primary, Self::Ghost, Self::GhostMuted, Self::Danger];
+
+    pub fn material(self, p: Paint) -> ButtonMaterial {
+        let c = &p.k.c;
+        let s = p.spec;
+        let dark = p.dark();
+        let (white, black) = (Color::WHITE, Color::BLACK);
+        match self {
+            Self::Primary => {
+                let fill = s.primary_fill;
+                let hover = if fill.luminance() > 0.35 {
+                    mix_srgb(fill, black, 0.08)
+                } else {
+                    mix_srgb(fill, white, 0.12)
+                };
+                let pressed = if fill.luminance() > 0.35 {
+                    mix_srgb(fill, black, 0.16)
+                } else {
+                    mix_srgb(fill, black, 0.14)
+                };
+                let rim = match s.surface_style {
+                    SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline => {
+                        Some((s.border_strong, s.border_strong))
+                    }
+                    SurfaceStyle::BevelClassic => Some((s.bevel_light, s.bevel_dark)),
+                    _ => Some((white.alpha(0.24), black.alpha(0.24))),
+                };
+                ButtonMaterial {
+                    fill,
+                    hover,
+                    pressed,
+                    rim,
+                    glint: match s.surface_style {
+                        SurfaceStyle::AquaGloss => Some(white.alpha(0.45)),
+                        SurfaceStyle::StudioLit if !dark => Some(white.alpha(0.14)),
+                        _ => None,
+                    },
+                    contact: Some(s.shadow_color.alpha(if dark { 0.34 } else { 0.16 })),
+                    ink: s.primary_ink,
+                    icon: s.primary_ink,
+                    lit: None,
+                }
+            }
+            Self::Neutral => {
+                let fill = s.bg_control;
+                let hover = if dark {
+                    mix_srgb(fill, white, 0.07)
+                } else {
+                    mix_srgb(fill, black, 0.035)
+                };
+                let pressed = mix_srgb(fill, black, if dark { 0.16 } else { 0.07 });
+                let rim = match s.surface_style {
+                    SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline => {
+                        Some((s.border_strong, s.border_strong))
+                    }
+                    SurfaceStyle::BevelClassic => Some((s.bevel_light, s.bevel_dark)),
+                    SurfaceStyle::TechnicalHairline => Some((s.border_strong, s.border_strong)),
+                    _ => Some(if dark {
+                        (white.alpha(0.14), white.alpha(0.07))
+                    } else {
+                        (black.alpha(0.09), black.alpha(0.16))
+                    }),
+                };
+                ButtonMaterial {
+                    fill,
+                    hover,
+                    pressed,
+                    rim,
+                    glint: (s.surface_style == SurfaceStyle::AquaGloss)
+                        .then_some(white.alpha(if dark { 0.16 } else { 0.55 })),
+                    contact: Some(s.shadow_color.alpha(if dark { 0.30 } else { 0.06 })),
+                    ink: s.ink,
+                    icon: s.ink,
+                    lit: None,
+                }
+            }
+            Self::Danger => {
+                let signal = c.danger.icon;
+                let (strong, quiet) = DANGER_RIM;
+                let (top, bottom) = if dark { (strong, quiet) } else { (quiet, strong) };
+                let ink = if dark { mix_srgb(c.danger.fg, white, DANGER_LIFT) } else { c.danger.fg };
+                ButtonMaterial {
+                    fill: signal.alpha(DANGER_WASH.0),
+                    hover: signal.alpha(wash_step(DANGER_WASH.0, DANGER_WASH.1)),
+                    pressed: signal.alpha(wash_step(DANGER_WASH.0, DANGER_WASH.2)),
+                    rim: Some((signal.alpha(top), signal.alpha(bottom))),
+                    glint: None,
+                    contact: None,
+                    ink,
+                    icon: ink,
+                    lit: None,
+                }
+            }
+            Self::Ghost | Self::GhostMuted => {
+                let muted = self == Self::GhostMuted;
+                ButtonMaterial {
+                    fill: Color::TRANSPARENT,
+                    hover: c.hover,
+                    pressed: c.pressed,
+                    rim: None,
+                    glint: None,
+                    contact: None,
+                    ink: if muted { s.ink_muted } else { s.ink },
+                    icon: if muted { s.ink_muted } else { s.ink },
+                    lit: muted.then_some(s.ink),
+                }
+            }
+        }
+    }
+}
+
+pub const DANGER_WASH: (f32, f32, f32) = (0.12, 0.18, 0.22);
+pub const DANGER_LIFT: f32 = 0.25;
+pub const DANGER_RIM: (f32, f32) = (0.34, 0.20);
+
+fn wash_step(from: f32, to: f32) -> f32 {
+    if from >= 1.0 { 0.0 } else { ((to - from) / (1.0 - from)).clamp(0.0, 1.0) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ButtonMaterial {
+    pub fill: Color,
+    pub hover: Color,
+    pub pressed: Color,
+    pub rim: Option<(Color, Color)>,
+    pub glint: Option<Color>,
+    pub contact: Option<Color>,
+    pub ink: Color,
+    pub icon: Color,
+    pub lit: Option<Color>,
+}
+
+impl ButtonMaterial {
+    pub fn inks(&self) -> [Color; 3] {
+        let lit = self.lit.unwrap_or(self.ink);
+        [self.ink, lit, lit]
+    }
+
+    pub fn seen(&self, ground: Color) -> [Color; 3] {
+        let rest = rune_kit::over(self.fill, ground);
+        [rest, rune_kit::over(self.hover, rest), rune_kit::over(self.pressed, rest)]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ButtonSize {
+    #[default]
+    Regular,
+    Small,
+}
+
+impl ButtonSize {
+    pub const ALL: [ButtonSize; 2] = [Self::Regular, Self::Small];
+
+    pub fn height(self, p: Paint) -> f32 {
+        let table = p.k.metrics.button.unwrap_or_else(|| ButtonMetrics::kit(p.k));
+        match self {
+            Self::Regular => table.get(ControlSize::Large).height,
+            Self::Small => table.get(ControlSize::Regular).height,
+        }
+    }
+
+    pub const fn padding_x(self) -> f32 {
+        match self {
+            Self::Regular => 12.0,
+            Self::Small => 8.0,
+        }
+    }
+
+    pub fn radius(self, p: Paint) -> f32 {
+        match self {
+            Self::Regular => p.m.radii.md,
+            Self::Small => p.m.radii.sm,
+        }
+    }
+
+    fn glyph(self) -> f32 {
+        match self {
+            Self::Regular => 16.0,
+            Self::Small => 14.0,
+        }
+    }
+}
+
+pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El {
+    let m = tone.material(p);
+    let bw = p.spec.border_width.max(RIM);
+    let mut el = p.corner(el, radius).fill(m.fill);
+
+    if p.spec.surface_style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
+        let top = mix_srgb(m.fill, Color::WHITE, if p.dark() { 0.16 } else { 0.28 });
+        let bot = mix_srgb(m.fill, Color::BLACK, if p.dark() { 0.14 } else { 0.06 });
+        el = el.gradient(top, bot);
+    }
+
+    if let Some((top, bottom)) = m.rim {
+        el = el.border_gradient(bw, top, bottom);
+    }
+
+    match p.spec.surface_style {
+        SurfaceStyle::HardOffset if !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted) => {
+            el = el.box_shadow(Shadow { x: 2.5, y: 2.5, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
+        }
+        SurfaceStyle::PixelStep if !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted) => {
+            el = el.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
+        }
+        SurfaceStyle::BevelClassic if !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted) => {
+            el = el
+                .box_shadow(Shadow { x: 1.5, y: 1.5, blur: 0.0, color: p.spec.bevel_light, inset: true, ..Shadow::default() })
+                .box_shadow(Shadow { x: -1.5, y: -1.5, blur: 0.0, color: p.spec.bevel_dark, inset: true, ..Shadow::default() });
+        }
+        _ => {
+            if let Some(color) = m.contact {
+                el = el.box_shadow(Shadow { y: 1.0, blur: 2.0, color, ..Shadow::default() });
+            }
+            if let Some(color) = m.glint {
+                el = el.box_shadow(Shadow { y: 0.5, color, inset: true, ..Shadow::default() });
+            }
+        }
+    }
+
+    if live { p.k.interactive_with(el, m.hover, m.pressed) } else { el }
+}
+
+pub(crate) fn retune_kit(k: &mut rune_kit::Kit, spec: &ThemeSpec) {
+    (k.c.bg_contrast, k.c.text_contrast) = (spec.primary_fill, spec.primary_ink);
+    let input = inner_edges(k.elevation.input());
+    let e = &mut k.elevation;
+    e.button_neutral = inner_edges(&e.button_neutral);
+    e.button_contrast = inner_edges(&e.button_contrast);
+    k.elevation = std::mem::take(&mut k.elevation).with_input(input);
+}
+
+fn tooltip(help: Option<&str>, label: &str, shortcut: Option<&str>) -> Option<String> {
+    let help = help.filter(|h| !h.trim().is_empty());
+    let keys = shortcut.map(format_shortcut).filter(|k| !k.is_empty());
+    match (help, keys) {
+        (Some(help), Some(keys)) => Some(format!("{help}  {keys}")),
+        (None, Some(keys)) if !label.trim().is_empty() => Some(format!("{label}  {keys}")),
+        (None, Some(keys)) => Some(keys),
+        (Some(help), None) => Some(help.to_owned()),
+        (None, None) => None,
+    }
+}
+
+pub fn inner_edges(layers: &[Shadow]) -> Vec<Shadow> {
+    layers
+        .iter()
+        .map(|s| match *s {
+            Shadow { inset: false, blur, x, y, spread, .. } if blur == 0.0 && x == 0.0 => {
+                if spread > 0.0 && y == 0.0 {
+                    Shadow { inset: true, ..*s }
+                } else if spread == 0.0 && y < 0.0 {
+                    Shadow { y: -y, inset: true, ..*s }
+                } else {
+                    *s
+                }
+            }
+            _ => *s,
+        })
+        .collect()
+}
+
+pub struct Button {
+    label: String,
+    said: Option<String>,
+    key: Option<String>,
+    tone: ButtonTone,
+    size: ButtonSize,
+    icon: Option<&'static Icon>,
+    disabled: bool,
+    min_width: Option<f32>,
+    press: Option<TxHandler>,
+    rolling: Option<String>,
+    focusable: bool,
+    help: Option<String>,
+    shortcut: Option<String>,
+}
+
+impl Button {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            said: None,
+            key: None,
+            tone: ButtonTone::Neutral,
+            size: ButtonSize::Regular,
+            icon: None,
+            disabled: false,
+            min_width: None,
+            press: None,
+            rolling: None,
+            focusable: true,
+            help: None,
+            shortcut: None,
+        }
+    }
+
+    pub fn tone(mut self, tone: ButtonTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn icon(mut self, glyph: &'static Icon) -> Self {
+        self.icon = Some(glyph);
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = Some(width);
+        self
+    }
+
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
+    pub fn label(mut self, said: impl Into<String>) -> Self {
+        self.said = Some(said.into());
+        self
+    }
+
+    pub fn rolling(mut self, key: impl Into<String>) -> Self {
+        self.rolling = Some(key.into());
+        self
+    }
+
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
+        self
+    }
+
+    pub fn help(mut self, text: impl Into<String>) -> Self {
+        self.help = Some(text.into());
+        self
+    }
+
+    pub fn shortcut(mut self, keys: impl Into<String>) -> Self {
+        self.shortcut = Some(keys.into());
+        self
+    }
+
+    pub fn on_press<M>(self, handler: impl IntoPressHandler<M>) -> Self {
+        self.on_press_handler(handler.into_tx_handler())
+    }
+
+    pub fn on_press_tx<S: 'static>(self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.on_press_handler(TxHandler::new(f))
+    }
+
+    pub fn on_press_handler(mut self, handler: TxHandler) -> Self {
+        self.press = Some(handler);
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
+        let m = self.tone.material(p);
+        let size = self.size;
+        let font = if self.tone == ButtonTone::GhostMuted { p.row_title() } else { p.strong() };
+        let mut el = row()
+            .h(size.height(p))
+            .px(size.padding_x())
+            .gap(ICON_GAP)
+            .center()
+            .role("button")
+            .label(self.said.unwrap_or_else(|| self.label.clone()));
+        if let Some(key) = self.key {
+            el = el.key(key);
+        }
+        if let Some(tip) = tooltip(self.help.as_deref(), &self.label, self.shortcut.as_deref()) {
+            el = el.help(tip);
+        }
+        if let Some(help) = self.help.filter(|h| !h.trim().is_empty()) {
+            el = el.description(help);
+        }
+        if let Some(keys) = self.shortcut.as_deref().map(format_shortcut).filter(|k| !k.is_empty()) {
+            el = el.shortcut_hint(keys);
+        }
+        if let Some(width) = self.min_width {
+            el = el.min_w(width);
+        }
+        let live = !self.disabled;
+        let lit = m.lit.filter(|_| live);
+        let brighten = |el: El| match lit {
+            Some(ink) => el.group_color(ink),
+            None => el,
+        };
+        if let Some(glyph) = self.icon {
+            el = el.child(brighten(icon(glyph, size.glyph()).key("icon").color(m.icon).a11y_hidden()));
+        }
+        el = match self.rolling {
+            Some(key) => {
+                let label = RollingText::new(key, self.label)
+                    .font(font)
+                    .color(m.ink)
+                    .reduced_motion(p.reduced_motion)
+                    .build(p.k)
+                    .a11y_hidden();
+                let el = if p.reduced_motion { el } else { el.motion(RollingText::SPRING).width_leads() };
+                el.child(brighten(label))
+            }
+            None => el.child(brighten(text(self.label).key("label").font(font).color(m.ink).a11y_hidden())),
+        };
+        if let Some(ink) = lit {
+            el = el.hover_group().press_color(ink);
+        }
+
+        let el = dress(el, p, self.tone, size.radius(p), live);
+        if self.disabled {
+            return el.disabled(true).layer_opacity(DISABLED_ALPHA);
+        }
+        let mut el = if self.focusable {
+            el.focusable(true).keyboard_focus_only().focus_ring(2.0, 0.0, p.k.c.border_focus)
+        } else {
+            el.focusable(false)
+        };
+        if let Some(press) = self.press {
+            el = el.on_press(press);
+        }
+        motion::tactile_press(el, p)
+    }
+}
+
+#[cfg(test)]
+#[path = "button_tests.rs"]
+mod tests;

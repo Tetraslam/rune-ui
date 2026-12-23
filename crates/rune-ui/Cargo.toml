@@ -1,0 +1,21 @@
+[package]
+name = "rune-ui"
+description = "Personal desktop UI kit on Rune: 42 curated design-direction themes (light & dark), workspace shell, split panes, virtualized lists, tabs, composers, command palette, modals, and settings."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rune_ui"
+
+[dependencies]
+rune = { workspace = true }
+rune-headless = { workspace = true }
+rune-kit = { workspace = true }
+
+[dev-dependencies]
+rune = { workspace = true, default-features = true }
+
+[lints]
+workspace = true

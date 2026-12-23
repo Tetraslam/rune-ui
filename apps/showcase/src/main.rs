@@ -1,8 +1,5 @@
-//! Anomaly Studio: a fake Anomaly desktop utility that puts every `anomaly-rune-ui` component
-//! where a real app would. ⌘K (Ctrl+K off macOS) opens Quick Jump from anywhere; ⌘1–⌘6 switch
-//! panes; ⌘\ or ⌘B hides and shows the sidebar; the sidebar's head filters settings inline; the
-//! foot switches appearance and density; the Appearance pane and ⌘K's "Switch shell…" pick the
-//! window's shell (a floating panel, a flush hairline or a floating sidebar island).
+//! Rune UI Studio: interactive desktop showcase of every `rune-ui` component,
+//! realistic split-pane workspace mini-app, and all 43 design-direction themes (Light & Dark).
 
 #![forbid(unsafe_code)]
 
@@ -12,14 +9,11 @@ mod commands;
 mod panes;
 mod state;
 
-use anomaly_rune_ui::{ShellStyle, WINDOW};
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx, WindowOptions};
+use rune_ui::{DirectionTheme, ListKeyAction, ShellStyle, WINDOW, dispatch_list_key, fonts};
 
 use state::{ModalKind, Pane, Studio};
 
-/// Keys nothing focused took: ⌘K toggles Quick Jump, ⌘\ and ⌘B the sidebar, ⇧⌘E exports
-/// settings, and ⌘1–⌘6 switch panes. Escape dismissal for modals and the palette is handled
-/// natively by Rune's `.modal(...)`.
 fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let plain = !ev.mods.shift && !ev.mods.alt;
     if ev.is_command('e') && ev.mods.shift && !ev.mods.alt && s.modal.is_none() {
@@ -29,7 +23,6 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.is_command('k') && plain {
         if s.modal.is_none() {
             s.palette.toggle();
-            // A keyboard-summoned overlay appears and leaves in the frame it's asked for.
             tx.instant();
         }
         return true;
@@ -48,159 +41,145 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.go(pane);
         return true;
     }
+
+    // Two-key `g` chord navigation.
+    if s.workspace.chord.active {
+        if ev.key == Key::Escape {
+            s.workspace.chord.cancel();
+            return true;
+        }
+        if let Some(ch) = s.workspace.chord.consume(ev) {
+            match ch {
+                'w' => s.go(Pane::Workspace),
+                't' => s.go(Pane::Themes),
+                'c' => s.go(Pane::Controls),
+                's' => s.go(Pane::Settings),
+                _ => {}
+            }
+            return true;
+        }
+    }
+
+    // Workspace keyboard shortcuts when not typing in search/modal/palette.
+    if s.pane == Pane::Workspace && s.modal.is_none() && !s.palette.is_open() {
+        let typing = s.workspace.is_typing();
+        if !typing
+            && !ev.mods.cmd
+            && !ev.mods.alt
+            && let Key::Text(t) = &ev.key
+        {
+            match t.as_str() {
+                "/" => {
+                    s.workspace.search.open_and_focus("ws-search-input", tx);
+                    return true;
+                }
+                "v" => {
+                    s.workspace.split.toggle();
+                    return true;
+                }
+                "g" => {
+                    s.workspace.chord.arm();
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(action) = dispatch_list_key(ev, typing) {
+            let vis = s.workspace.visible_indices();
+            let ids: Vec<String> = vis.iter().map(|&i| s.workspace.threads[i].id.clone()).collect();
+            match action {
+                ListKeyAction::Move(d) => s.workspace.list.move_by(d, ids.len()),
+                ListKeyAction::Extend(d) => {
+                    let next = (s.workspace.list.selected as isize + d).clamp(0, ids.len().saturating_sub(1) as isize) as usize;
+                    s.workspace.list.select_range_to(next, &ids);
+                }
+                ListKeyAction::JumpStart => s.workspace.list.jump(0, ids.len()),
+                ListKeyAction::JumpEnd => s.workspace.list.jump(ids.len().saturating_sub(1), ids.len()),
+                ListKeyAction::SelectAll => s.workspace.list.select_all(&ids),
+                ListKeyAction::ClearSelection => s.workspace.list.clear_picked(),
+                ListKeyAction::Open => {
+                    s.workspace.split.open = true;
+                }
+            }
+            return true;
+        }
+    }
     false
-}
-
-/// The General pane with its header menu open from the keyboard, its first command lit.
-fn open_general_menu(s: &mut Studio) {
-    s.go(Pane::General);
-    s.general_menu.open_from_keyboard(&actions::entries());
-}
-
-/// The General pane in `style`, dark or light.
-fn set_shell(s: &mut Studio, style: ShellStyle, dark: bool) {
-    s.go(Pane::General);
-    s.shell = style;
-    s.dark = Some(dark);
-}
-
-/// The General pane with its language picker open and the keyboard's highlight one row down.
-fn open_language_picker(s: &mut Studio) {
-    s.go(Pane::General);
-    let options = panes::general::language_options();
-    s.general.language_picker.open_from_keyboard(&options, Some("en"));
-    s.general.language_picker.select_next(&options);
 }
 
 fn poll(s: &mut Studio, now: f64, tx: &mut Tx) -> bool {
     s.tick(now, tx)
 }
 
+fn scene_theme(s: &mut Studio, theme: DirectionTheme, dark: bool, pane: Pane) {
+    s.set_theme(theme);
+    s.dark = Some(dark);
+    s.go(pane);
+}
+
 fn spec() -> AppSpec<Studio> {
     AppSpec {
         min_size: Some(WINDOW.min),
         scenes: &[
-            ("general", |_| {}),
-            ("dark", |s| s.dark = Some(true)),
-            ("light", |s| s.dark = Some(false)),
-            ("vault", |s| s.set_profile(anomaly_rune_ui::DensityProfile::Vault)),
-            ("workspace", |s| s.set_profile(anomaly_rune_ui::DensityProfile::Workspace)),
-            ("shortcuts", |s| s.go(Pane::Shortcuts)),
-            ("appearance", |s| s.go(Pane::Appearance)),
-            ("appearance-light", |s| {
-                s.go(Pane::Appearance);
-                s.dark = Some(false);
-            }),
-            ("permissions", |s| s.go(Pane::Permissions)),
-            ("permissions-light", |s| {
-                s.go(Pane::Permissions);
-                s.dark = Some(false);
-            }),
-            ("shortcuts-listening", |s| {
-                s.go(Pane::Shortcuts);
-                s.shortcuts.dictation.begin();
-            }),
-            ("shortcuts-light", |s| {
-                s.go(Pane::Shortcuts);
-                s.dark = Some(false);
-            }),
-            ("about-light", |s| {
-                s.go(Pane::About);
-                s.dark = Some(false);
-            }),
-            ("modals-light", |s| {
-                s.go(Pane::Modals);
-                s.dark = Some(false);
-            }),
-            ("palette-light", |s| {
-                s.dark = Some(false);
+            // Dynamic default scene (reads RUNE_THEME / RUNE_DARK / RUNE_PANE env vars!)
+            ("custom", |_| {}),
+            // Broad spread of iconic directions in Light & Dark across Workspace & Controls
+            ("braun-light", |s| scene_theme(s, DirectionTheme::BraunFunctionalism, false, Pane::Workspace)),
+            ("braun-dark", |s| scene_theme(s, DirectionTheme::BraunFunctionalism, true, Pane::Workspace)),
+            ("warm-paper-light", |s| scene_theme(s, DirectionTheme::WarmPaper, false, Pane::Workspace)),
+            ("warm-paper-dark", |s| scene_theme(s, DirectionTheme::WarmPaper, true, Pane::Workspace)),
+            ("neobrutalism-light", |s| scene_theme(s, DirectionTheme::Neobrutalism, false, Pane::Workspace)),
+            ("neobrutalism-dark", |s| scene_theme(s, DirectionTheme::Neobrutalism, true, Pane::Workspace)),
+            ("win95-light", |s| scene_theme(s, DirectionTheme::RetroWin95, false, Pane::Workspace)),
+            ("win95-dark", |s| scene_theme(s, DirectionTheme::RetroWin95, true, Pane::Workspace)),
+            ("classic-mac-light", |s| scene_theme(s, DirectionTheme::RetroClassicMac, false, Pane::Workspace)),
+            ("classic-mac-dark", |s| scene_theme(s, DirectionTheme::RetroClassicMac, true, Pane::Workspace)),
+            ("frutiger-aero-light", |s| scene_theme(s, DirectionTheme::FrutigerAero, false, Pane::Workspace)),
+            ("frutiger-aero-dark", |s| scene_theme(s, DirectionTheme::FrutigerAero, true, Pane::Workspace)),
+            ("evangelion-nerv-dark", |s| scene_theme(s, DirectionTheme::EvangelionNerv, true, Pane::Workspace)),
+            ("evangelion-nerv-light", |s| scene_theme(s, DirectionTheme::EvangelionNerv, false, Pane::Workspace)),
+            ("swiss-light", |s| scene_theme(s, DirectionTheme::SwissTypographic, false, Pane::Workspace)),
+            ("swiss-dark", |s| scene_theme(s, DirectionTheme::SwissTypographic, true, Pane::Workspace)),
+            ("gameboy-light", |s| scene_theme(s, DirectionTheme::GameBoyDmg, false, Pane::Workspace)),
+            ("gameboy-dark", |s| scene_theme(s, DirectionTheme::GameBoyDmg, true, Pane::Workspace)),
+            ("pico8-dark", |s| scene_theme(s, DirectionTheme::Pico8, true, Pane::Workspace)),
+            ("blueprint-dark", |s| scene_theme(s, DirectionTheme::Blueprint, true, Pane::Workspace)),
+            ("ukiyoe-light", |s| scene_theme(s, DirectionTheme::UkiyoeWoodblock, false, Pane::Workspace)),
+            ("ukiyoe-dark", |s| scene_theme(s, DirectionTheme::UkiyoeWoodblock, true, Pane::Workspace)),
+            ("art-deco-light", |s| scene_theme(s, DirectionTheme::ArtDeco, false, Pane::Workspace)),
+            ("art-deco-dark", |s| scene_theme(s, DirectionTheme::ArtDeco, true, Pane::Workspace)),
+            ("lens-light", |s| scene_theme(s, DirectionTheme::Lens, false, Pane::Workspace)),
+            ("lens-dark", |s| scene_theme(s, DirectionTheme::Lens, true, Pane::Workspace)),
+            ("solarpunk-light", |s| scene_theme(s, DirectionTheme::Solarpunk, false, Pane::Workspace)),
+            ("raw-text-light", |s| scene_theme(s, DirectionTheme::RawText, false, Pane::Workspace)),
+            ("kinetic-menu-dark", |s| scene_theme(s, DirectionTheme::KineticMenu, true, Pane::Workspace)),
+            ("editorial-grandeur-light", |s| scene_theme(s, DirectionTheme::EditorialGrandeur, false, Pane::Workspace)),
+            // Component & gallery scenes
+            ("themes-gallery", |s| scene_theme(s, DirectionTheme::BraunFunctionalism, false, Pane::Themes)),
+            ("themes-gallery-dark", |s| scene_theme(s, DirectionTheme::HardwareSpecimen, true, Pane::Themes)),
+            ("controls", |s| scene_theme(s, DirectionTheme::WarmPaper, false, Pane::Controls)),
+            ("controls-dark", |s| scene_theme(s, DirectionTheme::BentoGrid, true, Pane::Controls)),
+            ("settings", |s| scene_theme(s, DirectionTheme::BraunFunctionalism, false, Pane::Settings)),
+            ("shortcuts", |s| scene_theme(s, DirectionTheme::HardwareSpecimen, true, Pane::Shortcuts)),
+            ("palette-themes", |s| {
                 s.palette.open();
+                s.palette.push_step(commands::theme_step(s.theme));
             }),
-            ("confirm-light", |s| {
-                s.dark = Some(false);
-                s.open_modal(ModalKind::Confirm);
-            }),
-            ("form-light", |s| {
-                s.dark = Some(false);
-                s.open_modal(ModalKind::Form);
-            }),
-            ("reference-light", |s| {
-                s.dark = Some(false);
-                s.open_modal(ModalKind::Reference);
-            }),
-            ("toasts-light", |s| {
-                s.dark = Some(false);
-                s.seed_sample_toasts();
-            }),
-            ("modals", |s| s.go(Pane::Modals)),
-            ("about", |s| s.go(Pane::About)),
-            ("palette", |s| s.palette.open()),
-            ("palette-drilldown", |s| {
-                s.palette.open();
-                s.palette.push_step(commands::density_step(s.profile));
-            }),
-            ("confirm", |s| s.open_modal(ModalKind::Confirm)),
-            ("form", |s| s.open_modal(ModalKind::Form)),
-            ("form-error", |s| {
-                s.open_modal(ModalKind::Form);
-                s.form.name = rune::TextEdit::new("");
-                s.form.name_error = Some(panes::modals::NAME_REQUIRED);
-            }),
-            ("form-picker", |s| {
-                s.open_modal(ModalKind::Form);
-                s.form.visibility_picker.open_from_keyboard(&panes::modals::visibility_options(), Some("team"));
-            }),
-            ("menu", open_general_menu),
-            ("menu-light", |s| {
-                s.dark = Some(false);
-                open_general_menu(s);
-            }),
-            ("picker", open_language_picker),
-            ("picker-light", |s| {
-                s.dark = Some(false);
-                open_language_picker(s);
-            }),
-            ("reference", |s| s.open_modal(ModalKind::Reference)),
+            ("modal-form", |s| s.open_modal(ModalKind::Form)),
             ("toasts", |s| s.seed_sample_toasts()),
-            ("disclosure-open", |s| {
-                s.go(Pane::General);
-                s.general.sync_advanced_open = true;
+            ("shell-island", |s| {
+                s.shell = ShellStyle::FloatingSidebar;
+                s.dark = Some(true);
             }),
-            ("sidebar-closed", |s| {
-                s.go(Pane::General);
-                s.sidebar.open = false;
-            }),
-            ("shell-panel", |s| set_shell(s, ShellStyle::FloatingPanel, true)),
-            ("shell-panel-light", |s| set_shell(s, ShellStyle::FloatingPanel, false)),
-            ("shell-hairline", |s| set_shell(s, ShellStyle::FlushHairline, true)),
-            ("shell-hairline-light", |s| set_shell(s, ShellStyle::FlushHairline, false)),
-            ("shell-hairline-closed", |s| {
-                set_shell(s, ShellStyle::FlushHairline, true);
-                s.sidebar.open = false;
-            }),
-            ("shell-island", |s| set_shell(s, ShellStyle::FloatingSidebar, true)),
-            ("shell-island-light", |s| set_shell(s, ShellStyle::FloatingSidebar, false)),
-            ("shell-island-closed", |s| {
-                set_shell(s, ShellStyle::FloatingSidebar, true);
-                s.sidebar.open = false;
-            }),
-            ("palette-shell", |s| {
-                s.palette.open();
-                s.palette.push_step(commands::shell_step(s.shell));
-            }),
-            ("narrow", |s| s.go(Pane::General)),
-            ("compact", |s| s.go(Pane::General)),
         ],
-        fonts: rune_theme_opencode::FONTS,
-        families: rune_theme_opencode::FAMILIES,
+        fonts: fonts::FONTS,
+        families: fonts::FAMILIES,
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Anomaly Studio", WINDOW.size, Studio::default, chrome::view)
+        ..AppSpec::new("Rune UI Studio", WINDOW.size, Studio::default, chrome::view)
     }
 }
 
-/// The window: full-size content with the traffic lights on the pane header's centre line, and
-/// Rune's native Metal backend on macOS.
 fn app() -> App<Studio> {
     native_gpu(
         App::new(spec())
@@ -223,7 +202,5 @@ fn main() {
     app().run();
 }
 
-#[cfg(test)]
-mod shell_tests;
 #[cfg(test)]
 mod tests;

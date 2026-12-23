@@ -1,0 +1,416 @@
+//! Selectable desktop list primitives: [`ListState`] (cursor + multi-select + range selection),
+//! [`ListRow`], [`ListSectionHeader`], and [`SelectionBar`].
+//!
+//! Designed for both regular `col()` lists and Rune's `.virtual_rows(...)` virtualized lists.
+
+use std::collections::BTreeSet;
+
+use rune::{Color, El, IntoPressHandler, Tx, TxHandler, el, icon, row, text};
+
+use crate::color::mix_srgb;
+use crate::icons;
+use crate::surface;
+use crate::theme::{Paint, SurfaceStyle};
+
+/// Selection and cursor state for a keyboard-navigable, multi-selectable list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListState {
+    pub selected: usize,
+    pub picked: BTreeSet<String>,
+    pub anchor: Option<usize>,
+}
+
+impl ListState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn move_by(&mut self, delta: isize, len: usize) {
+        if len == 0 {
+            self.selected = 0;
+            return;
+        }
+        let next = (self.selected as isize + delta).clamp(0, (len - 1) as isize) as usize;
+        self.selected = next;
+    }
+
+    pub fn jump(&mut self, index: usize, len: usize) {
+        self.selected = if len == 0 { 0 } else { index.min(len - 1) };
+    }
+
+    pub fn is_picked(&self, id: &str) -> bool {
+        self.picked.contains(id)
+    }
+
+    pub fn picked_count(&self) -> usize {
+        self.picked.len()
+    }
+
+    pub fn has_picked(&self) -> bool {
+        !self.picked.is_empty()
+    }
+
+    pub fn clear_picked(&mut self) {
+        self.picked.clear();
+        self.anchor = None;
+    }
+
+    pub fn toggle_pick(&mut self, index: usize, id: &str) {
+        if !self.picked.remove(id) {
+            self.picked.insert(id.to_owned());
+        }
+        self.anchor = Some(index);
+        self.selected = index;
+    }
+
+    pub fn select_range_to(&mut self, index: usize, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let to = index.min(ids.len() - 1);
+        let from = self.anchor.unwrap_or(self.selected).min(ids.len() - 1);
+        let (lo, hi) = if from <= to { (from, to) } else { (to, from) };
+        for id in &ids[lo..=hi] {
+            self.picked.insert(id.clone());
+        }
+        self.selected = to;
+    }
+
+    pub fn select_all(&mut self, ids: &[String]) {
+        self.picked.extend(ids.iter().cloned());
+    }
+
+    /// Click handler helper: handles plain click, Shift+click range select, and Cmd/Ctrl+click toggle.
+    pub fn handle_click(&mut self, index: usize, ids: &[String], shift: bool, toggle_mod: bool) {
+        let Some(id) = ids.get(index) else {
+            return;
+        };
+        if shift {
+            self.select_range_to(index, ids);
+        } else if toggle_mod {
+            self.toggle_pick(index, id);
+        } else {
+            self.clear_picked();
+            self.anchor = Some(index);
+            self.selected = index;
+        }
+    }
+}
+
+/// Section or day-bucket header inside a list (`"Today"`, `"Yesterday"`, `"Active"`).
+pub struct ListSectionHeader {
+    key: String,
+    title: String,
+    trailing: Option<String>,
+    first: bool,
+}
+
+impl ListSectionHeader {
+    pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { key: key.into(), title: title.into(), trailing: None, first: false }
+    }
+
+    pub fn trailing(mut self, copy: impl Into<String>) -> Self {
+        self.trailing = Some(copy.into());
+        self
+    }
+
+    pub fn first(mut self, first: bool) -> Self {
+        self.first = first;
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
+        let label = p.format_label(&self.title);
+        let font = if p.spec.type_voice.italic_meta {
+            p.serif_italic(13.5, 18.0)
+        } else {
+            p.label()
+        };
+        let mut r = row()
+            .key(self.key)
+            .w_full()
+            .h(if self.first { 28.0 } else { 36.0 })
+            .px(p.m.row_px)
+            .pb(4.0)
+            .items_end()
+            .justify_between()
+            .child(text(label).font(font).color(p.muted()));
+        if let Some(t) = self.trailing {
+            r = r.child(text(t).font(p.tabular(p.meta())).color(p.faint()));
+        }
+        r
+    }
+}
+
+/// A desktop list row (mail thread, issue, note, log entry, file) with unread/selected/picked
+/// states, leading mark, primary/secondary copy, metadata slot, and right-aligned timestamp.
+pub struct ListRow {
+    key: String,
+    primary: String,
+    secondary: Option<String>,
+    snippet: Option<String>,
+    trailing: Option<String>,
+    badge: Option<El>,
+    leading: Option<El>,
+    unread: bool,
+    selected: bool,
+    picked: bool,
+    accent: Option<Color>,
+    compact: bool,
+    on_press: Option<TxHandler>,
+    on_double_press: Option<TxHandler>,
+}
+
+impl ListRow {
+    pub fn new(key: impl Into<String>, primary: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            primary: primary.into(),
+            secondary: None,
+            snippet: None,
+            trailing: None,
+            badge: None,
+            leading: None,
+            unread: false,
+            selected: false,
+            picked: false,
+            accent: None,
+            compact: false,
+            on_press: None,
+            on_double_press: None,
+        }
+    }
+
+    pub fn secondary(mut self, copy: impl Into<String>) -> Self {
+        self.secondary = Some(copy.into());
+        self
+    }
+
+    pub fn snippet(mut self, copy: impl Into<String>) -> Self {
+        self.snippet = Some(copy.into());
+        self
+    }
+
+    pub fn trailing(mut self, copy: impl Into<String>) -> Self {
+        self.trailing = Some(copy.into());
+        self
+    }
+
+    pub fn badge(mut self, el: El) -> Self {
+        self.badge = Some(el);
+        self
+    }
+
+    pub fn leading(mut self, el: El) -> Self {
+        self.leading = Some(el);
+        self
+    }
+
+    pub fn unread(mut self, unread: bool) -> Self {
+        self.unread = unread;
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn picked(mut self, picked: bool) -> Self {
+        self.picked = picked;
+        self
+    }
+
+    pub fn accent(mut self, color: Color) -> Self {
+        self.accent = Some(color);
+        self
+    }
+
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+
+    pub fn on_press<M>(mut self, handler: impl IntoPressHandler<M>) -> Self {
+        self.on_press = Some(handler.into_tx_handler());
+        self
+    }
+
+    pub fn on_double_press<M>(mut self, handler: impl IntoPressHandler<M>) -> Self {
+        self.on_double_press = Some(handler.into_tx_handler());
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
+        let accent = self.accent.unwrap_or(p.spec.accent);
+        let row_h = if self.compact { p.m.row_h_compact + 8.0 } else { p.m.row_h - 6.0 };
+        let radius = p.m.radii.md;
+
+        let mark = if let Some(custom) = self.leading {
+            custom
+        } else if self.picked {
+            icon(&icons::CHECK, 12.0).color(accent).a11y_hidden()
+        } else if self.unread {
+            let r = if p.spec.surface_style == SurfaceStyle::PixelStep { 0.0 } else { 3.5 };
+            el().size(7.0, 7.0).radius(r).fill(accent).a11y_hidden()
+        } else {
+            let r = if p.spec.surface_style == SurfaceStyle::PixelStep { 0.0 } else { 2.5 };
+            el().size(5.0, 5.0).radius(r).ml(1.0).fill(p.faint().alpha(0.45)).a11y_hidden()
+        };
+
+        let fill = if self.selected {
+            match p.spec.surface_style {
+                SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {
+                    mix_srgb(p.spec.bg_card, accent, if p.dark() { 0.28 } else { 0.22 })
+                }
+                _ => mix_srgb(p.spec.bg_panel, accent, if p.dark() { 0.16 } else { 0.11 }),
+            }
+        } else if self.picked {
+            mix_srgb(p.spec.bg_panel, accent, if p.dark() { 0.10 } else { 0.07 })
+        } else {
+            Color::TRANSPARENT
+        };
+
+        let primary_color = if self.unread || self.selected || self.picked { p.text() } else { p.muted() };
+        let primary_font = if self.unread || self.selected { p.strong() } else { p.row_title() };
+
+        let has_snippet = self.snippet.as_deref().is_some_and(|s| !s.is_empty()) && !self.compact;
+        let mut mid = row().key("mid").grow(1.0).shrink().min_w(0.0).gap(8.0).center_y();
+        if let Some(sec) = self.secondary {
+            let sec_color = if self.unread || self.selected { p.text() } else { p.muted() };
+            let sec_font = if self.unread { p.strong() } else { p.row_title() };
+            let mut sec_el = text(sec).font(sec_font).color(sec_color).truncate().shrink().min_w(0.0);
+            if !has_snippet {
+                sec_el = sec_el.grow(1.0);
+            }
+            mid = mid.child(sec_el);
+        }
+        if let Some(snip) = self.snippet.filter(|_| has_snippet) {
+            mid = mid.child(text(snip).font(p.description()).color(p.faint()).truncate().grow(1.0).shrink().min_w(0.0));
+        }
+
+        let sender_w = if self.compact { 104.0 } else { 136.0 };
+        let mut r = p
+            .corner(
+                row()
+                    .key(self.key)
+                    .h(row_h)
+                    .mx(6.0)
+                    .px(10.0)
+                    .gap(8.0)
+                    .center_y(),
+                radius,
+            )
+            .fill(fill)
+            .hover_fill(p.k.c.hover)
+            .child(row().w(16.0).center_y().child(mark))
+            .child(row().w(sender_w).shrink().child(text(self.primary).font(primary_font).color(primary_color).truncate()))
+            .child(mid);
+
+        if self.selected && matches!(p.spec.surface_style, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::TechnicalHairline) {
+            r = r.border(p.spec.border_width.max(1.0), p.spec.border_strong);
+        }
+
+        if let Some(badge) = self.badge {
+            r = r.child(badge);
+        }
+        if let Some(trail) = self.trailing {
+            r = r.child(
+                row()
+                    .min_w(44.0)
+                    .justify_end()
+                    .child(text(trail).font(p.tabular(p.meta())).color(if self.unread { p.muted() } else { p.faint() })),
+            );
+        }
+        if let Some(press) = self.on_press {
+            r = r.on_press(press);
+        }
+        if let Some(dbl) = self.on_double_press {
+            r = r.on_double_press(dbl);
+        }
+        r
+    }
+}
+
+/// Bulk action bar shown in place of filter tabs while rows are multi-selected.
+pub struct SelectionBar {
+    key: String,
+    count: usize,
+    actions: Vec<El>,
+    on_clear: Option<TxHandler>,
+}
+
+impl SelectionBar {
+    pub fn new(key: impl Into<String>, count: usize) -> Self {
+        Self { key: key.into(), count, actions: Vec::new(), on_clear: None }
+    }
+
+    pub fn action(mut self, el: El) -> Self {
+        self.actions.push(el);
+        self
+    }
+
+    pub fn on_clear<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
+        self.on_clear = Some(TxHandler::new(move |s: &mut S, _: &mut Tx| f(s)));
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
+        let mut bar = row()
+            .key(self.key)
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(format!("{} selected", self.count))
+                    .font(p.tabular(p.strong()))
+                    .color(p.accent())
+                    .nowrap(),
+            )
+            .children(self.actions);
+        if let Some(clear) = self.on_clear {
+            let btn = p
+                .corner(row().key("clear-selection").h(26.0).px(8.0).gap(6.0).center_y(), p.m.radii.sm)
+                .hover_fill(p.k.c.hover)
+                .on_press(clear)
+                .child(text("Clear").font(p.description()).color(p.muted()))
+                .child(surface::mini_caps(p, "esc-cap", &["Esc"], 16.0));
+            bar = bar.child(btn);
+        }
+        bar
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{Density, DirectionTheme, Paint};
+
+    #[test]
+    fn list_state_navigates_and_multi_selects() {
+        let ids: Vec<String> = (0..5).map(|i| format!("id-{i}")).collect();
+        let mut s = ListState::new();
+        s.move_by(1, ids.len());
+        assert_eq!(s.selected, 1);
+        s.handle_click(1, &ids, false, true);
+        assert_eq!(s.picked_count(), 1);
+        s.handle_click(3, &ids, true, false);
+        assert_eq!(s.picked_count(), 3);
+        s.clear_picked();
+        assert!(!s.has_picked());
+    }
+
+    #[test]
+    fn list_row_builds_across_themes() {
+        for theme in [DirectionTheme::WarmPaper, DirectionTheme::GameBoyDmg, DirectionTheme::EvangelionNerv] {
+            let p = Paint::themed(theme, true, Density::Standard, 2.0);
+            let _ = ListRow::new("r1", "Ada Lovelace")
+                .secondary("Analytical Engine notes")
+                .snippet("Attached the Bernoulli table draft")
+                .trailing("14:20")
+                .unread(true)
+                .selected(true)
+                .build(p);
+        }
+    }
+}

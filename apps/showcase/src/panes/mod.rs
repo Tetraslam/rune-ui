@@ -1,25 +1,27 @@
-//! One module per pane. Each renders its page of sections; menus mount on `layer`.
+//! All showcase panes: Workspace mini-app, 43-direction Themes gallery, Controls,
+//! Settings, Shortcuts, Modals, and About.
 
-mod about;
-mod appearance;
+pub mod about;
+pub mod controls;
 pub mod general;
 pub mod modals;
-mod permissions;
-mod shortcuts;
+pub mod shortcuts;
+pub mod themes;
+pub mod workspace;
 
-use anomaly_rune_ui::Paint;
 use rune::El;
+use rune_ui::Paint;
 
 use crate::state::{Pane, Studio};
 
 pub fn body(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
     match s.pane {
-        Pane::General => general::render(s, p, layer),
-        Pane::Shortcuts => shortcuts::render(s, p),
-        Pane::Appearance => appearance::render(s, p),
-        Pane::Permissions => permissions::render(s, p),
-        Pane::Modals => modals::render(s, p),
-        Pane::About => about::render(s, p),
+        Pane::Workspace => workspace::view(s, p),
+        Pane::Themes => themes::view(s, p),
+        Pane::Controls => controls::view(s, p),
+        Pane::Settings => general::view(s, p, layer),
+        Pane::Shortcuts => shortcuts::view(s, p),
+        Pane::Modals => modals::view(s, p),
+        Pane::About => about::view(s, p),
     }
-    .key(format!("pane-{}", s.pane.key()))
 }

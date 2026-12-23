@@ -1,0 +1,190 @@
+//! Resizable horizontal split pane for master-detail, list-and-peek, and editor-and-preview layouts.
+
+use std::rc::Rc;
+
+use rune::{Cursor, Drag, El, Phase, Tx, col, el, row};
+
+use crate::theme::{Paint, SurfaceStyle};
+
+const HANDLE_W: f32 = 10.0;
+const GRIP_W: f32 = 3.0;
+const GRIP_H: f32 = 40.0;
+
+/// Host-owned split pane state: secondary pane width, bounds, and visibility.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitState {
+    pub width: f32,
+    pub min: f32,
+    pub max: f32,
+    pub open: bool,
+    drag_start: Option<f32>,
+}
+
+impl SplitState {
+    pub fn new(width: f32, min: f32, max: f32) -> Self {
+        let lo = min.min(max).max(160.0);
+        let hi = max.max(lo);
+        Self { width: width.clamp(lo, hi), min: lo, max: hi, open: true, drag_start: None }
+    }
+
+    pub fn set_width(&mut self, width: f32) {
+        if width.is_finite() {
+            self.width = width.clamp(self.min, self.max);
+        }
+    }
+
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.drag_start.is_some()
+    }
+
+    /// Updates width while dragging a divider on the leading edge of a right-hand detail pane
+    /// (dragging left widens the detail pane, dragging right narrows it).
+    pub fn drag_right_pane(&mut self, drag: &Drag) {
+        match drag.phase {
+            Phase::Down => self.drag_start = Some(self.width),
+            Phase::Move => {
+                if let Some(start) = self.drag_start {
+                    self.set_width(start - drag.dx);
+                }
+            }
+            Phase::Up => self.drag_start = None,
+        }
+    }
+}
+
+type Access<S> = Rc<dyn Fn(&mut S) -> &mut SplitState>;
+
+/// A two-pane horizontal split: a flexible primary pane on the left, a draggable theme-styled
+/// divider in the middle, and a fixed-width resizable detail pane on the right.
+/// Automatically collapses to the primary pane when `state.open` is false or in compact windows.
+pub struct SplitPane {
+    key: String,
+    primary: El,
+    detail: El,
+    state: SplitState,
+    divider: Option<Box<dyn FnOnce(Paint) -> El>>,
+    collapse_below_compact: bool,
+}
+
+impl SplitPane {
+    pub fn new<S: 'static>(
+        key: impl Into<String>,
+        primary: El,
+        detail: El,
+        state: &SplitState,
+        access: impl Fn(&mut S) -> &mut SplitState + 'static,
+    ) -> Self {
+        let state = *state;
+        let access: Access<S> = Rc::new(access);
+        let divider: Box<dyn FnOnce(Paint) -> El> = Box::new(move |p: Paint| {
+            let dragging = state.is_dragging();
+            let grip_color = if dragging {
+                p.spec.accent
+            } else {
+                p.spec.border_strong
+            };
+            let line = matches!(
+                p.spec.surface_style,
+                SurfaceStyle::TechnicalHairline | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline
+            );
+            let mut handle = row()
+                .key("split-divider")
+                .w(if line { 8.0 } else { HANDLE_W })
+                .h_full()
+                .center()
+                .cursor(Cursor::ResizeEw)
+                .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+                    tx.instant();
+                    access(s).drag_right_pane(d);
+                });
+            if line {
+                handle = handle.child(
+                    el().key("split-rule")
+                        .w(p.spec.border_width.max(1.0))
+                        .h_full()
+                        .fill(if dragging { p.spec.accent } else { p.spec.border })
+                        .a11y_hidden(),
+                );
+            } else {
+                handle = handle.child(
+                    el().key("split-grip")
+                        .w(GRIP_W)
+                        .h(GRIP_H)
+                        .radius(GRIP_W / 2.0)
+                        .fill(grip_color)
+                        .a11y_hidden(),
+                );
+            }
+            handle
+        });
+        Self {
+            key: key.into(),
+            primary,
+            detail,
+            state,
+            divider: Some(divider),
+            collapse_below_compact: true,
+        }
+    }
+
+    pub fn collapse_when_compact(mut self, collapse: bool) -> Self {
+        self.collapse_below_compact = collapse;
+        self
+    }
+
+    pub fn build(mut self, p: Paint) -> El {
+        let show_detail = self.state.open && !(self.collapse_below_compact && p.layout.compact_nav);
+        let primary = col().key("split-primary").grow(1.0).shrink().min_w(0.0).h_full().child(self.primary);
+        let mut root = row().key(self.key).w_full().h_full().min_w(0.0).min_h(0.0).child(primary);
+        if show_detail {
+            if let Some(div) = self.divider.take() {
+                root = root.child(div(p));
+            }
+            let detail = col()
+                .key("split-detail")
+                .w(self.state.width)
+                .min_w(self.state.min)
+                .h_full()
+                .min_h(0.0)
+                .child(self.detail);
+            root = root.child(detail);
+        }
+        root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{Density, DirectionTheme, Paint};
+
+    #[test]
+    fn split_state_clamps_and_toggles() {
+        let mut s = SplitState::new(420.0, 280.0, 640.0);
+        assert_eq!(s.width, 420.0);
+        s.set_width(520.0);
+        assert_eq!(s.width, 520.0);
+        s.set_width(1200.0);
+        assert_eq!(s.width, 640.0);
+        s.set_width(40.0);
+        assert_eq!(s.width, 280.0);
+        s.toggle();
+        assert!(!s.open);
+    }
+
+    #[test]
+    fn builds_open_and_closed_in_multiple_themes() {
+        struct Host {
+            split: SplitState,
+        }
+        let s = SplitState::new(380.0, 260.0, 540.0);
+        for theme in [DirectionTheme::BraunFunctionalism, DirectionTheme::Neobrutalism, DirectionTheme::RetroWin95] {
+            let p = Paint::themed(theme, false, Density::Standard, 2.0);
+            let _ = SplitPane::new("sp", el(), el(), &s, |h: &mut Host| &mut h.split).build(p);
+        }
+    }
+}

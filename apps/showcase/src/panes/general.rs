@@ -1,184 +1,150 @@
-//! General: the app's launch and language, sync (with its timing and conflict rules behind one
-//! disclosure, and a copy-path button), the update channel, and privacy.
+//! Settings pane: sections, switches, disclosures, pickers, copyable paths, and permissions.
 
-use anomaly_rune_ui::{
-    Button, Channel, CopyButton, Paint, Picker, PickerOption, Segmented, SettingsDisclosure, SettingsRow,
-    SettingsSection, Toast, Tone, page,
-};
 use rune::{El, Tx};
-use rune_theme_opencode::icons;
+use rune_ui::{
+    Button, ButtonSize, Channel, CopyButton, Paint, PermissionChecklist, PermissionRow, Picker, PickerOption,
+    PickerStyle, Segmented, SettingsDisclosure, SettingsRow, SettingsSection, Toast, Tone, icons, page,
+};
 
-use crate::state::{CONFLICT_POLICIES, LANGUAGE_IDS, LANGUAGES, SYNC_INTERVALS, Studio};
+use crate::state::{CONFLICT_POLICIES, LANGUAGE_IDS, LANGUAGES, SYNC_INTERVALS, Studio, permissions};
 
-/// The language picker's options: the system's language first, marked as such.
 pub fn language_options() -> Vec<PickerOption> {
-    LANGUAGE_IDS
+    LANGUAGES
         .iter()
-        .zip(LANGUAGES)
-        .enumerate()
-        .map(|(index, (id, label))| {
-            let option = PickerOption::new(*id, label);
-            if index == 0 { option.detail("System") } else { option }
-        })
+        .zip(LANGUAGE_IDS)
+        .map(|(&label, id)| PickerOption::new(id, label))
         .collect()
 }
 
-pub fn render(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
+pub fn view(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
     let g = &s.general;
-    let hi = |key: &str| s.search.is_highlighted(key);
-
-    let open_at = Segmented::new("open-at-control", &["Last pane", "General", "Quick Jump"], Some(g.open_at))
-        .label("Open at launch")
-        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.general.open_at = index)
-        .build(p);
-    let languages = language_options();
-    let language = Picker::new(
-        "language",
-        &languages,
-        LANGUAGE_IDS.get(g.language).copied(),
-        &g.language_picker,
-        |s: &mut Studio| &mut s.general.language_picker,
-    )
-    .label("Language")
-    .on_choose(|s: &mut Studio, id, _| {
-        s.general.language = LANGUAGE_IDS.iter().position(|l| *l == id).unwrap_or_default();
-    })
-    .build(p, layer);
-
-    let app = SettingsSection::new("app", "App")
+    let startup = SettingsSection::new("startup", "Startup")
         .row(
             SettingsRow::new("login", "Launch at login")
-                .icon(&icons::ENTER)
-                .highlighted(hi("login"))
-                .switch(g.launch_at_login, |s: &mut Studio, on| s.general.launch_at_login = on)
+                .icon(&icons::POWER)
+                .description("Start automatically when you sign in.")
+                .highlighted(s.search.is_highlighted("login"))
+                .switch(g.launch_at_login, |st: &mut Studio, on| st.general.launch_at_login = on)
                 .build(p),
         )
         .row(
             SettingsRow::new("menu-bar", "Show in menu bar")
                 .icon(&icons::MONITOR)
-                .highlighted(hi("menu-bar"))
-                .switch(g.menu_bar, |s: &mut Studio, on| s.general.menu_bar = on)
+                .switch(g.menu_bar, |st: &mut Studio, on| st.general.menu_bar = on)
                 .build(p),
         )
         .row(
             SettingsRow::new("open-at", "Open at launch")
-                .icon(&icons::WINDOW_CURSOR)
-                .highlighted(hi("open-at"))
-                .control(open_at)
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("language", "Language")
-                .icon(&icons::GLOBE)
-                .highlighted(hi("language"))
-                .control(language)
-                .build(p),
-        );
-
-    let sync_row = SettingsRow::new("sync", "Workspace sync").icon(&icons::CLOUD_UPLOAD).highlighted(hi("sync"));
-    let sync_row = if g.sync {
-        sync_row.status("Synced 2 minutes ago", Tone::Success)
-    } else {
-        sync_row.description("Changes stay on this Mac.")
-    };
-    // The checkmark morph is the confirmation: no toast on top of it.
-    let copy_path =
-        CopyButton::new("copy-sync-path", "~/Anomaly/Studio", &s.copy_path, |s: &mut Studio| &mut s.copy_path)
-            .label("Copy sync folder path")
-            .copied_label("Copied path")
-            .build(p);
-    let change = Button::new("Change…")
-        .key("change")
-        .on_press_tx(|s: &mut Studio, tx: &mut Tx| s.toast(Toast::new("Would choose a folder"), tx))
-        .build(p);
-
-    let interval = Segmented::new("sync-interval-control", &SYNC_INTERVALS, Some(g.sync_interval))
-        .label("Frequency")
-        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.general.sync_interval = index)
-        .build(p);
-    let conflict = Segmented::new("conflict-policy-control", &CONFLICT_POLICIES, Some(g.conflict_policy))
-        .label("Conflicts")
-        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.general.conflict_policy = index)
-        .build(p);
-    // The summary says what's set now, so the fold rarely needs opening.
-    let summary = [SYNC_INTERVALS.get(g.sync_interval), CONFLICT_POLICIES.get(g.conflict_policy)]
-        .into_iter()
-        .flatten()
-        .copied()
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let advanced = SettingsDisclosure::new("sync-advanced", "Frequency and conflicts", g.sync_advanced_open)
-        .icon(&icons::SLIDERS)
-        .summary(summary)
-        .on_toggle(|s: &mut Studio| s.general.sync_advanced_open = !s.general.sync_advanced_open)
-        .row(SettingsRow::new("sync-interval", "Frequency").icon(&icons::REFRESH).control(interval).build(p))
-        .row(
-            SettingsRow::new("conflict-policy", "Conflicts")
-                .icon(&icons::BRANCH)
-                .description("When two Macs edit the same file offline.")
-                .control(conflict)
+                .control(
+                    Segmented::new("open-at-seg", &["Workspace", "Last pane"], Some(g.open_at))
+                        .fit()
+                        .on_pick(|st: &mut Studio, idx, _| st.general.open_at = idx)
+                        .build(p),
+                )
                 .build(p),
         )
         .build(p);
 
-    let sync = SettingsSection::new("sync", "Sync")
-        .row(sync_row.switch(g.sync, |s: &mut Studio, on| s.general.sync = on).build(p))
+    let langs = language_options();
+    let sync_picker = Picker::new(
+        "language-picker",
+        &langs,
+        Some(LANGUAGE_IDS[g.language]),
+        &g.language_picker,
+        |st: &mut Studio| &mut st.general.language_picker,
+    )
+    .style(PickerStyle::Inline)
+    .on_choose(|st: &mut Studio, id: &str, _| {
+        if let Some(idx) = LANGUAGE_IDS.iter().position(|&k| k == id) {
+            st.general.language = idx;
+        }
+    })
+    .build(p, layer);
+
+    let sync = SettingsSection::new("sync", "Sync & Locale")
+        .row(
+            SettingsRow::new("sync-toggle", "Workspace sync")
+                .icon(&icons::REFRESH)
+                .status(if g.sync { "Synced · 12s ago" } else { "Paused" }, if g.sync { Tone::Success } else { Tone::Muted })
+                .switch(g.sync, |st: &mut Studio, on| st.general.sync = on)
+                .build(p),
+        )
+        .row(
+            SettingsDisclosure::new("sync-advanced", "Advanced sync options", g.sync_advanced_open)
+                .on_toggle(|st: &mut Studio| st.general.sync_advanced_open = !st.general.sync_advanced_open)
+            .row(
+                SettingsRow::new("sync-interval", "Interval")
+                    .control(
+                        Segmented::new("interval-seg", &SYNC_INTERVALS, Some(g.sync_interval))
+                            .fit()
+                            .on_pick(|st: &mut Studio, idx, _| st.general.sync_interval = idx)
+                            .build(p),
+                    )
+                    .build(p),
+            )
+            .row(
+                SettingsRow::new("conflict-policy", "Conflicts")
+                    .control(
+                        Segmented::new("conflict-seg", &CONFLICT_POLICIES, Some(g.conflict_policy))
+                            .fit()
+                            .on_pick(|st: &mut Studio, idx, _| st.general.conflict_policy = idx)
+                            .build(p),
+                    )
+                    .build(p),
+            )
+            .build(p),
+        )
         .row(
             SettingsRow::new("folder", "Sync folder")
                 .icon(&icons::FOLDER)
-                .description("~/Anomaly/Studio")
-                .highlighted(hi("folder"))
-                .control(copy_path)
-                .control(change)
+                .description("~/Library/Application Support/RuneUI")
+                .control(
+                    CopyButton::new(
+                        "copy-path",
+                        "~/Library/Application Support/RuneUI",
+                        &s.copy_path,
+                        |st: &mut Studio| &mut st.copy_path,
+                    )
+                    .on_copy(|st: &mut Studio, tx: &mut Tx| st.toast(Toast::new("Copied sync path"), tx))
+                    .build(p),
+                )
                 .build(p),
         )
         .row(
-            SettingsRow::new("storage", "Storage")
-                .icon(&icons::ARCHIVE)
-                .status("1.2 GB of 5 GB used", Tone::Muted)
+            SettingsRow::new("channel", "Release channel")
+                .control(
+                    Segmented::new(
+                        "channel-seg",
+                        &Channel::ALL.map(|c| c.label()),
+                        Some(Channel::ALL.iter().position(|&c| c == g.channel).unwrap_or(0)),
+                    )
+                    .fit()
+                    .on_pick(|st: &mut Studio, idx, _| {
+                        if let Some(&ch) = Channel::ALL.get(idx) {
+                            st.general.channel = ch;
+                        }
+                    })
+                    .build(p),
+                )
                 .build(p),
         )
-        .row(advanced);
-
-    let channels: Vec<&str> = Channel::ALL.iter().map(|c| c.label()).collect();
-    let current = Channel::ALL.iter().position(|c| *c == g.channel);
-    let channel = Segmented::new("channel-control", &channels, current)
-        .label("Update channel")
-        .on_pick(|s: &mut Studio, index, _: &mut Tx| {
-            if let Some(channel) = Channel::ALL.get(index) {
-                s.general.channel = *channel;
-            }
-        })
+        .row(SettingsRow::new("language", "Language").icon(&icons::GLOBE).control(sync_picker).build(p))
         .build(p);
-    let updates = SettingsSection::new("updates", "Updates").row(
-        SettingsRow::new("channel", "Update channel")
-            .icon(&icons::DOWNLOAD)
-            .highlighted(hi("channel"))
-            .description(match g.channel {
-                Channel::Stable => "Tested releases, about once a month.",
-                Channel::Beta => "New features a week or two early.",
-                Channel::Dev => "Latest builds from dev, applied while idle.",
-                Channel::Nightly => "Every merge, rough edges included.",
-            })
-            .control(channel)
-            .build(p),
-    );
 
-    let crash =
-        SettingsRow::new("crash-reports", "Share crash reports").icon(&icons::SHIELD).highlighted(hi("crash-reports"));
-    let crash = if g.crash_reports {
-        crash.status("Offline. The last report sends when you reconnect.", Tone::Warning)
-    } else {
-        crash.description("Reports never include your files or dictation.")
-    };
-    let privacy = SettingsSection::new("privacy", "Privacy")
-        .row(crash.switch(g.crash_reports, |s: &mut Studio, on| s.general.crash_reports = on).build(p))
-        .row(
-            SettingsRow::new("analytics", "Usage analytics")
-                .icon(&icons::WINDOW_ANALYTICS)
-                .description("Never collected.")
+    let perms = PermissionChecklist::new("permissions", "System Permissions")
+        .accessory(
+            Button::new("Grant all")
+                .size(ButtonSize::Small)
+                .on_press(|st: &mut Studio| {
+                    st.permissions = [rune_ui::PermissionStatus::Granted; 4];
+                })
                 .build(p),
-        );
+        )
+        .rows(permissions().into_iter().enumerate().map(|(idx, perm)| {
+            PermissionRow::new(perm.key, perm.icon, perm.title, perm.purpose, s.permissions[idx])
+                .on_action(move |st: &mut Studio, _| st.advance_permission(idx))
+        }))
+        .build(p);
 
-    page(p, "general", [app.build(p), sync.build(p), updates.build(p), privacy.build(p)])
+    page(p, "settings", [startup, sync, perms])
 }

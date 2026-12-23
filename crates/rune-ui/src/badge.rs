@@ -1,0 +1,176 @@
+//! Inline tags, account/category badges, and removable file attachment chips.
+
+use rune::{Color, El, Icon, IntoPressHandler, TxHandler, icon, row, text};
+
+use crate::color::mix_srgb;
+use crate::icons;
+use crate::theme::{Paint, Tone};
+
+/// A compact inline label or tag with optional accent tint and remove action.
+pub struct Badge {
+    key: String,
+    label: String,
+    tone: Tone,
+    custom_accent: Option<Color>,
+    icon: Option<&'static Icon>,
+    on_remove: Option<TxHandler>,
+}
+
+impl Badge {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            key: "badge".to_owned(),
+            label: label.into(),
+            tone: Tone::Muted,
+            custom_accent: None,
+            icon: None,
+            on_remove: None,
+        }
+    }
+
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = key.into();
+        self
+    }
+
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    pub fn accent(mut self, color: Color) -> Self {
+        self.custom_accent = Some(color);
+        self
+    }
+
+    pub fn icon(mut self, glyph: &'static Icon) -> Self {
+        self.icon = Some(glyph);
+        self
+    }
+
+    pub fn on_remove<M>(mut self, handler: impl IntoPressHandler<M>) -> Self {
+        self.on_remove = Some(handler.into_tx_handler());
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
+        let (fill, border, ink) = if let Some(accent) = self.custom_accent {
+            (
+                mix_srgb(p.spec.bg_card, accent, if p.dark() { 0.16 } else { 0.10 }),
+                mix_srgb(p.spec.bg_card, accent, 0.34),
+                rune_kit::legible_on_all(accent, &[p.spec.bg_card, p.spec.bg_panel], 4.5),
+            )
+        } else if self.tone == Tone::Accent {
+            let accent = p.spec.accent;
+            (
+                mix_srgb(p.spec.bg_card, accent, if p.dark() { 0.16 } else { 0.10 }),
+                mix_srgb(p.spec.bg_card, accent, 0.34),
+                p.spec.accent_ink,
+            )
+        } else if let Some(state) = p.state(self.tone) {
+            (state.bg, state.border, state.fg)
+        } else {
+            (
+                mix_srgb(p.spec.bg_card, p.spec.ink, if p.dark() { 0.08 } else { 0.05 }),
+                p.spec.border,
+                if self.tone == Tone::Neutral { p.text() } else { p.muted() },
+            )
+        };
+
+        let mut chip = p
+            .corner(row().key(self.key).h(22.0).px(7.0).gap(5.0).center_y(), p.m.radii.sm)
+            .fill(fill)
+            .border(p.spec.border_width.max(0.5), border);
+
+        if let Some(glyph) = self.icon {
+            chip = chip.child(icon(glyph, 11.5).color(ink).a11y_hidden());
+        }
+        chip = chip.child(text(self.label).font(p.tag()).color(ink).nowrap());
+        if let Some(remove) = self.on_remove {
+            chip = chip.child(
+                p.corner(row().key("remove").size(16.0, 16.0).center(), p.m.radii.xs)
+                    .hover_fill(p.k.c.hover)
+                    .on_press(remove)
+                    .child(icon(&icons::CLOSE, 10.0).color(ink).a11y_hidden()),
+            );
+        }
+        chip
+    }
+}
+
+/// A compact file/attachment chip (`icon + filename + tabular size + optional remove button`).
+pub struct AttachmentChip {
+    key: String,
+    filename: String,
+    size_label: Option<String>,
+    on_press: Option<TxHandler>,
+    on_remove: Option<TxHandler>,
+}
+
+impl AttachmentChip {
+    pub fn new(key: impl Into<String>, filename: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            filename: filename.into(),
+            size_label: None,
+            on_press: None,
+            on_remove: None,
+        }
+    }
+
+    pub fn size_label(mut self, label: impl Into<String>) -> Self {
+        self.size_label = Some(label.into());
+        self
+    }
+
+    pub fn on_press<M>(mut self, handler: impl IntoPressHandler<M>) -> Self {
+        self.on_press = Some(handler.into_tx_handler());
+        self
+    }
+
+    pub fn on_remove<M>(mut self, handler: impl IntoPressHandler<M>) -> Self {
+        self.on_remove = Some(handler.into_tx_handler());
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
+        let mut chip = p
+            .corner(row().key(self.key).h(26.0).pl(8.0).pr(8.0).gap(6.0).center_y(), p.m.radii.sm)
+            .fill(p.spec.bg_control)
+            .border(p.spec.border_width.max(0.5), p.spec.border)
+            .hover_fill(p.k.c.hover)
+            .child(icon(&icons::PAPERCLIP, 12.5).color(p.muted()).a11y_hidden())
+            .child(text(self.filename).font(p.tag()).color(p.text()).nowrap());
+
+        if let Some(sz) = self.size_label {
+            chip = chip.child(text(sz).font(p.tabular(p.mono())).color(p.faint()).nowrap());
+        }
+        if let Some(press) = self.on_press {
+            chip = chip.on_press(press);
+        }
+        if let Some(remove) = self.on_remove {
+            chip = chip.child(
+                p.corner(row().key("remove").size(16.0, 16.0).center(), p.m.radii.xs)
+                    .hover_fill(p.k.c.hover)
+                    .on_press(remove)
+                    .child(icon(&icons::CLOSE, 10.0).color(p.muted()).a11y_hidden()),
+            );
+        }
+        chip
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{Density, DirectionTheme, Paint};
+
+    #[test]
+    fn badge_and_attachment_chip_build() {
+        for theme in [DirectionTheme::WarmPaper, DirectionTheme::FrutigerAero, DirectionTheme::GameBoyDmg] {
+            let p = Paint::themed(theme, false, Density::Standard, 2.0);
+            let _ = Badge::new("Priority").tone(Tone::Warning).build(p);
+            let _ = AttachmentChip::new("att-1", "report.pdf").size_label("1.4 MB").build(p);
+        }
+    }
+}
