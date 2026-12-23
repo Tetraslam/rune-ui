@@ -23,7 +23,7 @@ const MONO: TypeVoice = TypeVoice::new()
     .body(Family::Mono, 400.0, 500.0)
     .body_tracking(0.0)
     .label(Family::Mono, 500.0, 0.0)
-    .meta(Family::Mono, false)
+    .meta(Family::Mono)
     .reading(Family::Mono, 13.0, 21.0)
     .scale(0.96);
 
@@ -52,7 +52,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Mono, 500.0, 0.6)
                 .label_upper()
                 .label_scale(0.88)
-                .meta(Family::Mono, false)
+                .meta(Family::Mono)
                 .scale(0.98),
         )
         .idiom(
@@ -169,7 +169,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             Idiom::new()
                 .selection(Selection::Outline)
                 .tab(TabStyle::Boxed)
-                .label(LabelStyle::Tag, LabelInk::Ink)
+                .label(LabelStyle::Plain, LabelInk::Ink)
                 .badge(BadgeStyle::Outline)
                 .marker(Marker::Square)
                 .header(HeaderStyle::TitleBlock),
@@ -197,7 +197,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(CONDENSED, 700.0, 1.0)
                 .label_upper()
                 .label_scale(1.14)
-                .meta(Family::Mono, false)
+                .meta(Family::Mono)
                 .scale(0.98),
         )
         .idiom(
@@ -237,7 +237,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(CONDENSED, 500.0, 1.5)
                 .label_upper()
                 .label_scale(1.08)
-                .meta(Family::Mono, false)
+                .meta(Family::Mono)
                 .meta_scale(0.94)
                 .reading(Family::Sans, 14.0, 22.0)
                 .scale(1.14),
@@ -272,7 +272,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         } else {
             d.surfaces(0xe6e3dc, 0xebe8e2, 0xf6f4ef, 0xffffff, 0xffffff)
                 .inks(0x15110d, 0xd94a00)
-                .borders(0xd94a00, 0xd6cfc2)
+                .borders(0x8f8779, 0xd6cfc2)
         })
         .primary(if dark { 0xff7a1a } else { 0xd94a00 })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
@@ -284,7 +284,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(CONDENSED, 700.0, 1.2)
                 .label_upper()
                 .label_scale(1.16)
-                .meta(Family::Mono, false)
+                .meta(Family::Mono)
                 .scale(0.98),
         )
         .idiom(
@@ -389,7 +389,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             Idiom::new()
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
-                .label(LabelStyle::Band, LabelInk::Ink)
+                .label(LabelStyle::Plain, LabelInk::Ink)
                 .badge(BadgeStyle::Solid)
                 .divider(Divider::Thick)
                 .header(HeaderStyle::Band),

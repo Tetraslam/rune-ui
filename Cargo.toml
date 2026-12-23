@@ -21,6 +21,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Textures are rendered analytically into device pixels. Unoptimised, a textured direction takes
+# most of a minute to draw its first frame; optimised, well under a second.
+[profile.dev.package.rune-ui]
+opt-level = 3
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unsafe_op_in_unsafe_fn = "deny"

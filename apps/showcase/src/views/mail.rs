@@ -1,0 +1,297 @@
+//! Correspondence: a list of threads beside the one being read, with the reply at its foot.
+
+use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune_ui::{
+    AttachmentChip, Button, ButtonSize, ButtonTone, Composer, KeyHintBar, ListRow, ListSectionHeader, Paint, SearchBar,
+    SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, ornament, surface, tabs,
+};
+
+use crate::data::{Mailbox, Message, Thread};
+use crate::state::{App, Split};
+
+pub fn view(s: &App, p: Paint) -> El {
+    SplitPane::new("mail-split", list_pane(s, p), reader(s, p), &s.reader, |s: &mut App| &mut s.reader).build(p)
+}
+
+/// Height of the toolbar that leads each pane, so the two panes' rules meet.
+pub const TOOLBAR_H: f32 = 48.0;
+
+fn toolbar(s: &App, p: Paint) -> El {
+    let mailbox = s.mailbox().unwrap_or(Mailbox::Inbox);
+    let lead = if s.list.has_picked() {
+        SelectionBar::new("selection", s.list.picked_count())
+            .action(
+                Button::new("Archive")
+                    .key("bulk-archive")
+                    .size(ButtonSize::Small)
+                    .tone(ButtonTone::Neutral)
+                    .on_press(|s: &mut App, tx: &mut Tx| s.archive_picked(tx))
+                    .build(p),
+            )
+            .action(
+                Button::new("Mark read")
+                    .key("bulk-read")
+                    .size(ButtonSize::Small)
+                    .tone(ButtonTone::Ghost)
+                    .on_press(|s: &mut App| s.read_picked())
+                    .build(p),
+            )
+            .on_clear(|s: &mut App| s.list.clear_picked())
+            .build(p)
+            .pl(tabs::STRIP_PAD)
+    } else if mailbox == Mailbox::Inbox {
+        let count = |split: Split| s.threads.iter().filter(|t| t.mailbox == Mailbox::Inbox && t.unread && split.holds(t)).count();
+        let items = Split::ALL
+            .into_iter()
+            .map(|split| {
+                let item = TabItem::new(split.key(), split.label());
+                if split == Split::Everything { item } else { item.count(count(split)) }
+            })
+            .collect();
+        TabBar::new("splits", items, s.split.key())
+            .on_pick(|s: &mut App, id: &str| {
+                s.split = Split::from_key(id);
+                s.list = rune_ui::ListState::new();
+            })
+            .build(p)
+    } else {
+        // Outside the inbox there is nothing to split: the mailbox names itself.
+        row()
+            .key("mailbox-name")
+            .pl(tabs::STRIP_PAD)
+            .gap(8.0)
+            .center_y()
+            .child(text(mailbox.title()).font(p.strong()).color(p.text()))
+            .child(text(s.count_in(mailbox).to_string()).font(p.tabular(p.meta())).color(p.faint()))
+    };
+    let search = SearchBar::new("search", &s.search, |s: &mut App| &mut s.search)
+        .placeholder("Search mail")
+        .width(168.0)
+        .on_change(|s: &mut App, _| s.list.selected = 0)
+        .build(p);
+    row()
+        .key("mail-toolbar")
+        .w_full()
+        .h(TOOLBAR_H)
+        // The first tab's label starts on the rows' copy rail.
+        .pl(list::text_rail(p) - tabs::STRIP_PAD - tabs::lead_inset(p))
+        .pr(p.m.row_px - 4.0)
+        .gap(12.0)
+        .center_y()
+        .child(lead.grow(1.0).shrink().min_w(0.0))
+        .child(search)
+}
+
+fn list_pane(s: &App, p: Paint) -> El {
+    let visible = s.visible();
+    let ids: Vec<String> = visible.iter().map(|&i| s.threads[i].id.to_owned()).collect();
+    let peek = s.reader.open;
+
+    let mut rows = col().key("mail-rows").w_full().pt(4.0).pb(10.0);
+    if visible.is_empty() {
+        rows = rows.child(nothing(s, p));
+    }
+    let mut day = "";
+    for (pos, &ti) in visible.iter().enumerate() {
+        let t = &s.threads[ti];
+        if s.settings.group_by_day && t.day != day {
+            rows = rows.child(ListSectionHeader::new(format!("day-{}", t.day), t.day).first(day.is_empty()).build(p));
+            day = t.day;
+        }
+        let click_ids = ids.clone();
+        let mut item = ListRow::new(format!("row-{}", t.id), t.sender)
+            .secondary(t.subject)
+            .trailing(t.time)
+            .attachment(t.has_files())
+            .count(t.messages.len())
+            .unread(t.unread)
+            .selected(pos == s.list.selected)
+            .picked(s.list.is_picked(t.id))
+            .glide("mail-cursor")
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                let mods = tx.mods();
+                s.list.handle_click(pos, &click_ids, mods.shift, mods.cmd || mods.ctrl);
+                s.reply_open = false;
+            })
+            .on_double_press(|s: &mut App, _: &mut Tx| s.reader.open = true);
+        // Beside the reader the subject needs the room; alone, the row can say how it begins.
+        if s.settings.snippets && !peek {
+            item = item.snippet(t.snippet);
+        }
+        if t.mailbox == Mailbox::Drafts {
+            item = item.tag("draft", rune_ui::Tone::Accent);
+        }
+        rows = rows.child(item.build(p));
+    }
+
+    col()
+        .key("mail-list")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(toolbar(s, p))
+        .child(p.divider())
+        .child(surface::well(rows.key("mail-scroll").scroll(ScrollSpec::default()), p).grow(1.0).min_h(0.0))
+}
+
+/// The list's empty state: what is not here, and the one thing to do about it.
+fn nothing(s: &App, p: Paint) -> El {
+    let query = s.search.query().trim();
+    let (title, hint) = if query.is_empty() {
+        ("Nothing here.".to_owned(), "New mail lands in the inbox.".to_owned())
+    } else {
+        (format!("Nothing matches \u{201c}{query}\u{201d}."), "Esc clears the search.".to_owned())
+    };
+    col()
+        .key("mail-empty")
+        .w_full()
+        .pt(96.0)
+        .px(32.0)
+        .gap(6.0)
+        .items_center()
+        .child(text(title).font(p.display()).color(p.muted()).wrap())
+        .child(text(hint).font(p.description()).color(p.faint()))
+}
+
+/// The prose measure: as wide as the pane allows, never wider than reads well.
+const MEASURE: f32 = 600.0;
+const READER_PX: f32 = 32.0;
+
+fn reader(s: &App, p: Paint) -> El {
+    let Some(t) = s.open_thread() else {
+        return col()
+            .key("reader-empty")
+            .w_full()
+            .h_full()
+            .center()
+            .child(text("No thread selected").font(p.description()).color(p.faint()));
+    };
+    let people = t.people();
+    let mut page = col().key("reader-page").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(26.0).pb(28.0);
+    page = page.child(head(t, &people, p));
+    for (i, m) in t.messages.iter().enumerate() {
+        page = page.child(message(i, m, p));
+    }
+    col()
+        .key("reader")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(surface::well(page.key("reader-scroll").scroll(ScrollSpec::default()), p).grow(1.0).min_h(0.0))
+        .child(el().key("reader-rule").w_full().h(p.hair.max(0.5)).fill(p.spec.border).a11y_hidden())
+        .child(reply(s, t, &people, p))
+}
+
+fn head(t: &Thread, people: &[&str], p: Paint) -> El {
+    let n = t.messages.len();
+    let mut meta = match n {
+        1 => t.sender.to_owned(),
+        _ => format!("{n} messages between {}", join(people)),
+    };
+    if t.mailbox == Mailbox::Drafts {
+        meta = format!("Draft to {}", t.sender);
+    }
+    col()
+        .key("reader-head")
+        .w_full()
+        .gap(8.0)
+        .pb(18.0)
+        .child(
+            text(p.format_title(t.subject))
+                .key("subject")
+                .role("heading")
+                .level(1)
+                .font(p.headline())
+                .color(p.text())
+                .wrap()
+                .w_full()
+                .selectable(true),
+        )
+        .child(text(meta).key("thread-meta").font(p.description()).color(p.muted()).truncate())
+}
+
+fn message(index: usize, m: &Message, p: Paint) -> El {
+    let mut who = row().key("who").w_full().gap(8.0).center_y();
+    if m.unread {
+        who = who.child(ornament::marker(p, p.spec.accent, true).w(12.0));
+    }
+    who = who
+        .child(text(m.from).font(p.strong()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0))
+        .child(text(m.when).font(p.tabular(p.meta())).color(p.faint()).nowrap());
+    let mut body = col().key("body").w_full().gap(p.reading().line_height * 0.55);
+    for (i, para) in m.body.split("\n\n").filter(|para| !para.is_empty()).enumerate() {
+        body = body.child(text(para.to_owned()).key(format!("p-{i}")).font(p.reading()).color(p.text()).wrap().w_full().selectable(true));
+    }
+    let mut section = col()
+        .key(format!("msg-{index}"))
+        .w_full()
+        .gap(8.0)
+        .pt(18.0)
+        .pb(8.0)
+        .border_sides([p.hair.max(0.5), 0.0, 0.0, 0.0], p.spec.border)
+        .child(who)
+        .child(body);
+    if !m.files.is_empty() {
+        let mut files = row().key("files").pt(6.0).gap(6.0).flex_wrap();
+        for (i, f) in m.files.iter().enumerate() {
+            let name = f.name;
+            files = files.child(
+                AttachmentChip::new(format!("file-{i}"), f.name)
+                    .size_label(f.size)
+                    .on_press(move |s: &mut App, tx: &mut Tx| s.toast(Toast::new(format!("Opened {name}")), tx))
+                    .build(p),
+            );
+        }
+        section = section.child(files);
+    }
+    section.pb(18.0)
+}
+
+/// The reply: one quiet line until it is wanted, then the composer in its place.
+fn reply(s: &App, t: &Thread, people: &[&str], p: Paint) -> El {
+    let to = join(people);
+    let body = if s.reply_open {
+        Composer::new("reply", &s.composer, |s: &mut App| &mut s.composer)
+            .placeholder(format!("Reply to {to}"))
+            .submit_label("Send")
+            .min_height(84.0)
+            .on_submit(|s: &mut App, tx: &mut Tx| s.send_reply(tx))
+            .build(p)
+    } else {
+        surface::control_field(row().key("reply-bar").w_full().h(36.0).px(11.0).gap(9.0).center_y(), p, p.m.radii.md, false)
+            .role("button")
+            .label(format!("Reply to {to}"))
+            .on_press(|s: &mut App, tx: &mut Tx| s.open_reply(tx))
+            .child(icon(&icons::REPLY, 15.0).color(p.muted()).a11y_hidden())
+            .child(text(format!("Reply to {to}")).font(p.row_title()).color(p.faint()).truncate().grow(1.0).shrink().min_w(0.0))
+            .child(surface::mini_caps(p, "reply-key", &["R"], 17.0))
+    };
+    let archived = t.mailbox == Mailbox::Archive;
+    let hints = KeyHintBar::new("reader-hints")
+        .hint(&["E"], if archived { "archived" } else { "archive" })
+        .hint(&["U"], if t.unread { "mark read" } else { "mark unread" })
+        .right_hint(&["J", "K"], "next, previous")
+        .top_rule(false)
+        .build(p);
+    col()
+        .key("reader-foot")
+        .w_full()
+        .max_w(MEASURE + 2.0 * READER_PX)
+        .px(READER_PX)
+        .pt(12.0)
+        .pb(6.0)
+        .gap(2.0)
+        .child(el().key("reply-slot").w_full().child(body))
+        .child(hints.mx(-12.0))
+}
+
+/// "Maya", "Maya and Tomás", "Maya, Tomás and Wen".
+fn join(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}

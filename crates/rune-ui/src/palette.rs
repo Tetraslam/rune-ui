@@ -354,8 +354,9 @@ impl<S: 'static> CommandPalette<S> {
             .key("title")
             .font(p.row_title())
             .color(rest)
-            .truncate()
             .a11y_hidden();
+        // Beside a subtitle the title is never cut: the subtitle is what gives way.
+        let title = if item.subtitle.is_some() { title.nowrap() } else { title.truncate().shrink() };
 
         let trailing = if submenu {
             Some(
@@ -419,7 +420,7 @@ impl<S: 'static> CommandPalette<S> {
                     .min_w(0.0)
                     .gap(8.0)
                     .center_y()
-                    .child(title.shrink())
+                    .child(title)
                     .children(item.subtitle.clone().map(|sub| {
                         text(sub).key("subtitle").font(p.description()).color(if knocked { p.spec.select_muted } else { p.faint() }).shrink().truncate().a11y_hidden()
                     })),

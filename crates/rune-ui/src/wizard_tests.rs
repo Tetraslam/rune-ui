@@ -39,7 +39,7 @@ fn segments_run_done_current_upcoming() {
             StepIndicator::segment_fill(p, Current),
             StepIndicator::segment_fill(p, Upcoming),
         );
-        assert_eq!(current, p.k.c.bg_accent, "the current step is the crisp accent");
+        assert_eq!(current, p.spec.accent, "the current step is the crisp accent");
         assert!(done.a < current.a, "dark {}: done steps step back from the current one", p.dark());
         assert_eq!((done.r, done.g, done.b), (current.r, current.g, current.b), "in the same hue");
         assert!(upcoming.a <= 0.12, "dark {}: steps to come are a quiet wash", p.dark());

@@ -244,7 +244,12 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     k.c.bg_contrast = spec.primary_fill;
     k.c.bg_inverse = spec.primary_fill;
     k.c.bg_icon_button_contrast = spec.primary_fill;
-    k.c.bg_accent = spec.accent;
+    // A switch that is on is a control in use, not a signal: it takes the primary action's
+    // fill. The accent stays for what is live, unread or yours.
+    // Where the primary fill would not show against the page (a grey push button on grey), the
+    // accent says it instead.
+    let on_fill = if crate::color::wcag(spec.primary_fill, spec.bg_card) >= 3.0 { spec.primary_fill } else { spec.accent };
+    k.c.bg_accent = on_fill;
 
     k.c.text_base = spec.ink;
     k.c.text_muted = spec.ink_muted;
@@ -264,7 +269,7 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     k.c.submit_icon = spec.accent_on;
     k.c.knob = if spec.dark { srgb(0xf4f4f6) } else { srgb(0xffffff) };
     // A switch's knob stays the knob's own white unless it would vanish against the accent.
-    k.c.knob_on = if crate::color::wcag(k.c.knob, spec.accent) >= 1.6 { k.c.knob } else { spec.accent_on };
+    k.c.knob_on = if crate::color::wcag(k.c.knob, on_fill) >= 1.6 { k.c.knob } else { spec.primary_ink };
 
     k.c.border_muted = mix_srgb(spec.bg_panel, spec.border, 0.7);
     k.c.border_base = spec.border;
@@ -359,6 +364,8 @@ pub enum Tone {
 }
 
 const MICRO_TRACKING: f32 = 0.04;
+/// Captions sit a size under the body; a hair of tracking keeps them open.
+const META_TRACKING: f32 = 0.01;
 pub const SECTION_LABEL_LINE: f32 = 16.0;
 
 /// Everything a component needs to paint itself in the active [`DirectionTheme`], appearance,
@@ -502,13 +509,7 @@ impl Paint {
     pub fn meta(self) -> TextStyle {
         let tv = self.spec.type_voice;
         let size = if tv.snap > 0.0 { tv.size(11.0) } else { (11.0 * tv.scale * tv.meta_scale).round() };
-        TextStyle {
-            italic: tv.italic_meta,
-            ..TextStyle::new(size, tv.body_weight)
-                .family(tv.meta_family)
-                .lh((size * 1.36).round())
-                .tracking(if tv.italic_meta { 0.0 } else { MICRO_TRACKING })
-        }
+        TextStyle::new(size, tv.body_weight).family(tv.meta_family).lh((size * 1.36).round()).tracking(META_TRACKING)
     }
 
     /// Count or tag inside a chip or badge.

@@ -215,3 +215,28 @@ stroke_icon!(
     "ui-app-mark",
     r#"<rect x="4.5" y="4.5" width="15" height="15" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 15V9h3.5a2.2 2.2 0 0 1 0 4.4H9m3.2 0L15 15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#
 );
+stroke_icon!(
+    CHEVRON_UP_DOWN,
+    "ui-chevron-up-down",
+    r#"<path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+stroke_icon!(
+    PENCIL,
+    "ui-pencil",
+    r#"<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="m14.5 7.5 3 3" fill="none" stroke="currentColor" stroke-width="1.75"/>"#
+);
+stroke_icon!(
+    REPLY,
+    "ui-reply",
+    r#"<path d="M9.5 7 4.5 12l5 5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12h9a5.5 5.5 0 0 1 5.5 5.5V19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>"#
+);
+stroke_icon!(
+    CHART,
+    "ui-chart",
+    r#"<path d="M4 4v16h16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="m7.5 15 3.5-4.5 3 2.5 5-6.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>"#
+);
+stroke_icon!(
+    HOURGLASS,
+    "ui-hourglass",
+    r#"<path d="M7 3.5h10M7 20.5h10M8 3.5c0 4.5 4 5 4 8.500000000000002s-4 4-4 8.5M16 3.5c0 4.5-4 5-4 8.5s4 4 4 8.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>"#
+);

@@ -40,6 +40,18 @@ impl DirectionCategory {
             Self::Retro => "Retro & Tactile",
         }
     }
+
+    /// One word, for a caption beside a direction's name.
+    pub const fn short(self) -> &'static str {
+        match self {
+            Self::Editorial => "Editorial",
+            Self::Technical => "Technical",
+            Self::Modernist => "Modernist",
+            Self::Atmospheric => "Atmospheric",
+            Self::Expressive => "Expressive",
+            Self::Retro => "Retro",
+        }
+    }
 }
 
 /// How surfaces, rims, shadows, and overlays render physically in a direction.
@@ -153,7 +165,6 @@ pub struct TypeVoice {
     /// Size multiplier for labels (script and square faces need their own).
     pub label_scale: f32,
     pub meta_family: Family,
-    pub italic_meta: bool,
     pub meta_scale: f32,
     /// The face long-form content reads in, its size and its line height.
     pub reading_family: Family,
@@ -188,7 +199,6 @@ impl TypeVoice {
             label_italic: false,
             label_scale: 1.0,
             meta_family: Family::Sans,
-            italic_meta: false,
             meta_scale: 1.0,
             reading_family: Family::Sans,
             reading_size: 14.0,
@@ -253,9 +263,10 @@ impl TypeVoice {
         Self { meta_scale: scale, ..self }
     }
 
-    /// Captions and timestamps in `family`, italic or not.
-    pub const fn meta(self, family: Family, italic: bool) -> Self {
-        Self { meta_family: family, italic_meta: italic, ..self }
+    /// Captions and timestamps in `family`. They are always upright: figures and dates are
+    /// data, and an italic there is decoration.
+    pub const fn meta(self, family: Family) -> Self {
+        Self { meta_family: family, ..self }
     }
 
     /// Long-form content in `family` at `size` on `leading`.
@@ -527,6 +538,9 @@ pub struct ThemeSpec {
     pub bg_control: Color,
     pub bg_floating: Color,
     pub bg_overlay: Color,
+    /// What content lies in where the direction sets it apart from the chrome round it: a
+    /// white list in a grey 1995 window. `None` where content sits on the panel itself.
+    pub bg_well: Option<Color>,
     // Inks
     pub ink: Color,
     pub ink_muted: Color,
@@ -606,6 +620,8 @@ pub struct ThemeDraft {
     pub accent_selection: bool,
     /// The pane header's fill, for header styles that fill it; defaults to the selection's.
     pub header_fill: Option<u32>,
+    /// A separate ground for content (lists, documents), sunk into the chrome.
+    pub well: Option<u32>,
     pub surface_style: SurfaceStyle,
     pub border_width: f32,
     pub radii: Radii,
@@ -655,6 +671,7 @@ impl ThemeDraft {
             select_fill: None,
             accent_selection: false,
             header_fill: None,
+            well: None,
             surface_style: SurfaceStyle::StudioLit,
             border_width: 0.5,
             radii: RADII_STUDIO,
@@ -720,6 +737,11 @@ impl ThemeDraft {
 
     pub const fn header(self, fill: u32) -> Self {
         Self { header_fill: Some(fill), ..self }
+    }
+
+    /// Content (a list, a document) lies in a well of this colour, sunk into the chrome.
+    pub const fn well(self, fill: u32) -> Self {
+        Self { well: Some(fill), ..self }
     }
 
     pub const fn status(self, palette: StatusPalette) -> Self {
@@ -797,7 +819,8 @@ impl ThemeDraft {
         let raw_ink = srgb(self.ink);
         let accent = srgb(self.accent);
 
-        let surfaces = [bg_panel, bg_card, bg_sidebar, bg_window];
+        let well = self.well.map(srgb).unwrap_or(bg_panel);
+        let surfaces = [bg_panel, bg_card, bg_sidebar, bg_window, well];
         let ink = rune_kit::legible_on_all(raw_ink, &surfaces, 7.0);
         let raw_muted = self.ink_muted.map(srgb).unwrap_or_else(|| mix_srgb(bg_panel, ink, if dark { 0.72 } else { 0.64 }));
         let ink_muted = rune_kit::legible_on_all(raw_muted, &surfaces, 4.5);
@@ -922,6 +945,7 @@ impl ThemeDraft {
             bg_control,
             bg_floating,
             bg_overlay,
+            bg_well: self.well.map(srgb),
             ink,
             ink_muted,
             ink_faint,

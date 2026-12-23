@@ -28,9 +28,16 @@ const PIXELS: TypeVoice = TypeVoice::new()
     .mono(PIXEL)
     .label(PIXEL, 400.0, 0.0)
     .label_upper()
-    .meta(PIXEL, false)
+    .meta(PIXEL)
     .reading(PIXEL, 11.0, 18.0)
     .snap(11.0);
+
+/// A status palette for a direction with no colour to spend on status: every role takes the
+/// same ink and the same signal shade.
+fn shades(ink: u32, signal: u32) -> StatusPalette {
+    let role = role(ink, signal);
+    StatusPalette { success: role, warning: role, danger: role, info: role }
+}
 
 pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
     let d = ThemeDraft::new(dark);
@@ -116,7 +123,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         } else {
             d.surfaces(0xf1ebdb, 0xf5f0e2, 0xfffdf5, 0xffffff, 0xffffff).inks(0x000000, 0xff90e8)
         })
-        .primary(0xffc900)
         .select(if dark { 0x8a3d78 } else { 0xff90e8 })
         .borders(0x000000, 0x000000)
         .shadow(0x000000)
@@ -163,7 +169,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body(GEOMETRIC, 450.0, 680.0)
                 .body_tracking(0.0)
                 .label(GEOMETRIC, 700.0, 0.4)
-                .meta(GEOMETRIC, false)
+                .meta(GEOMETRIC)
                 .reading(GEOMETRIC, 15.5, 24.0)
                 .scale(1.08),
         )
@@ -221,13 +227,12 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .print_ink(0xff8fa3)
                 .borders(0x000000, 0x000000)
         } else {
-            d.surfaces(0xf9c8d0, 0xfbd3d9, 0xfffaf0, 0xffffff, 0xffffff)
+            d.surfaces(0xf6d3d6, 0xf6d3d6, 0xfffaf0, 0xffffff, 0xffffff)
                 .inks(0x111111, 0x00a6a6)
                 .select(0x9fe3dc)
                 .print_ink(0x111111)
                 .borders(0x111111, 0x111111)
         })
-        .primary(0xffd23f)
         .shadow(if dark { 0x000000 } else { 0x111111 })
         .build_of(SurfaceStyle::HardOffset, 2.0, RADII_LUSH, false)
         .voice(
@@ -248,8 +253,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .divider(Divider::Thick)
                 .marker(Marker::Diamond),
         )
-        .ground(Texture::Terrazzo, if dark { 0.55 } else { 0.85 })
-        .sidebar_fade(0.14)
+        .ground(Texture::Terrazzo, if dark { 0.40 } else { 0.45 })
+        .sidebar_fade(0.0)
         .feel(MotionProfile::Lively, ShellStyle::FloatingPanel, Density::Roomy),
 
         // A rave flyer: fluorescent yellow-green against violet, one heavy wide face for the
@@ -264,14 +269,14 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .backdrop(0x3d188c, 0x150830)
                 .print_ink(0x000000)
         } else {
-            d.surfaces(0xcdf53c, 0xd6f95c, 0xf7f4ec, 0xffffff, 0xffffff)
-                .inks(0x1f0a52, 0x6a1fd0)
-                .select(0x6a1fd0)
-                .primary(0x1f0a52)
-                .borders(0x1f0a52, 0xc9c2dd)
-                .shadow(0x6a1fd0)
-                .backdrop(0xdcff52, 0xb6e81c)
-                .print_ink(0x1f0a52)
+            d.surfaces(0xd3d7dd, 0xdadde3, 0xf6f6f4, 0xffffff, 0xffffff)
+                .inks(0x0c0c10, 0x5b1fd0)
+                .select(0xcdf53c)
+                .primary(0x0c0c10)
+                .borders(0x0c0c10, 0xc4c8cf)
+                .shadow(0x0c0c10)
+                .backdrop(0xeceef1, 0xbfc5ce)
+                .print_ink(0x0c0c10)
         })
         .build_of(SurfaceStyle::PrintOutline, 1.5, RADII_SQUARE, false)
         .voice(
@@ -283,7 +288,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Mono, 500.0, 0.6)
                 .label_upper()
                 .label_scale(0.9)
-                .meta(Family::Mono, false),
+                .meta(Family::Mono),
         )
         .idiom(
             Idiom::new()
@@ -316,7 +321,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Mono, 500.0, 0.7)
                 .label_upper()
                 .label_scale(0.86)
-                .meta(Family::Mono, false),
+                .meta(Family::Mono),
         )
         .idiom(
             Idiom::new()
@@ -351,8 +356,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(GEOMETRIC, 500.0, 1.1)
                 .label_upper()
                 .label_scale(0.94)
-                .meta(SERIF, true)
-                .meta_scale(1.08)
                 .reading(SERIF, 15.5, 26.0),
         )
         .idiom(Idiom::new().divider(Divider::None).marker(Marker::Ring))
@@ -382,7 +385,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Mono, 500.0, 0.6)
                 .label_upper()
                 .label_scale(0.86)
-                .meta(GARAMOND, true)
+                .meta(GARAMOND)
                 .meta_scale(1.22)
                 .reading(SERIF, 15.5, 25.0),
         )
@@ -413,7 +416,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(INSCRIPTION, 600.0, 1.4)
                 .label_upper()
                 .label_scale(0.9)
-                .meta(SERIF, true)
+                .meta(SERIF)
                 .meta_scale(1.06)
                 .reading(SERIF, 15.5, 26.0),
         )
@@ -448,15 +451,13 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .lift(0.0)
         .voice(
             TypeVoice::new()
-                .display(GEOMETRIC, 400.0, 3.2)
+                .display(GEOMETRIC, 400.0, 1.6)
                 .display_upper()
                 .display_scale(1.0)
                 .body(Family::Sans, 430.0, 580.0)
-                .label(GEOMETRIC, 500.0, 2.0)
+                .label(GEOMETRIC, 500.0, 1.4)
                 .label_upper()
                 .label_scale(0.92)
-                .meta(SERIF, true)
-                .meta_scale(1.06)
                 .reading(SERIF, 15.5, 25.0),
         )
         .idiom(
@@ -498,7 +499,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .display_scale(1.14)
                 .body(Family::Sans, 440.0, 600.0)
                 .label(Family::Sans, 580.0, 0.0)
-                .meta(SERIF, true)
+                .meta(SERIF)
                 .meta_scale(1.06)
                 .reading(SERIF, 15.5, 25.0),
         )
@@ -569,7 +570,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body_tracking(0.0)
                 .label(CHICAGO, 400.0, 0.0)
                 .label_scale(0.96)
-                .meta(Family::Sans, false)
+                .meta(Family::Sans)
                 .scale(0.94),
         )
         .idiom(
@@ -592,11 +593,13 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .inks(0xffffff, 0x9cc4ff)
                 .bevel(0x8a8a8a, 0x000000)
                 .borders(0x000000, 0x5a5a5a)
+                .well(0x1c1c1c)
         } else {
             d.surfaces(0xc0c0c0, 0xc0c0c0, 0xc0c0c0, 0xffffff, 0xffffff)
                 .inks(0x000000, 0x000080)
                 .bevel(0xffffff, 0x808080)
                 .borders(0x000000, 0x808080)
+                .well(0xffffff)
         })
         .select(0x000080)
         .header(0x000080)
@@ -609,7 +612,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body(WIN95, 400.0, 400.0)
                 .body_tracking(0.0)
                 .label(WIN95, 400.0, 0.0)
-                .meta(WIN95, false)
+                .meta(WIN95)
                 .reading(WIN95, 13.0, 19.0)
                 .scale(0.96),
         )
@@ -647,7 +650,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 580.0, 0.0),
         )
         .idiom(Idiom::new().selection(Selection::Gloss).tab(TabStyle::Gloss))
-        .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Standard),
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Standard),
 
         // Y2K: brushed silver and lozenge controls by day, a gunmetal player with a luminous
         // green readout by night. Square compact lettering for what the machine names.
@@ -674,7 +677,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(SQUARE, 400.0, 0.9)
                 .label_upper()
                 .label_scale(0.84)
-                .meta(Family::Mono, false)
+                .meta(Family::Mono)
                 .scale(0.98),
         )
         .idiom(
@@ -692,18 +695,21 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // The DMG's four shades and its cell grid. Selection is a pointing marker, as in a
         // menu box; hierarchy comes from framing, not size.
         DirectionTheme::GameBoyDmg => (if dark {
-            d.surfaces(0x0b2e0b, 0x0f380f, 0x0f380f, 0x0f380f, 0x0f380f)
-                .inks(0x9bbc0f, 0x8bac0f)
-                .borders(0x9bbc0f, 0x306230)
+            d.surfaces(0x1f1f1f, 0x1f1f1f, 0x1f1f1f, 0x1f1f1f, 0x1f1f1f)
+                .inks(0xc4cfa1, 0x8b956d)
+                .borders(0xc4cfa1, 0x4d533c)
                 .print_ink(0x000000)
+                // Four shades and no fifth: a fault is said in words and the lightest ink.
+                .status(shades(0xc4cfa1, 0x8b956d))
         } else {
-            d.surfaces(0x8bac0f, 0x8bac0f, 0x9bbc0f, 0x9bbc0f, 0x9bbc0f)
-                .inks(0x0f380f, 0x306230)
-                .borders(0x0f380f, 0x306230)
-                .print_ink(0x0f380f)
+            d.surfaces(0xc4cfa1, 0xc4cfa1, 0xc4cfa1, 0xc4cfa1, 0xc4cfa1)
+                .inks(0x1f1f1f, 0x4d533c)
+                .borders(0x1f1f1f, 0x8b956d)
+                .print_ink(0x4d533c)
+                .status(shades(0x1f1f1f, 0x4d533c))
         })
-        .primary(if dark { 0x9bbc0f } else { 0x0f380f })
-        .shadow(0x306230)
+        .primary(if dark { 0xc4cfa1 } else { 0x1f1f1f })
+        .shadow(0x4d533c)
         .build_of(SurfaceStyle::PixelStep, 2.0, RADII_SQUARE, false)
         .voice(PIXELS)
         .idiom(

@@ -16,10 +16,10 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "080b6271e3f0d3e15
 Register the fonts, pick one direction, and build every view from one `Paint`:
 
 ```rust
-use rune::{AppSpec, Cx, El, col, text};
+use rune::{AppSpec, Cx, El, ScrollSpec, col, row, text};
 use rune_ui::{
-    AppShell, DirectionTheme, KeyHintBar, ListRow, ListSectionHeader, ListState, NavItem, Paint, SidebarState,
-    SplitPane, SplitState, TabBar, TabItem, Tone, icons,
+    AppShell, DirectionTheme, ListRow, ListSectionHeader, ListState, NavItem, Paint, SidebarState, SplitPane,
+    SplitState, TabBar, TabItem, icons, list, tabs,
 };
 
 const THEME: DirectionTheme = DirectionTheme::MuseumArchive;
@@ -35,36 +35,47 @@ struct State {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let p = Paint::from_cx_themed(cx, THEME, s.dark, THEME.recommended_density());
 
-    let list = col()
+    let tabs = TabBar::new("tabs", vec![TabItem::new("all", "All"), TabItem::new("open", "Open").count(3)], &s.tab).build(p);
+    let rows = col()
         .w_full()
-        .h_full()
-        .child(TabBar::new("tabs", vec![TabItem::new("all", "All"), TabItem::new("open", "Open").count(3)], &s.tab).build(p))
         .child(ListSectionHeader::new("today", "Today").first(true).build(p))
         .child(
-            ListRow::new("row-1", "Ada Lovelace")
-                .secondary("Kernel timings")
-                .tag("Review", Tone::Accent)
+            ListRow::new("row-1", "Maya Okafor")
+                .secondary("72-hour skill dropped after the bathymetry update")
+                .snippet("Do that. I'll hold the tag until it's in.")
+                .count(3)
+                .attachment(true)
                 .trailing("14:22")
                 .unread(true)
                 .selected(s.list.selected == 0)
                 .glide("cursor")
                 .build(p),
-        )
-        .child(KeyHintBar::new("hints").hint(&["J", "K"], "move").hint(&["/"], "filter").build(p));
+        );
+    let list = col()
+        .w_full()
+        .h_full()
+        // The first tab's label starts on the rows' copy rail.
+        .child(row().h(48.0).pl(list::text_rail(p) - tabs::STRIP_PAD - tabs::lead_inset(p)).center_y().child(tabs))
+        .child(p.divider())
+        .child(rows.scroll(ScrollSpec::default()).grow(1.0).min_h(0.0));
 
     let detail = col()
         .w_full()
         .h_full()
-        .fill(p.spec.bg_card)
-        .child(text(p.format_title("Kernel timings")).font(p.headline()).color(p.text()))
-        .child(p.divider())
-        .child(text("The new scheduler removes the stall on cold start.").font(p.reading()).color(p.text()).wrap());
+        .px(32.0)
+        .pt(26.0)
+        .gap(12.0)
+        .child(text(p.format_title("72-hour skill dropped after the bathymetry update")).font(p.headline()).color(p.text()).wrap())
+        .child(text("It is not spread evenly. The twelve estuary gauges account for nearly all of it.").font(p.reading()).color(p.text()).wrap());
 
     let body = SplitPane::new("split", list, detail, &s.split, |st: &mut State| &mut st.split).build(p);
     let shell = THEME.recommended_shell();
     let window = AppShell::new("Inbox", body)
         .fill_body(true)
         .style(shell)
+        // The sidebar says where you are; a header is drawn only where it is the direction's own
+        // caption bar (Windows 95, System 7).
+        .header_idiomatic()
         .nav([NavItem::new("inbox", &icons::INBOX, "Inbox").selected(true).shell(shell).build(p)])
         .sidebar(&s.sidebar, |st: &mut State| &mut st.sidebar)
         .build(p);
@@ -75,7 +86,7 @@ fn spec() -> AppSpec<State> {
     AppSpec {
         fonts: THEME.fonts(), // or fonts::FONTS for every direction
         families: rune_ui::fonts::FAMILIES,
-        ..AppSpec::new("My App", (1160.0, 740.0), State::default, view)
+        ..AppSpec::new("My App", (1280.0, 800.0), State::default, view)
     }
 }
 ```
@@ -124,7 +135,7 @@ Never hard-code a font, a radius or a rule. Ask the paint.
 | `p.display()`, `p.headline()` | Content titles (18 and 22 points before the direction's scale) |
 | `p.label()`, `p.section_label("Today")` | Section labels; the second draws the direction's own form |
 | `p.row_title()`, `p.strong()` | UI copy and its emphasis |
-| `p.description()`, `p.meta()`, `p.tag()` | Secondary copy, captions and timestamps, chip text |
+| `p.description()`, `p.meta()`, `p.tag()` | Secondary copy, captions and timestamps (always upright), chip text |
 | `p.reading()` | Long-form content: face, size and leading |
 | `p.mono()`, `p.tabular(style)` | Code and IDs; figures that change in place |
 | `p.format_title(s)`, `p.format_label(s)` | The direction's casing |
@@ -148,11 +159,21 @@ Never hard-code a font, a radius or a rule. Ask the paint.
 
 **Surfaces and corners**
 
-`surface::apply(el, p, SurfaceLevel::Card, radius)` gives a panel, card, popover or overlay the direction's rim, bevel and lift. `surface::control_field(..)` is for anything that takes input. `p.corner(el, r)` and `el.rounded_for(p, r)` round the way the direction rounds: square directions stay square.
+`surface::apply(el, p, SurfaceLevel::Card, radius)` gives a panel, card, popover or overlay the direction's rim, bevel and lift. `surface::control_field(..)` is for anything that takes input. `surface::well(scrolling_content, p)` sinks a list or a document into the chrome where the direction has a content well (the white, bevelled list of a 1995 window) and does nothing anywhere else. `p.corner(el, r)` and `el.rounded_for(p, r)` round the way the direction rounds: square directions stay square.
 
 **Motion**
 
 `motion::tactile_press(el, p)` squeezes in studio directions, sinks into the shadow in hard-offset ones and into the bevel in 1995. Tab indicators and list selections glide with shared-element motion unless the direction cuts (`MotionProfile::Instant`) or the reader asked for reduced motion.
+
+## What the kit will not do for you
+
+The defaults are quiet on purpose. Keep them that way in an app:
+
+- **A row carries one mark.** `ListRow` draws a marker for unread and nothing for read. Files and message counts recede to the trailing edge as a glyph and a figure. `.tag(word, tone)` is plain toned copy for the rare row whose state changes what you do next; there is no capsule.
+- **Colour means one thing.** The accent is for what is live, unread or yours. A switch that is on takes the primary action's fill, not the accent. Status colour appears only where something failed.
+- **Captions are upright.** `p.meta()` never italicises. Two directions keep an italic because their sources do (Tufte's heads, Persona's slanted condensed labels); nothing else does.
+- **A header is not a habit.** `AppShell::header_idiomatic()` leaves the pane header out unless the direction's header is an operating system's caption bar. Use `.header(true)` for a page that needs its title (settings).
+- **Pre-switch systems get check boxes.** `SettingsRow::switch` draws a check box in the bevelled and pixel directions.
 
 ## Authoring a direction
 
@@ -185,7 +206,7 @@ let spec = ThemeDraft::new(dark)
 | Expressive and bold | `TitleCard`, `KineticMenu`, `Neobrutalism`, `Constructivism`, `Memphis`, `AcidGraphics` |
 | Retro and tactile | `Skeuomorphism`, `RetroClassicMac`, `RetroWin95`, `FrutigerAero`, `Y2kChrome`, `GameBoyDmg`, `Pico8` |
 
-`theme.summary()` says in a line what each one is built from. The gallery shows them all.
+`theme.summary()` says in a line what each one is built from. The specimen app draws any of them.
 
 ## Fonts
 
@@ -196,43 +217,53 @@ let spec = ThemeDraft::new(dark)
 ## Components
 
 - **Shell**: `AppShell` (`SettingsShell`), `NavItem`, `nav_group`, `SidebarState`, three `ShellStyle`s, a compact top bar under 800 points.
-- **Workspace**: `SplitPane`, `ListState`, `ListRow`, `ListSectionHeader`, `SelectionBar`, `TabBar`, `SearchBar`, `TextField`, `Composer`, `Badge`, `AttachmentChip`, `StatusBar`, `KeyHintBar`, `ChordState`, `ChordBar`.
+- **Workspace**: `SplitPane`, `ListState`, `ListRow`, `ListSectionHeader`, `SelectionBar`, `TabBar`, `SearchBar`, `TextField`, `Composer` (`.footer(false)` for the editor alone), `Badge`, `AttachmentChip`, `StatusBar`, `KeyHintBar`, `ChordState`, `ChordBar`.
+- **Figures**: `sparkline`, `sparkline_about` (with a datum rule), `LineChart` with `Series` (labels at the ends of the lines, no legend).
 - **Controls**: `Button`, `ConfirmButton`, `CopyButton`, `Segmented`, `Picker`, `ActionMenu`, `Callout`, `StatusPill`, `EmptyState`.
 - **Overlays**: `ModalPanel`, `ModalSheet`, `CommandPalette`, `ToastHost`, `ToastOverlay`.
 - **Settings and facts**: `SettingsSection`, `SettingsRow`, `SettingsSearch`, `ShortcutRecorder`, keycaps, `FactRow`, `SecretRow`, `OtpRow`, `DecisionCard`, `PermissionChecklist`, `StepIndicator`, `DropZone`, `AboutPane`.
 
-## Showcase and snapshots
+## The specimen app
+
+`apps/showcase` is one small working app drawn in whichever direction you pick: a forecasting lab's mail, the training runs that mail is about, and its settings. It is how a direction is judged, at full size, on prose, figures, a chart, a form and the overlays, with content that belongs together.
 
 ```sh
 cargo run -p rune-ui-showcase
 ```
 
-- `Ctrl+K` opens the command palette (drill into "Switch direction theme" to search all 43).
-- `Ctrl+1` to `Ctrl+7` switch panes. `Ctrl+B` collapses the sidebar.
-- In the workspace: `j`/`k` move, `Shift`-click and `Ctrl`-click multi-select, `/` filters, `v` toggles the detail pane, `g` arms the go-to chord.
+| Key | Does |
+| --- | --- |
+| `[` `]` | Previous, next direction (`Ctrl Alt [` and `]` work with a sheet or the palette open) |
+| `T` | Light or dark |
+| `Ctrl K` | Commands (every view, every direction, every action) |
+| `J` `K`, `R`, `E`, `U`, `/`, `V`, `C` | Next and previous, reply, archive, read or unread, search, show or hide the reader, new message |
+| `G` then `I` `D` `S` `R` | Go to inbox, drafts, sent, runs |
+| `,` `?` `Ctrl B` | Settings, every key, hide the sidebar |
 
-Headless renders need no display:
+The direction switcher at the top of the sidebar opens the same list as `Ctrl K`.
+
+### Rendering it
+
+Renders are headless, one full-size PNG per frame (2560 by 1600 at the default window and scale). Look at them at 1:1; a contact sheet hides exactly what matters.
 
 ```sh
-cargo build -p rune-ui-showcase
-./target/debug/rune-ui-showcase --list-scenes
-
-# any direction, appearance and pane
-RUNE_THEME=ukiyo-e-woodblock RUNE_DARK=1 RUNE_PANE=workspace \
-  ./target/debug/rune-ui-showcase --snap out.png --scene custom --settle
-
-# all 43 specimens on one sheet
-RUNE_THEME=braun-functionalism RUNE_PANE=themes \
-  ./target/debug/rune-ui-showcase --snap gallery.png --scene custom --settle --size 1040x3700 --scale 1.5
-
-# states: workspace-empty, workspace-picked, workspace-list, modal-form, palette-themes, toasts
-./target/debug/rune-ui-showcase --snap empty.png --scene workspace-empty --settle
-
-# replay input (hover, Tab, keys) and capture a frame
-./target/debug/rune-ui-showcase --snap focus.png --scene custom --script keys.json --at 0.9
+scripts/render.sh out                              # all 43: inbox in light, runs in dark
+scripts/render.sh out settings light               # all 43 in one view and appearance
+scripts/render.sh out inbox dark compose           # all 43 in one state
+scripts/render.sh out runs dark running fui        # one frame
 ```
 
-Panes: `workspace`, `themes`, `controls`, `settings`, `shortcuts`, `modals`, `about`.
+Views: `inbox`, `drafts`, `sent`, `archive`, `runs`, `settings`. States (`--scene`): `view`, `list`, `reply`, `picked`, `search-empty`, `palette`, `directions`, `compose`, `stop-run`, `running`, `diverged`, `shortcuts`, `toast`.
+
+Directly, for one frame:
+
+```sh
+RUNE_THEME=ukiyo-e-woodblock RUNE_DARK=1 RUNE_VIEW=runs \
+  ./target/debug/rune-ui-showcase --snap out.png --scene view --settle
+./target/debug/rune-ui-showcase --directions       # every direction id
+```
+
+Always pass `--snap` (or `--script` with `--out`) when you mean a render: the bare binary opens the window. The sweep steps through the directions from one process with a key script, which is why `scripts/render.sh out` takes under a minute.
 
 ## Layout
 
@@ -248,8 +279,14 @@ crates/rune-ui/src/
   motion.rs                Springs, popover origins, tactile press
   settings/                Shell, sidebar, navigation, settings rows
   list.rs, tabs.rs, search_bar.rs, input.rs, badge.rs, status_bar.rs, split_pane.rs, keyboard.rs
+  chart.rs                 Sparkline and line chart
   button.rs, segmented.rs, picker.rs, menu.rs, modal.rs, palette.rs, toast.rs, callout.rs, ...
-apps/showcase/             Rune UI Studio (binary rune-ui-showcase)
+apps/showcase/src/
+  data.rs                  The lab's mail and runs
+  frame.rs                 The window: direction switcher, navigation, overlays
+  views/                   mail.rs, runs.rs, settings.rs
+  overlays.rs, commands.rs New message, confirmations, keys; the command palette
+scripts/render.sh          Full-size headless renders of every direction
 ```
 
 ## Verification

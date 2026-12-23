@@ -11,6 +11,21 @@ use crate::theme::{Paint, SurfaceStyle, TabStyle};
 /// first tab on its text rail pads its leading edge by the rail less this.
 pub const STRIP_PAD: f32 = 3.0;
 
+/// How far a tab's label stands in from the tab's own edge in this direction's tab idiom, so a
+/// toolbar can put the first label (not the first pill) on its text rail.
+pub fn lead_inset(p: Paint) -> f32 {
+    tab_px(p.spec.idiom.tab)
+}
+
+fn tab_px(style: TabStyle) -> f32 {
+    match style {
+        TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket => 0.0,
+        TabStyle::Slab => 14.0,
+        TabStyle::Folder => 11.0,
+        _ => 9.0,
+    }
+}
+
 /// One tab in a [`TabBar`].
 #[derive(Clone, Debug)]
 pub struct TabItem {
@@ -94,12 +109,7 @@ impl TabBar {
                 (true, TabStyle::Gloss) => (spec.select_ink, spec.select_muted),
                 (true, _) => (p.text(), p.muted()),
             };
-            let px = match style {
-                TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket => 0.0,
-                TabStyle::Slab => 14.0,
-                TabStyle::Folder => 11.0,
-                _ => 9.0,
-            };
+            let px = tab_px(style);
             let mut tab = row().key(format!("tab-{}", item.id)).role("tab").h(h).px(px).gap(5.0).center_y();
             let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
             // The active tab's indicator is one shared shape: it flies to the tab you pick.

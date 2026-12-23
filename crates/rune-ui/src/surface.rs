@@ -269,6 +269,18 @@ pub fn control_rim_over(p: Paint, ground: Color) -> (Color, Color) {
     }
 }
 
+/// Sinks `el` (a scrolling list, a document) into the chrome as a content well where the
+/// direction has one: a white list bevelled into a grey 1995 window. Anywhere else `el` comes
+/// back as it was. Give the result the growth the element had.
+pub fn well(el: El, p: Paint) -> El {
+    match p.spec.bg_well {
+        // The bevel's two points stay clear of the content, which is clipped inside them.
+        Some(fill) => bevel(rune::col().key("well").mx(4.0).mb(4.0).px(2.0).py(2.0).fill(fill), p, false)
+            .child(el.w_full().h_full().min_h(0.0)),
+        None => el,
+    }
+}
+
 pub fn control_fill(p: Paint, active: bool) -> Color {
     let base = p.spec.bg_control;
     if active {

@@ -6,7 +6,11 @@ use rune::{Cursor, Drag, El, Phase, Tx, col, el, row};
 
 use crate::theme::{Paint, SurfaceStyle};
 
-const HANDLE_W: f32 = 10.0;
+const HANDLE_W: f32 = 9.0;
+
+fn handle_w(line: bool) -> f32 {
+    if line { 8.0 } else { HANDLE_W }
+}
 const GRIP_W: f32 = 3.0;
 const GRIP_H: f32 = 40.0;
 /// The gutter round and between tiled panes.
@@ -95,7 +99,7 @@ impl SplitPane {
             );
             let mut handle = row()
                 .key("split-divider")
-                .w(if line { 8.0 } else { HANDLE_W })
+                .w(handle_w(line))
                 .h_full()
                 .center()
                 .cursor(Cursor::ResizeEw)
@@ -103,22 +107,30 @@ impl SplitPane {
                     tx.instant();
                     access(s).drag_right_pane(d);
                 });
-            if line {
+            // The seam is always ruled: a hairline (the direction's own weight where it draws in
+            // line), with a grip that waits for the pointer. Between tiles the gutter is the seam.
+            let grip = el()
+                .key("split-grip")
+                .absolute((handle_w(line) - GRIP_W) / 2.0, 0.0)
+                .w(GRIP_W)
+                .h_full()
+                .center()
+                .a11y_hidden()
+                .child(p.corner(el().w(GRIP_W).h(GRIP_H), GRIP_W / 2.0).fill(grip_color))
+                .group_opacity(if dragging { 1.0 } else { 0.0 }, 1.0);
+            handle = handle.hover_group();
+            if !p.spec.tiled_panes {
+                let weight = if line { p.spec.border_width.max(1.0) } else { p.hair.max(0.5) };
                 handle = handle.child(
                     el().key("split-rule")
-                        .w(p.spec.border_width.max(1.0))
+                        .w(weight)
                         .h_full()
                         .fill(if dragging { p.spec.accent } else { p.spec.border })
                         .a11y_hidden(),
                 );
-            } else {
-                let grip = el().key("split-grip").w(GRIP_W).h(GRIP_H).radius(GRIP_W / 2.0).fill(grip_color).a11y_hidden();
-                // Between tiles the gutter is the divider; its grip waits for the pointer.
-                handle = if p.spec.tiled_panes {
-                    handle.hover_group().child(grip.group_opacity(if dragging { 1.0 } else { 0.0 }, 1.0))
-                } else {
-                    handle.child(grip)
-                };
+            }
+            if !line || p.spec.tiled_panes {
+                handle = handle.child(grip);
             }
             handle
         });

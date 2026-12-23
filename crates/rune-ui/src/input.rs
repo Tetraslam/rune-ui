@@ -169,6 +169,7 @@ pub struct Composer<S: 'static> {
     placeholder: String,
     submit_label: String,
     min_height: f32,
+    footer: bool,
     on_submit: Option<SubmitCb<S>>,
 }
 
@@ -185,6 +186,7 @@ impl<S: 'static> Composer<S> {
             placeholder: "Write a reply…".to_owned(),
             submit_label: "Send".to_owned(),
             min_height: 76.0,
+            footer: true,
             on_submit: None,
         }
     }
@@ -206,6 +208,14 @@ impl<S: 'static> Composer<S> {
 
     pub fn on_submit(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.on_submit = Some(Rc::new(f));
+        self
+    }
+
+    /// Whether the composer carries its own footer (format toggle, shortcut and send button).
+    /// A sheet that already ends in Send and Discard wants the editor alone; the shortcut
+    /// still sends.
+    pub fn footer(mut self, show: bool) -> Self {
+        self.footer = show;
         self
     }
 
@@ -264,6 +274,10 @@ impl<S: 'static> Composer<S> {
                 );
             }
             card = card.child(chips);
+        }
+
+        if !self.footer {
+            return card;
         }
 
         let fmt_btn = Button::new("Aa")

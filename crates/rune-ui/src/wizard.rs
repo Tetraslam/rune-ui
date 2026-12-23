@@ -100,7 +100,7 @@ impl StepIndicator {
 
     /// A segment's fill for `state`.
     pub fn segment_fill(p: Paint, state: StepState) -> Color {
-        let accent = p.k.c.bg_accent;
+        let accent = p.spec.accent;
         match state {
             StepState::Done => accent.alpha(accent.a * DONE_ALPHA),
             StepState::Current => accent,
@@ -172,7 +172,7 @@ impl DropZoneColors {
             let glyph = p.k.c.icon_muted;
             return Self { fill: card, rim: SurfaceLevel::Card.rim_over(p, card), glyph, well };
         }
-        let accent = p.k.c.bg_accent;
+        let accent = p.spec.accent;
         let wash = if p.dark() { HOVER_WASH.0 } else { HOVER_WASH.1 };
         let fill = rune_kit::over(rune::theme::for_blend(accent.alpha(wash), card), card);
         let (strong, quiet) = HOVER_RIM;

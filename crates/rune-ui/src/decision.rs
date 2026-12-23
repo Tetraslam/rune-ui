@@ -438,7 +438,7 @@ fn candidate_row(p: Paint, ground: Color, card: &str, option: &CandidateOption, 
     }
     let (wash, (strong, quiet)) = (if p.dark() { SELECTED_WASH.0 } else { SELECTED_WASH.1 }, SELECTED_RIM);
     let (top, bottom) = if p.dark() { (strong, quiet) } else { (quiet, strong) };
-    let accent = c.bg_accent;
+    let accent = p.spec.accent;
     let fill = rune::theme::for_blend(accent.alpha(wash), ground);
     row_el.fill(fill).border_gradient(surface::RIM, accent.alpha(top), accent.alpha(bottom))
 }

@@ -56,6 +56,12 @@ impl NavItem {
         self
     }
 
+    /// [`Self::trailing`] when there is something to show.
+    pub fn trailing_opt(mut self, trailing: Option<El>) -> Self {
+        self.trailing = trailing;
+        self
+    }
+
     pub fn on_press<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
         self.press = Some(TxHandler::new(move |s: &mut S, _: &mut Tx| f(s)));
         self

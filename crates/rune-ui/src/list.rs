@@ -122,12 +122,15 @@ impl ListSectionHeader {
 
     pub fn build(self, p: Paint) -> El {
         let inset = row_inset(p);
+        // A ruled or banded label runs from the pane's edge; a plain one sits on the copy's rail.
+        let lead = if ornament::label_spans(p) { inset.0 + inset.1 } else { text_rail(p) };
         let mut r = row()
             .key(self.key)
             .w_full()
             .h(if self.first { 30.0 } else { 40.0 })
-            .px(inset.0 + inset.1)
-            .pb(6.0)
+            .pl(lead)
+            .pr(inset.0 + inset.1)
+            .pb(7.0)
             .gap(10.0)
             .items_end()
             .child(ornament::section_label(p, "section-label", &self.title, 3).grow(1.0).shrink().min_w(0.0));
@@ -164,6 +167,10 @@ pub struct ListRow {
     picked: bool,
     accent: Option<Color>,
     compact: bool,
+    attachment: bool,
+    count: Option<usize>,
+    lead_width: Option<f32>,
+    trailing_width: Option<f32>,
     glide: Option<String>,
     on_press: Option<TxHandler>,
     on_double_press: Option<TxHandler>,
@@ -185,6 +192,10 @@ impl ListRow {
             picked: false,
             accent: None,
             compact: false,
+            attachment: false,
+            count: None,
+            lead_width: None,
+            trailing_width: None,
             glide: None,
             on_press: None,
             on_double_press: None,
@@ -211,8 +222,8 @@ impl ListRow {
         self
     }
 
-    /// A status tag before the trailing copy, drawn by the row so it can be knocked out of a
-    /// solid selection. Prefer it to [`Self::badge`] for a plain toned label.
+    /// A word before the trailing copy in the tone's ink, for the rare row whose state changes
+    /// what the reader does next ("failed", "draft"). Plain copy, no capsule.
     pub fn tag(mut self, label: impl Into<String>, tone: crate::theme::Tone) -> Self {
         self.tag = Some((label.into(), tone));
         self
@@ -248,6 +259,30 @@ impl ListRow {
         self
     }
 
+    /// A paperclip before the trailing copy: the item carries a file.
+    pub fn attachment(mut self, has: bool) -> Self {
+        self.attachment = has;
+        self
+    }
+
+    /// How many items the row stands for (messages in a thread). One is not worth saying.
+    pub fn count(mut self, n: usize) -> Self {
+        self.count = Some(n);
+        self
+    }
+
+    /// The primary column's width, where the default 136 points does not suit the content.
+    pub fn lead_width(mut self, width: f32) -> Self {
+        self.lead_width = Some(width);
+        self
+    }
+
+    /// The trailing slot's width (52 points holds a time or a weekday).
+    pub fn trailing_width(mut self, width: f32) -> Self {
+        self.trailing_width = Some(width);
+        self
+    }
+
     /// Shares this row's selection with every row given the same `id` (one per list), so the
     /// selection glides from row to row as the cursor moves instead of jumping. Directions
     /// that cut, and reduced motion, still land at once.
@@ -268,7 +303,7 @@ impl ListRow {
 
     pub fn build(self, p: Paint) -> El {
         let accent = self.accent.unwrap_or(p.spec.accent);
-        let row_h = if self.compact { p.m.row_h_compact + 8.0 } else { p.m.row_h - 6.0 };
+        let row_h = if self.compact { row_height(p) - 6.0 } else { row_height(p) };
         let radius = p.m.radii.md;
         let (mx, px) = row_inset(p);
 
@@ -279,45 +314,41 @@ impl ListRow {
         let muted = if knocked { on_muted } else { p.muted() };
         let faint = if knocked { on_muted } else { p.faint() };
 
+        // Unread is the only mark a row carries. A read row keeps the slot and leaves it empty.
         let mark = if let Some(custom) = self.leading {
             custom
         } else if self.picked {
-            row().key("marker").w(16.0).h(16.0).center().child(
+            row().key("marker").w(MARK_W).h(16.0).center().child(
                 icon(&icons::CHECK, 12.0).color(if knocked { on_ink } else { accent }).a11y_hidden(),
             )
+        } else if self.unread {
+            ornament::marker(p, if knocked { on_ink } else { accent }, true).w(MARK_W)
         } else {
-            ornament::marker(p, if knocked { on_ink } else { accent }, self.unread)
+            row().key("marker").w(MARK_W).h(16.0).a11y_hidden()
         };
 
-        // Weight carries unread; the darkest ink on the row is what the reader came for.
-        let lead = self.unread || self.selected || self.picked;
+        // Weight carries unread on the sender; the subject is the darkest thing on a live row.
+        let live = self.unread || self.selected || self.picked;
         let primary_font = if self.unread { p.strong() } else { p.row_title() };
-        let primary_color = if lead { ink } else { muted };
+        let primary_color = if live { ink } else { muted };
+        let subject_color = if live { ink } else { crate::color::mix_srgb(p.text(), p.muted(), 0.45) };
 
-        let has_snippet = self.snippet.as_deref().is_some_and(|s| !s.is_empty()) && !self.compact;
-        let mut mid = row().key("mid").grow(1.0).shrink().min_w(0.0).gap(8.0).center_y();
+        let has_snippet = self.snippet.as_deref().is_some_and(|s| !s.is_empty());
+        let mut mid = row().key("mid").grow(1.0).shrink().min_w(0.0).gap(10.0).center_y();
         if let Some(sec) = self.secondary {
-            // The subject is what the reader came for: full ink whenever the row is live, but
-            // only the sender's weight says unread, so two bold columns never compete.
-            let mut sec_el = text(sec)
-                .font(p.row_title())
-                .color(if lead { ink } else { muted })
-                .truncate()
-                .shrink()
-                .min_w(0.0);
-            if !has_snippet {
-                sec_el = sec_el.grow(1.0);
-            }
+            let mut sec_el = text(sec).font(p.row_title()).color(subject_color).truncate().min_w(0.0);
+            // With a snippet beside it the subject keeps its own width and the snippet gives way.
+            sec_el = if has_snippet { sec_el.shrink_by(0.25) } else { sec_el.grow(1.0).shrink() };
             mid = mid.child(sec_el);
         }
         if let Some(snip) = self.snippet.filter(|_| has_snippet) {
-            mid = mid.child(text(snip).font(p.description()).color(faint).truncate().grow(1.0).shrink().min_w(0.0));
+            mid = mid.child(text(snip).font(p.row_title()).color(faint).truncate().grow(1.0).shrink().min_w(0.0));
         }
 
-        let sender_w = if self.compact { 104.0 } else { 136.0 };
+        let lead_w = self.lead_width.unwrap_or(if self.compact { 108.0 } else { 136.0 });
         // A pointing cursor needs a gutter of its own before the row's mark.
         let lead_pad = if p.spec.idiom.selection == Selection::Cursor { px + 8.0 } else { px };
-        let mut r = row().key(self.key).h(row_h).mx(mx).pl(lead_pad).pr(px).gap(8.0).center_y();
+        let mut r = row().key(self.key).h(row_h).mx(mx).pl(lead_pad).pr(px).center_y();
         r = if self.selected {
             ornament::selected_gliding(r, p, radius, self.glide.as_deref())
         } else if self.picked {
@@ -327,26 +358,31 @@ impl ListRow {
         };
         r = r
             .child(mark)
-            .child(row().w(sender_w).shrink().child(text(self.primary).font(primary_font).color(primary_color).truncate()))
+            .child(
+                row().w(lead_w).pr(12.0).shrink().child(text(self.primary).font(primary_font).color(primary_color).truncate()),
+            )
             .child(mid);
 
+        // What recedes to the trailing edge: a file, how many messages, then when.
+        let mut meta = row().key("meta").gap(8.0).pl(10.0).center_y();
         if let Some(badge) = self.badge {
-            r = r.child(badge);
+            meta = meta.child(badge);
         }
         if let Some((label, tone)) = self.tag {
-            r = r.child(
-                crate::status_pill::StatusPill::new(label)
-                    .key("row-tag")
-                    .tone(tone)
-                    .compact(true)
-                    .on_selection(self.selected)
-                    .build(p),
-            );
+            let tone_ink = if knocked { on_ink } else { p.tone(tone) };
+            meta = meta.child(text(label).key("row-tag").font(p.meta()).color(tone_ink).nowrap());
         }
+        if self.attachment {
+            meta = meta.child(icon(&icons::PAPERCLIP, 13.0).key("row-file").color(faint).a11y_hidden());
+        }
+        if let Some(n) = self.count.filter(|&n| n > 1) {
+            meta = meta.child(text(n.to_string()).key("row-count").font(p.tabular(p.meta())).color(faint).nowrap());
+        }
+        r = r.child(meta);
         if let Some(trail) = self.trailing {
             r = r.child(
                 row()
-                    .min_w(44.0)
+                    .w(self.trailing_width.unwrap_or(52.0))
                     .justify_end()
                     .child(text(trail).font(p.tabular(p.meta())).color(if self.unread || knocked { muted } else { faint }).nowrap()),
             );
@@ -359,6 +395,26 @@ impl ListRow {
         }
         r
     }
+}
+
+/// The slot a row's unread mark sits in.
+const MARK_W: f32 = 18.0;
+
+/// How tall a list row stands at this density: 34, 38 or 42 points.
+pub fn row_height(p: Paint) -> f32 {
+    match p.density {
+        crate::theme::Density::Compact => 34.0,
+        crate::theme::Density::Standard => 38.0,
+        crate::theme::Density::Roomy => 42.0,
+    }
+}
+
+/// Where a list row's copy starts from the pane's edge, for toolbars and headers that share
+/// its rail.
+pub fn text_rail(p: Paint) -> f32 {
+    let (mx, px) = row_inset(p);
+    let cursor = if p.spec.idiom.selection == Selection::Cursor { 8.0 } else { 0.0 };
+    mx + px + cursor + MARK_W
 }
 
 /// Bulk action bar shown in place of filter tabs while rows are multi-selected.

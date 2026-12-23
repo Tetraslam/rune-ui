@@ -28,10 +28,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             TypeVoice::new()
                 .display(SERIF, 600.0, -0.18)
                 .label(SERIF, 400.0, 0.0)
-                .label_italic()
                 .label_scale(1.1)
-                .meta(SERIF, true)
-                .meta_scale(1.08)
                 .reading(SERIF, 15.5, 24.0),
         )
         .idiom(Idiom::new())
@@ -59,9 +56,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body(SERIF, 400.0, 620.0)
                 .body_tracking(0.0)
                 .label(SERIF, 400.0, 0.0)
-                .label_italic()
                 .label_scale(1.1)
-                .meta(SERIF, true)
+                .meta(SERIF)
                 .meta_scale(1.08)
                 .reading(SERIF, 16.0, 26.0)
                 .scale(1.04),
@@ -94,7 +90,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 560.0, 1.1)
                 .label_upper()
                 .label_scale(0.86)
-                .meta(SERIF, true)
+                .meta(SERIF)
                 .meta_scale(1.08)
                 .reading(SERIF, 16.5, 27.0)
                 .scale(1.04),
@@ -125,8 +121,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(crate::fonts::CONDENSED, 700.0, 0.9)
                 .label_upper()
                 .label_scale(1.12)
-                .meta(SERIF, true)
-                .meta_scale(1.06)
                 .reading(SERIF, 16.0, 25.0),
         )
         .idiom(
@@ -159,7 +153,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(ET_BOOK, 400.0, 0.0)
                 .label_italic()
                 .label_scale(1.22)
-                .meta(ET_BOOK, true)
+                .meta(ET_BOOK)
                 .meta_scale(1.2)
                 .reading(ET_BOOK, 17.0, 25.0)
                 .scale(1.12),
@@ -190,7 +184,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Mono, 500.0, 0.7)
                 .label_upper()
                 .label_scale(0.84)
-                .meta(GARAMOND, true)
+                .meta(GARAMOND)
                 .meta_scale(1.2)
                 .reading(GARAMOND, 17.5, 26.0)
                 .scale(1.14),
@@ -199,7 +193,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             Idiom::new()
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
-                .label(LabelStyle::Tag, LabelInk::Muted)
+                .label(LabelStyle::Plain, LabelInk::Muted)
                 .badge(BadgeStyle::Outline)
                 .marker(Marker::Ring),
         )
@@ -229,7 +223,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body_tracking(0.0)
                 .label(GARAMOND, 600.0, 1.3)
                 .label_upper()
-                .meta(GARAMOND, true)
+                .meta(GARAMOND)
                 .meta_scale(1.2)
                 .reading(GARAMOND, 18.0, 27.0)
                 .scale(1.16),
@@ -274,8 +268,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .display_scale(1.12)
                 .label(MINCHO, 500.0, 0.2)
                 .label_scale(1.06)
-                .meta(SERIF, true)
-                .meta_scale(1.06)
                 .reading(SERIF, 15.5, 25.0),
         )
         .idiom(
@@ -317,7 +309,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body_tracking(0.0)
                 .label(SYNE_FAMILY, 700.0, 0.6)
                 .label_upper()
-                .meta(Family::Mono, false)
+                .meta(Family::Mono)
                 .reading(Family::Mono, 13.0, 21.0)
                 .scale(0.96),
         )
@@ -351,8 +343,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .display_scale(1.08)
                 .label(SCRIPT, 600.0, 0.0)
                 .label_scale(1.5)
-                .meta(SCRIPT, false)
-                .meta_scale(1.42)
                 .reading(SERIF, 15.5, 25.0),
         )
         .idiom(
@@ -382,11 +372,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             TypeVoice::new()
                 .display(MARKER, 700.0, 0.0)
                 .display_scale(1.08)
-                .body(MARKER, 450.0, 680.0)
-                .body_tracking(0.0)
+                .body(Family::Sans, 450.0, 620.0)
                 .label(MARKER, 650.0, 0.1)
-                .meta(MARKER, false)
-                .reading(MARKER, 15.0, 24.0),
+                .reading(Family::Sans, 14.5, 23.0),
         )
         .idiom(
             Idiom::new()

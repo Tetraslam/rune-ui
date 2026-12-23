@@ -41,7 +41,7 @@ const _: () = assert!(TOOLS_TOP + TOOLS_H / 2.0 == PANEL_INSET + HEADER_H / 2.0,
 /// lights and the toggle on the pane header's centre line.
 const SIDEBAR_TOP: f32 = PANEL_INSET + HEADER_H + 8.0;
 
-type Controls = Box<dyn FnOnce(Paint, ShellStyle) -> Vec<El>>;
+type Controls = Box<dyn FnOnce(Paint, ShellStyle, bool) -> Vec<El>>;
 
 /// The window: a sidebar of navigation beside the content pane (`>= 800` pt), or a compact
 /// horizontal top bar above the full-width pane (`< 800` pt), framed in a [`ShellStyle`].
@@ -60,6 +60,8 @@ pub struct SettingsShell {
     controls: Option<Controls>,
     style: ShellStyle,
     fill_body: bool,
+    header: Option<bool>,
+    toggle: bool,
 }
 
 impl SettingsShell {
@@ -79,6 +81,8 @@ impl SettingsShell {
             controls: None,
             style: ShellStyle::default(),
             fill_body: false,
+            header: Some(true),
+            toggle: true,
         }
     }
 
@@ -86,6 +90,28 @@ impl SettingsShell {
     /// (for split panes, virtualized lists, editors, and galleries).
     pub fn fill_body(mut self, fill: bool) -> Self {
         self.fill_body = fill;
+        self
+    }
+
+    /// Whether the pane carries a header with its title. A workspace whose sidebar already says
+    /// where you are does not need one: the content's own toolbar leads.
+    pub fn header(mut self, show: bool) -> Self {
+        self.header = Some(show);
+        self
+    }
+
+    /// Leaves the header to the direction: drawn where it is part of the idiom (a 1995 caption
+    /// bar, a System 7 pinstripe, a sign band, a masthead), absent where it would only repeat
+    /// the sidebar.
+    pub fn header_idiomatic(mut self) -> Self {
+        self.header = None;
+        self
+    }
+
+    /// Whether the sidebar shows its floating collapse toggle. Off, the sidebar still resizes
+    /// and collapses from the app's own shortcut.
+    pub fn sidebar_toggle(mut self, show: bool) -> Self {
+        self.toggle = show;
         self
     }
 
@@ -157,13 +183,15 @@ impl SettingsShell {
         let state = *state;
         let access: Access<S> = Rc::new(access);
         self.sidebar = Some(state);
-        self.controls = Some(Box::new(move |p: Paint, style: ShellStyle| {
+        self.controls = Some(Box::new(move |p: Paint, style: ShellStyle, toggle: bool| {
             let state = state.fitted(p, style);
             let mut controls = Vec::new();
             if state.open {
                 controls.push(sidebar::resize_handle(p, state, style, Rc::clone(&access)));
             }
-            controls.push(sidebar::toggle(p, state, style, access));
+            if toggle {
+                controls.push(sidebar::toggle(p, state, style, access));
+            }
             controls
         }));
         self
@@ -249,7 +277,7 @@ impl SettingsShell {
             pane_body(p, "body", self.body, Some(rule.clone()))
         };
         let pane = pane
-            .child(header(p, &self.title, self.actions, 0.0, &rule, self.fill_body))
+            .children(shows_header(p, self.header).then(|| header(p, &self.title, self.actions, 0.0, &rule, self.fill_body)))
             .child(body_el);
         col()
             .key("window")
@@ -344,11 +372,13 @@ impl SettingsShell {
         } else {
             pane_body(p, "body", self.body, Some(rule.clone()))
         };
+        let clearance = if self.toggle { clearance } else { 0.0 };
         let pane = pane
             .motion(SIDEBAR_SPRING)
-            .child(header(p, &self.title, self.actions, clearance, &rule, self.fill_body))
+            .children(shows_header(p, self.header).then(|| header(p, &self.title, self.actions, clearance, &rule, self.fill_body)))
             .child(body_el);
-        let controls = self.controls.map(|controls| controls(p, style)).unwrap_or_default();
+        let toggle = self.toggle;
+        let controls = self.controls.map(|controls| controls(p, style, toggle)).unwrap_or_default();
         row()
             .key("window")
             .role("window")
@@ -363,6 +393,26 @@ impl SettingsShell {
             .child(el().key("drag-inset").absolute(0.0, 0.0).w_full().h(PANEL_INSET).window_drag())
             .children(controls)
     }
+}
+
+/// Whether the pane header is drawn: as asked, or (left to the direction) only where the
+/// header is one of the direction's own structures.
+fn shows_header(p: Paint, asked: Option<bool>) -> bool {
+    asked.unwrap_or(is_caption(p))
+}
+
+/// Whether the direction's header is an operating system's caption bar: the one header that
+/// belongs on every window, and that stands a caption's height, not a toolbar's.
+fn is_caption(p: Paint) -> bool {
+    matches!(p.spec.idiom.header, HeaderStyle::TitleBar | HeaderStyle::Striped)
+}
+
+/// A caption bar's height.
+const CAPTION_H: f32 = 28.0;
+
+/// How tall the pane header stands in this direction.
+pub fn header_height(p: Paint) -> f32 {
+    if is_caption(p) { CAPTION_H } else { p.m.header_h }
 }
 
 /// The window ground's backdrop, light and print. A flush shell has no ground showing (its
@@ -394,7 +444,7 @@ const CAPTION_INSET: f32 = 3.0;
 /// belongs under it.
 fn header_dressing(p: Paint) -> (Vec<El>, bool) {
     let s = p.spec;
-    let h = p.m.header_h;
+    let h = header_height(p);
     let layer = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
     match s.idiom.header {
         HeaderStyle::Plain | HeaderStyle::Markdown | HeaderStyle::Cartouche | HeaderStyle::Slab | HeaderStyle::TitleBlock => {
@@ -448,7 +498,7 @@ fn header_title(p: Paint, title: &str) -> El {
         .key("pane-title")
         .role("heading")
         .level(1)
-        .font(p.title())
+        .font(if is_caption(p) { p.strong() } else { p.title() })
         .color(if filled { s.header_ink } else { p.text() })
         .truncate();
     match s.idiom.header {
@@ -506,7 +556,7 @@ fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f
         let slot = if centred { slot.child(spacer("title-lead")) } else { slot };
         slot.child(header_title(p, title)).child(spacer("title-air")).children(actions)
     };
-    let header_bar = row().window_drag().key("pane-header").w_full().h(p.m.header_h).children(dressing);
+    let header_bar = row().window_drag().key("pane-header").w_full().h(header_height(p)).children(dressing);
     let header_bar = if full_width {
         header_bar.child(line(
             row()
@@ -541,7 +591,7 @@ fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f
     }
     header_bar.child(
         el().key("header-rule")
-            .absolute(0.0, p.m.header_h - hair)
+            .absolute(0.0, header_height(p) - hair)
             .w_full()
             .h(hair)
             .fill(p.spec.border)

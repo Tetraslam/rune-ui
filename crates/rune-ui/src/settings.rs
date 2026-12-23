@@ -39,11 +39,34 @@ const COPY_MIN_WIDTH: f32 = 120.0;
 /// Wires a row's toggle onto its [`Switch`] once the row is built (the row's state type is
 /// known only where the handler is given).
 type AttachSwitch = Box<dyn FnOnce(Switch) -> Switch>;
+/// The same toggle as press handlers, for directions that draw the switch as a check box.
+type SwitchActs = Box<dyn FnOnce() -> rune_headless::Acts>;
 
 enum RowKind {
     Static,
-    Switch { on: bool, attach: AttachSwitch },
+    Switch { on: bool, attach: AttachSwitch, acts: SwitchActs },
     Press { role: &'static str, chevron: bool, handler: TxHandler },
+}
+
+/// Whether this direction draws a switch as a check box: the bevelled and pixel operating
+/// systems, which have no switch.
+fn check_boxes(p: Paint) -> bool {
+    matches!(p.spec.surface_style, crate::theme::SurfaceStyle::BevelClassic | crate::theme::SurfaceStyle::PixelStep)
+}
+
+/// A square check box in the direction's own field: sunk into a bevel, or ruled in pixels.
+fn check_box(p: Paint, on: bool) -> El {
+    const SIDE: f32 = 15.0;
+    let s = p.spec;
+    let field = el().key("check-box").size(SIDE, SIDE).center().fill(s.bg_well.unwrap_or(s.bg_control));
+    let field = if s.surface_style == crate::theme::SurfaceStyle::BevelClassic {
+        surface::bevel(field, p, false)
+    } else {
+        field.border(s.border_width.max(1.0), s.border_strong)
+    };
+    row().key("check-root").h(22.0).center_y().focus_ring(2.0, 1.0, p.k.c.border_focus).child(
+        field.children(on.then(|| icon(&crate::icons::CHECK, 11.0).key("check").color(s.ink).a11y_hidden())).a11y_hidden(),
+    )
 }
 
 /// One setting row inside a [`SettingsCard`].
@@ -141,9 +164,16 @@ impl SettingsRow {
     /// [`Self::switch`] with [`Tx`].
     pub fn switch_tx<S: 'static>(mut self, on: bool, on_toggle: impl Fn(&mut S, bool, &mut Tx) + 'static) -> Self {
         let next = !on;
+        let toggle = std::rc::Rc::new(on_toggle);
+        let boxed = std::rc::Rc::clone(&toggle);
         let attach: AttachSwitch =
-            Box::new(move |switch| switch.on_toggle_tx(move |s: &mut S, tx: &mut Tx| on_toggle(s, next, tx)));
-        self.kind = RowKind::Switch { on, attach };
+            Box::new(move |switch| switch.on_toggle_tx(move |s: &mut S, tx: &mut Tx| toggle(s, next, tx)));
+        let acts: SwitchActs = Box::new(move || {
+            let mut acts = rune_headless::Acts::new();
+            acts.press_tx(move |s: &mut S, tx: &mut Tx| boxed(s, next, tx));
+            acts
+        });
+        self.kind = RowKind::Switch { on, attach, acts };
         self
     }
 
@@ -232,14 +262,24 @@ impl SettingsRow {
 
         let mut controls = self.controls;
         let kind = match self.kind {
-            RowKind::Switch { on, attach } => {
-                let mut sw = Switch::new(on).label(self.title.clone()).hide_label();
-                if self.disabled {
-                    sw = sw.state(State::Disabled);
+            RowKind::Switch { on, attach, acts } => {
+                let mut switch = if check_boxes(p) {
+                    // An operating system from before the switch says on and off with a check box.
+                    rune_headless::Switch::new(on, check_box(p, on))
+                        .disabled(self.disabled)
+                        .with_acts(if self.disabled { rune_headless::Acts::new() } else { acts() })
+                        .label(self.title.clone())
+                        .build()
+                        .key("switch")
                 } else {
-                    sw = attach(sw);
-                }
-                let mut switch = sw.build(p.k).key("switch");
+                    let mut sw = Switch::new(on).label(self.title.clone()).hide_label();
+                    if self.disabled {
+                        sw = sw.state(State::Disabled);
+                    } else {
+                        sw = attach(sw);
+                    }
+                    sw.build(p.k).key("switch")
+                };
                 if let Some(said) = said.clone() {
                     switch = switch.description(said);
                 }
@@ -288,7 +328,7 @@ impl SettingsRow {
         };
 
         if self.highlighted {
-            built = built.fill(p.k.c.bg_accent.alpha(0.12));
+            built = built.fill(p.spec.accent.alpha(0.12));
         }
 
         match kind {

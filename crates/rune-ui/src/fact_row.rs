@@ -452,7 +452,7 @@ impl OtpRow {
 fn countdown(p: Paint, remaining: f32, period: f32) -> El {
     let secs = otp_seconds(remaining);
     let warning = otp_tone(remaining) == Tone::Warning;
-    let (mark, ink) = if warning { (p.tone_mark(Tone::Warning), p.warning()) } else { (p.k.c.bg_accent, p.muted()) };
+    let (mark, ink) = if warning { (p.tone_mark(Tone::Warning), p.warning()) } else { (p.spec.accent, p.muted()) };
     let fraction = otp_fraction(remaining, period);
     let track = row()
         .key("track")
