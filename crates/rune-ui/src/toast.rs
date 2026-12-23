@@ -13,6 +13,7 @@ use rune::{
 };
 use rune_kit::{Kit, ToastEffect, ToastEvent, ToastPage, ToastStack, glyphs};
 
+use crate::theme::Corners as _;
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::{Paint, Tone};
@@ -418,8 +419,7 @@ fn build_card<S: 'static>(
             .mt((line - ACTION_H) / 2.0)
             .px(10.0)
             .center()
-            .radius(CONTROL_RADIUS)
-            .continuous_corners()
+            .rounded_for(p, CONTROL_RADIUS)
             .fill(tint(k, 0.08, 0.05))
             .hover(tint(k, 0.14, 0.09))
             .border_gradient(surface::RIM, rim_top, rim_bottom)
@@ -447,8 +447,7 @@ fn build_card<S: 'static>(
             // Its glyph, not its hit area, lines up with the card's inset.
             .mr(-(CLOSE - CLOSE_GLYPH) / 2.0)
             .center()
-            .radius(CONTROL_RADIUS)
-            .continuous_corners()
+            .rounded_for(p, CONTROL_RADIUS)
             .hover(tint(k, 0.08, 0.06))
             .focusable(true)
             .keyboard_focus_only()

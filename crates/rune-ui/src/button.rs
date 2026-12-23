@@ -69,8 +69,11 @@ impl ButtonTone {
                 }
             }
             Self::Neutral => {
-                let fill = s.bg_control;
-                let hover = if dark {
+                // A 1995 push button is cut from the window's own grey, not from a field's white.
+                let fill = if s.surface_style == SurfaceStyle::BevelClassic { s.bg_panel } else { s.bg_control };
+                let hover = if s.surface_style == SurfaceStyle::BevelClassic {
+                    fill
+                } else if dark {
                     mix_srgb(fill, white, 0.07)
                 } else {
                     mix_srgb(fill, black, 0.035)
@@ -196,8 +199,8 @@ impl ButtonSize {
 
     pub fn radius(self, p: Paint) -> f32 {
         match self {
-            Self::Regular => p.m.radii.md,
-            Self::Small => p.m.radii.sm,
+            Self::Regular => p.spec.button_radius.unwrap_or(p.m.radii.md),
+            Self::Small => p.spec.button_radius.map_or(p.m.radii.sm, |r| (r - 1.0).max(0.0)),
         }
     }
 
@@ -211,31 +214,36 @@ impl ButtonSize {
 
 pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El {
     let m = tone.material(p);
+    let style = p.spec.surface_style;
+    let solid = !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted);
+    let bevelled = style == SurfaceStyle::BevelClassic && solid;
     let bw = p.spec.border_width.max(RIM);
     let mut el = p.corner(el, radius).fill(m.fill);
 
-    if p.spec.surface_style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
-        let top = mix_srgb(m.fill, Color::WHITE, if p.dark() { 0.16 } else { 0.28 });
-        let bot = mix_srgb(m.fill, Color::BLACK, if p.dark() { 0.14 } else { 0.06 });
+    if style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
+        // A gel: light pooling at the top, the colour deepening toward the foot.
+        let top = mix_srgb(m.fill, Color::WHITE, if p.dark() { 0.20 } else { 0.34 });
+        let bot = mix_srgb(m.fill, Color::BLACK, if p.dark() { 0.16 } else { 0.08 });
         el = el.gradient(top, bot);
     }
 
-    if let Some((top, bottom)) = m.rim {
+    if bevelled {
+        el = crate::surface::bevel(el, p, true);
+        if tone == ButtonTone::Primary {
+            // The default button: one more black line round the bevel.
+            el = el.box_shadow(Shadow { spread: 1.0, color: p.spec.border_strong, ..Shadow::default() });
+        }
+    } else if let Some((top, bottom)) = m.rim {
         el = el.border_gradient(bw, top, bottom);
     }
 
-    match p.spec.surface_style {
-        SurfaceStyle::HardOffset if !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted) => {
-            el = el.box_shadow(Shadow { x: 2.5, y: 2.5, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
+    match style {
+        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep if solid => {
+            let d = if style == SurfaceStyle::HardOffset { 2.5 } else { 2.0 } * p.spec.lift;
+            el = el.box_shadow(Shadow { x: d, y: d, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
         }
-        SurfaceStyle::PixelStep if !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted) => {
-            el = el.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
-        }
-        SurfaceStyle::BevelClassic if !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted) => {
-            el = el
-                .box_shadow(Shadow { x: 1.5, y: 1.5, blur: 0.0, color: p.spec.bevel_light, inset: true, ..Shadow::default() })
-                .box_shadow(Shadow { x: -1.5, y: -1.5, blur: 0.0, color: p.spec.bevel_dark, inset: true, ..Shadow::default() });
-        }
+        SurfaceStyle::BevelClassic | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {}
+        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => {}
         _ => {
             if let Some(color) = m.contact {
                 el = el.box_shadow(Shadow { y: 1.0, blur: 2.0, color, ..Shadow::default() });

@@ -37,6 +37,7 @@ use rune::{
     Align, Anim, El, HasPopup, Key, KeyEvent, PointerEvent, ScrollSpec, Side, Tx, WheelEvent, col, el, icon, row, text,
 };
 
+use crate::theme::Corners as _;
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::Paint;
@@ -230,7 +231,7 @@ impl<'a, S: 'static> Picker<'a, S> {
                 .focus_ring(2.0, 1.0, c.border_focus);
             motion::tactile_press(mold, p)
         } else {
-            let pill = visual.radius(m.radii.sm).continuous_corners().focus_ring(2.0, 2.0, c.border_focus);
+            let pill = visual.rounded_for(p, m.radii.sm).focus_ring(2.0, 2.0, c.border_focus);
             if open { pill.fill(c.hover) } else { pill }
         };
         visual = p.k.interactive(visual.child(chevron));
@@ -344,6 +345,8 @@ impl<'a, S: 'static> Picker<'a, S> {
 
     fn option_row(&self, p: Paint, options: &Rc<[PickerOption]>, option: &PickerOption, look: RowLook) -> El {
         let (c, m) = (&p.k.c, p.m);
+        let solid = crate::ornament::selection_is_solid(p);
+        let wash = crate::ornament::highlight_wash(p);
         let lead = option.icon.map(|glyph| icon(glyph, m.icon).key("icon").color(c.icon_base).a11y_hidden());
         let detail = option.detail.clone().map(|copy| {
             text(copy).key("detail").font(p.description()).color(p.faint()).shrink().truncate().a11y_hidden()
@@ -358,8 +361,7 @@ impl<'a, S: 'static> Picker<'a, S> {
             .pr(6.0)
             .gap(8.0)
             .center_y()
-            .radius((m.radii.lg - PAD).max(0.0))
-            .continuous_corners()
+            .rounded_for(p, (m.radii.lg - PAD).max(0.0))
             .role("option")
             .label(option.label.clone())
             .position_in_set(look.index + 1, look.count)
@@ -370,7 +372,7 @@ impl<'a, S: 'static> Picker<'a, S> {
                 text(option.label.clone())
                     .key("label")
                     .font(p.row_title())
-                    .color(p.text())
+                    .color(if look.highlighted && solid { p.spec.select_ink } else { p.text() })
                     .grow(1.0)
                     .shrink()
                     .truncate()
@@ -382,12 +384,12 @@ impl<'a, S: 'static> Picker<'a, S> {
             return row_el.layer_opacity(0.45);
         }
         if look.highlighted {
-            row_el = row_el.fill(c.hover);
+            row_el = row_el.fill(wash);
         }
         // While the keyboard steers, its highlight is the only one: a resting pointer's row
         // doesn't light up beside it.
-        if !look.keyboard {
-            row_el = row_el.hover(c.hover);
+        if !look.keyboard && !solid {
+            row_el = row_el.hover(wash);
         }
         let (access, track) = (Rc::clone(&self.access), Rc::clone(&self.access));
         let choose = self.on_choose.clone();

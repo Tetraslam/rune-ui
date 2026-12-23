@@ -11,7 +11,7 @@
 //! StatusPill::new(unread.to_string()).compact(true).tabular(true).build(p)
 //! ```
 
-use rune::{Color, El, TextStyle, el, row, text};
+use rune::{Color, El, TextStyle};
 
 use crate::color::WASH;
 use crate::surface;
@@ -26,9 +26,6 @@ pub const DOT: f32 = 6.0;
 const PX: f32 = 8.0;
 const COMPACT_PX: f32 = 5.0;
 /// A dot is round and light, so the pill's leading inset gives it this much back.
-const DOT_OPTICAL: f32 = 1.0;
-const DOT_GAP: f32 = 5.0;
-const COMPACT_DOT_GAP: f32 = 4.0;
 /// The compact legend: a half step under the tag size, so a count sits inside 16 points.
 const COMPACT_SIZE: f32 = 10.5;
 
@@ -74,6 +71,7 @@ pub struct StatusPill {
     dot: bool,
     tabular: bool,
     compact: bool,
+    on_selection: bool,
 }
 
 impl StatusPill {
@@ -86,6 +84,7 @@ impl StatusPill {
             dot: false,
             tabular: false,
             compact: false,
+            on_selection: false,
         }
     }
 
@@ -117,32 +116,46 @@ impl StatusPill {
         self
     }
 
+    /// The pill sits on a selected row: where the direction's selection is a solid colour, the
+    /// pill is knocked out of it in the selection's own ink instead of keeping its tone.
+    pub fn on_selection(mut self, on: bool) -> Self {
+        self.on_selection = on;
+        self
+    }
+
     pub fn build(self, p: Paint) -> El {
-        let colors = PillColors::of(p, self.tone);
-        let (h, px, gap) =
-            if self.compact { (COMPACT_H, COMPACT_PX, COMPACT_DOT_GAP) } else { (PILL_H, PX, DOT_GAP) };
+        let mut colors = PillColors::of(p, self.tone);
+        if self.on_selection && crate::ornament::selection_is_solid(p) {
+            let ink = p.spec.select_ink;
+            colors = PillColors { fill: Color::TRANSPARENT, rim: (ink.alpha(0.6), ink.alpha(0.6)), ink, dot: ink };
+        }
+        let (h, px) = if self.compact { (COMPACT_H, COMPACT_PX) } else { (PILL_H, PX) };
         let font = TextStyle { line_height: 12.0, ..p.tag() };
-        let font = if self.compact { TextStyle { size: COMPACT_SIZE, ..font } } else { font };
+        let font = if self.compact && p.spec.type_voice.snap == 0.0 { TextStyle { size: COMPACT_SIZE, ..font } } else { font };
         let font = if self.tabular { p.tabular(font) } else { font };
-        let dot = self.dot.then(|| {
-            el().key("dot").size(DOT, DOT).radius(DOT / 2.0).fill(colors.dot).a11y_hidden()
-        });
-        let (top, bottom) = colors.rim;
-        row()
-            .key(self.key)
-            .h(h)
-            // A lone digit sits in a circle, never a sliver.
-            .min_w(h)
-            .pl(if self.dot { px - DOT_OPTICAL } else { px })
-            .pr(px)
-            .gap(gap)
-            .center()
-            .radius(h / 2.0)
-            .continuous_corners()
-            .fill(colors.fill)
-            .border_gradient(surface::RIM, top, bottom)
-            .children(dot)
-            .child(text(self.label).key("label").font(font).color(colors.ink))
+        crate::ornament::tag(
+            p,
+            crate::ornament::TagColors {
+                wash: colors.fill,
+                rim: colors.rim,
+                ink: colors.ink,
+                signal: colors.dot,
+                toned: p.state(self.tone).is_some(),
+            },
+            crate::ornament::TagSpec {
+                key: self.key,
+                label: self.label,
+                font,
+                height: h,
+                px,
+                // A lone digit sits in a circle, never a sliver.
+                radius: h / 2.0,
+                dot: self.dot,
+                count: self.tabular,
+                lead: None,
+                trail: None,
+            },
+        )
     }
 }
 

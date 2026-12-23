@@ -38,6 +38,7 @@ use std::rc::Rc;
 
 use rune::{Align, Anim, Curve, Easing, El, HasPopup, Key, KeyEvent, PointerEvent, Side, Tx, col, el, icon, row, text};
 
+use crate::theme::Corners as _;
 use crate::color::WASH;
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
@@ -241,9 +242,12 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
         let (ink, glyph_rest, glyph_lit, wash) = if item.danger {
             (c.danger.fg, c.danger.fg, c.danger.fg, c.danger.icon.alpha(WASH))
         } else {
-            (p.text(), c.icon_muted, c.icon_base, c.hover)
+            (p.text(), c.icon_muted, c.icon_base, crate::ornament::highlight_wash(p))
         };
         let lit = look.lit == Some(at);
+        // A solid highlight (a 1995 menu's navy bar) knocks the row's copy out of it.
+        let solid = !item.danger && crate::ornament::selection_is_solid(p);
+        let (ink_lit, glyph_lit) = if solid { (p.spec.select_ink, p.spec.select_ink) } else { (ink, glyph_lit) };
         let lead = look.icons.then(|| {
             let glyph = item.icon.map(|glyph| {
                 icon(glyph, GLYPH).color(if lit { glyph_lit } else { glyph_rest }).group_color(glyph_lit)
@@ -263,14 +267,23 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
             .pr(ROW_PR)
             .gap(GLYPH_GAP)
             .center_y()
-            .radius(row_radius(p))
-            .continuous_corners()
+            .rounded_for(p, row_radius(p))
             .role(if item.checked { "menuitemcheckbox" } else { "menuitem" })
             .label(item.label.clone())
             .position_in_set(ordinal, count)
             .disabled(item.disabled)
             .children(lead)
-            .child(text(item.label.clone()).key("label").font(p.row_title()).color(ink).grow(1.0).shrink().truncate().a11y_hidden())
+            .child(
+                text(item.label.clone())
+                    .key("label")
+                    .font(p.row_title())
+                    .color(if lit { ink_lit } else { ink })
+                    .group_color(ink_lit)
+                    .grow(1.0)
+                    .shrink()
+                    .truncate()
+                    .a11y_hidden(),
+            )
             .children(keys)
             .children(check);
         if item.checked {

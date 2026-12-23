@@ -9,6 +9,7 @@ use std::rc::Rc;
 use rune::{El, LiveRegion, Spring, SpringPair, Transition, Tx, el, icon, row, text};
 pub use rune_kit::CopyButtonState;
 
+use crate::theme::Corners as _;
 use crate::button::DISABLED_ALPHA;
 use crate::motion;
 use crate::theme::{Paint, Tone};
@@ -182,8 +183,7 @@ impl<S: 'static> CopyButton<S> {
             .h(g.height)
             .gap(g.gap)
             .center()
-            .radius(p.m.radii.sm)
-            .continuous_corners()
+            .rounded_for(p, p.m.radii.sm)
             .child(slot);
         btn = match g.width {
             Some(w) => btn.w(w),

@@ -12,11 +12,12 @@
 use std::rc::Rc;
 
 use rune::{
-    Anim, Color, El, PointerEvent, ScrollFade, ScrollSpec, Spring, TextStyle, Tx, WheelEvent, col, el, icon, rich,
+    Anim, El, PointerEvent, ScrollFade, ScrollSpec, Spring, TextStyle, Tx, WheelEvent, col, el, icon, rich,
     row, text,
 };
 use rune_kit::{FieldMetrics, TextInput};
 
+use crate::theme::Corners as _;
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::Paint;
@@ -219,7 +220,7 @@ impl<S: 'static> CommandPalette<S> {
             .max_w(self.width)
             .shrink()
             .min_h(0.0)
-            .clip_rounded(FRAME_RADIUS)
+            .clip_rounded(p.round(FRAME_RADIUS))
             .preserve_focus_on_press(true)
             // Whole the frame it mounts: a plain fade here would play on its own under the
             // motionless layer, so ⌘K would visibly flash in over a few frames.
@@ -314,8 +315,7 @@ impl<S: 'static> CommandPalette<S> {
                 .mr(8.0)
                 .gap(2.0)
                 .center_y()
-                .radius(6.0)
-                .continuous_corners()
+                .rounded_for(p, 6.0)
                 .fill(surface::tint(p, 0.07, 0.05))
                 .box_shadow(inner_rim(p, 0.06, 0.06))
                 .on_press(move |s: &mut S, tx: &mut Tx| {
@@ -341,8 +341,16 @@ impl<S: 'static> CommandPalette<S> {
         let submenu = item.submenu;
 
         // Searching, the title steps down so the letters that matched stand out at full ink.
-        let rest = if searching && !hit.indices.is_empty() { c.text_muted } else { c.text_base };
-        let title = rich(item.title.clone(), highlight(&item.title, &hit.indices, c.text_base))
+        let knocked = on && crate::ornament::selection_is_solid(p);
+        let lit = if knocked { p.spec.select_ink } else { c.text_base };
+        let rest = if knocked {
+            if searching && !hit.indices.is_empty() { p.spec.select_muted } else { lit }
+        } else if searching && !hit.indices.is_empty() {
+            c.text_muted
+        } else {
+            c.text_base
+        };
+        let title = rich(item.title.clone(), highlight(&item.title, &hit.indices, lit))
             .key("title")
             .font(p.row_title())
             .color(rest)
@@ -353,7 +361,7 @@ impl<S: 'static> CommandPalette<S> {
             Some(
                 icon(k.glyph.caret_right, 14.0)
                     .key("submenu")
-                    .color(if on { c.icon_muted } else { c.icon_faint })
+                    .color(if knocked { p.spec.select_muted } else if on { c.icon_muted } else { c.icon_faint })
                     .a11y_hidden(),
             )
         } else if !item.keys.is_empty() {
@@ -371,10 +379,12 @@ impl<S: 'static> CommandPalette<S> {
             .h(ROW_H)
             .px(INSET)
             .gap(ICON_GAP)
-            .radius(ROW_RADIUS)
-            .continuous_corners()
-            .center_y()
-            .fill(if on { surface::tint(p, 0.075, 0.055) } else { Color::TRANSPARENT })
+            .rounded_for(p, ROW_RADIUS)
+            .center_y();
+        if on {
+            built = crate::ornament::highlighted(built, p);
+        }
+        let mut built = built
             // The highlight lands on the row in the next frame; it never fades between rows.
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
             // Only a pointer that really moves takes the highlight: rows the keyboard or a scroll
@@ -397,7 +407,7 @@ impl<S: 'static> CommandPalette<S> {
             })
             .child(match item.icon {
                 Some(glyph) => {
-                    icon(glyph, ICON).key("icon").color(if on { c.icon_base } else { c.icon_muted }).a11y_hidden()
+                    icon(glyph, ICON).key("icon").color(if knocked { lit } else if on { c.icon_base } else { c.icon_muted }).a11y_hidden()
                 }
                 None => el().key("icon").size(ICON, ICON).a11y_hidden(),
             })
@@ -411,7 +421,7 @@ impl<S: 'static> CommandPalette<S> {
                     .center_y()
                     .child(title.shrink())
                     .children(item.subtitle.clone().map(|sub| {
-                        text(sub).key("subtitle").font(p.description()).color(p.faint()).shrink().truncate().a11y_hidden()
+                        text(sub).key("subtitle").font(p.description()).color(if knocked { p.spec.select_muted } else { p.faint() }).shrink().truncate().a11y_hidden()
                     })),
             )
             .children(trailing);

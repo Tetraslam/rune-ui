@@ -2,10 +2,10 @@
 //! SplitPane, TabBar, SearchBar, SelectionBar, ListSectionHeader, ListRow, Badge, AttachmentChip,
 //! Callout, Composer, and KeyHintBar.
 
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_ui::{
     AttachmentChip, Badge, Button, ButtonSize, ButtonTone, Callout, Composer, EmptyState, KeyHintBar, ListRow,
-    ListSectionHeader, Paint, SearchBar, SelectionBar, SplitPane, StatusPill, TabBar, TabItem, Toast, Tone, icons,
+    ListSectionHeader, Paint, SearchBar, SelectionBar, SplitPane, TabBar, TabItem, Toast, Tone, icons,
 };
 
 use crate::state::{Studio, ThreadItem};
@@ -113,11 +113,10 @@ fn build_list_pane(s: &Studio, p: Paint) -> El {
             let selected = pos == ws.list.selected;
             let picked = ws.list.is_picked(&item.id);
             let ids_click = vis_ids.clone();
-            let badge = StatusPill::new(item.tag).key(format!("tag-{}", item.id)).tone(item.tag_tone).compact(true).build(p);
             let mut list_row = ListRow::new(format!("row-{}", item.id), item.sender)
                 .secondary(item.subject)
                 .trailing(item.time)
-                .badge(badge)
+                .tag(item.tag, item.tag_tone)
                 .unread(item.unread)
                 .selected(selected)
                 .picked(picked)
@@ -171,7 +170,7 @@ fn build_detail_pane(s: &Studio, p: Paint) -> El {
     let body_paragraphs = item.body.split("\n\n").enumerate().map(|(i, para)| {
         text(para.to_owned())
             .key(format!("para-{i}"))
-            .font(p.row_title())
+            .font(p.reading())
             .color(p.text())
             .wrap()
             .w_full()
@@ -202,7 +201,7 @@ fn build_detail_pane(s: &Studio, p: Paint) -> El {
     }
 
     content = content
-        .child(el().w_full().h(p.hair.max(0.5)).fill(p.spec.border).a11y_hidden())
+        .child(p.divider())
         .children(body_paragraphs);
 
     if item.tag_tone == Tone::Danger {

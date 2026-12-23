@@ -7,7 +7,7 @@ mod spec;
 
 use std::sync::OnceLock;
 
-use rune::{Anim, Color, Curve, Easing, El, TextStyle, text};
+use rune::{Anim, Color, Curve, Easing, El, TextStyle};
 use rune_kit::{Kit, PaletteFocus, PaletteSeed, Radius, StateColors};
 
 use crate::color::{mix_srgb, srgb};
@@ -17,7 +17,10 @@ use crate::surface::{self, SurfaceLevel};
 
 pub use directions::{DirectionTheme, THEME_COUNT};
 pub use profiles::{COMPACT, ROOMY, STANDARD};
-pub use spec::{DirectionCategory, MotionProfile, SurfaceStyle, ThemeDraft, ThemeSpec, TypeVoice};
+pub use spec::{
+    BadgeStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, Material, MotionProfile,
+    Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
+};
 
 pub use crate::color::wcag as contrast;
 pub use crate::layout::ShellLayout;
@@ -260,7 +263,8 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     k.c.submit_fg = spec.accent_on;
     k.c.submit_icon = spec.accent_on;
     k.c.knob = if spec.dark { srgb(0xf4f4f6) } else { srgb(0xffffff) };
-    k.c.knob_on = spec.accent_on;
+    // A switch's knob stays the knob's own white unless it would vanish against the accent.
+    k.c.knob_on = if crate::color::wcag(k.c.knob, spec.accent) >= 1.6 { k.c.knob } else { spec.accent_on };
 
     k.c.border_muted = mix_srgb(spec.bg_panel, spec.border, 0.7);
     k.c.border_base = spec.border;
@@ -280,16 +284,21 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     // Apply direction's own radii & typography families onto the kit.
     k.radius = spec.radii.kit();
     let tv = spec.type_voice;
-    let body_fam = tv.body_family;
-    let sc = tv.scale;
-    k.ty.ui = TextStyle { family: body_fam, size: (13.0 * sc).round(), ..k.ty.ui };
-    k.ty.ui_medium = TextStyle { family: body_fam, size: (13.0 * sc).round(), ..k.ty.ui_medium };
-    k.ty.ui_compact = TextStyle { family: body_fam, size: (13.0 * sc).round(), ..k.ty.ui_compact };
-    k.ty.small = TextStyle { family: body_fam, size: (11.0 * sc).round(), ..k.ty.small };
-    k.ty.small_medium = TextStyle { family: body_fam, size: (11.0 * sc).round(), ..k.ty.small_medium };
-    k.ty.body = TextStyle { family: body_fam, size: (14.0 * sc).round(), ..k.ty.body };
-    k.ty.body_medium = TextStyle { family: tv.display_family, size: (14.5 * sc).round(), weight: tv.display_weight.min(650.0), ..k.ty.body_medium };
-    k.ty.mono = TextStyle { family: tv.mono_family, size: (12.0 * sc).round(), ..k.ty.mono };
+    let body = |base: TextStyle, points: f32, weight: f32| TextStyle {
+        family: tv.body_family,
+        size: tv.size(points),
+        weight,
+        tracking: tv.body_tracking,
+        ..base
+    };
+    k.ty.ui = body(k.ty.ui, 13.0, tv.body_weight);
+    k.ty.ui_medium = body(k.ty.ui_medium, 13.0, tv.strong_weight);
+    k.ty.ui_compact = body(k.ty.ui_compact, 13.0, tv.body_weight);
+    k.ty.small = body(k.ty.small, 11.0, tv.body_weight);
+    k.ty.small_medium = body(k.ty.small_medium, 11.0, tv.strong_weight);
+    k.ty.body = body(k.ty.body, 14.0, tv.body_weight);
+    k.ty.body_medium = body(k.ty.body_medium, 14.0, tv.strong_weight);
+    k.ty.mono = TextStyle { family: tv.mono_family, size: tv.size(12.0), ..k.ty.mono };
 
     k.metrics.checkbox = Some(rune_kit::CheckboxColors {
         fill: spec.accent,
@@ -305,7 +314,7 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
 
     let mut buttons = k.metrics.button.unwrap_or_else(|| rune_kit::ButtonMetrics::kit(&k));
     buttons.large.padding_x = 12.0;
-    buttons.large.radius = spec.radii.md;
+    buttons.large.radius = spec.button_radius.unwrap_or(spec.radii.md);
     k.metrics.button = Some(buttons);
 
     crate::button::retune_kit(&mut k, spec);
@@ -316,9 +325,25 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     k.motion.control = overlay.enter;
     k.motion.overlay = overlay.enter;
     k.motion.disclosure = disclosure.enter;
-    k.motion = k.motion.hover_motion(Anim::INSTANT, Curve::tween(0.10, Easing::EASE_OUT));
+    let hover_out = spec.motion.hover_out();
+    k.motion = if hover_out > 0.0 {
+        k.motion.hover_motion(Anim::INSTANT, Curve::tween(hover_out, Easing::EASE_OUT))
+    } else {
+        k.motion.hover_motion(Anim::INSTANT, Anim::INSTANT)
+    };
     k.motion = k.motion.press_motion(motion::POP_PRESS.enter, motion::POP_PRESS.exit);
     k
+}
+
+/// Chains [`Paint::corner`]: `el.rounded_for(p, radius)` rounds `el` the way the direction does.
+pub trait Corners {
+    fn rounded_for(self, p: Paint, radius: f32) -> El;
+}
+
+impl Corners for El {
+    fn rounded_for(self, p: Paint, radius: f32) -> El {
+        p.corner(self, radius)
+    }
 }
 
 /// Semantic role for status copy, pills, callouts, and dots.
@@ -333,7 +358,6 @@ pub enum Tone {
     Danger,
 }
 
-const UI_TRACKING: f32 = -0.04;
 const MICRO_TRACKING: f32 = 0.04;
 pub const SECTION_LABEL_LINE: f32 = 16.0;
 
@@ -404,100 +428,121 @@ impl Paint {
         self.spec.dark
     }
 
-    /// Applies the active theme's corner curvature (`continuous_corners` for studio/glossy/organic
-    /// themes, geometric sharp/circular corners for brutalist/retro/pixel/technical themes).
+    /// `radius` as this direction rounds it: nothing in a square direction, capped a little
+    /// past the direction's largest corner otherwise, so a control cut for a soft theme never
+    /// arrives rounder than the surfaces around it.
+    pub fn round(self, radius: f32) -> f32 {
+        let xl = self.spec.radii.xl;
+        if xl <= 0.0 || radius <= 0.0 { 0.0 } else { radius.min((xl * 1.25).max(xl + 2.0)) }
+    }
+
+    /// Applies the active theme's corner: [`Self::round`]ed, and continuous for studio, glossy
+    /// and organic themes (geometric for brutalist, retro, pixel and technical ones).
     pub fn corner(self, el: El, radius: f32) -> El {
+        let radius = self.round(radius);
         let el = el.radius(radius);
         if self.spec.continuous_corners && radius > 0.0 { el.continuous_corners() } else { el }
     }
 
-    /// Pane title and modal title: respects the active direction's display font family, weight & tracking.
-    pub fn title(self) -> TextStyle {
+    fn display_face(self, points: f32, line: f32) -> TextStyle {
         let tv = self.spec.type_voice;
+        let size = tv.display_size(points);
         TextStyle {
-            family: tv.display_family,
-            size: (15.0 * tv.scale).round(),
-            weight: tv.display_weight.min(680.0),
-            line_height: 21.0,
-            tracking: tv.display_tracking * 0.5,
-            ..self.k.ty.body_medium
+            italic: tv.display_italic,
+            variations: tv.display_variations,
+            ..TextStyle::new(size, tv.display_weight)
+                .family(tv.display_family)
+                .lh((line * size / points).round().max(size + 2.0))
+                .tracking(tv.display_tracking * size / 18.0)
         }
+    }
+
+    /// The display face's casing applied to `raw` (capitals for directions that title in them).
+    pub fn format_title(self, raw: &str) -> String {
+        if self.spec.type_voice.display_upper { raw.to_uppercase() } else { raw.to_owned() }
+    }
+
+    /// Pane title and modal title, in the direction's display face.
+    pub fn title(self) -> TextStyle {
+        self.display_face(15.0, 21.0)
     }
 
     /// Section label above a card, and a row's value.
     pub fn label(self) -> TextStyle {
         let tv = self.spec.type_voice;
+        let base = if tv.label_uppercase { 11.0 } else { 12.5 };
+        let size = if tv.snap > 0.0 { tv.size(base) } else { (base * tv.scale * tv.label_scale).round() };
         TextStyle {
-            family: tv.body_family,
-            size: if tv.label_uppercase { (11.0 * tv.scale).round() } else { (12.5 * tv.scale).round() },
-            weight: if tv.label_uppercase { 620.0 } else { 540.0 },
-            line_height: SECTION_LABEL_LINE,
-            tracking: tv.label_tracking,
-            ..self.k.ty.ui_medium
+            italic: tv.label_italic,
+            ..TextStyle::new(size, tv.label_weight)
+                .family(tv.label_family)
+                .lh(SECTION_LABEL_LINE.max(size + 3.0))
+                .tracking(tv.label_tracking)
         }
     }
 
     /// Row title, sidebar item and pressable row.
     pub fn row_title(self) -> TextStyle {
-        let tv = self.spec.type_voice;
-        TextStyle { family: tv.body_family, tracking: UI_TRACKING, ..self.k.ty.ui }
+        self.k.ty.ui
     }
 
     /// Button label, tile figure, emphasized copy.
     pub fn strong(self) -> TextStyle {
-        let tv = self.spec.type_voice;
-        TextStyle {
-            family: tv.body_family,
-            weight: if tv.display_weight >= 700.0 { 620.0 } else { 540.0 },
-            tracking: UI_TRACKING,
-            ..self.k.ty.ui_medium
-        }
+        self.k.ty.ui_medium
     }
 
     /// Row description, note, and secondary copy.
     pub fn description(self) -> TextStyle {
         let tv = self.spec.type_voice;
-        TextStyle::new((12.0 * tv.scale).round(), 440.0).family(tv.body_family).lh(16.0).tracking(0.0)
+        let size = tv.size(12.0);
+        TextStyle::new(size, tv.body_weight).family(tv.body_family).lh((size * 1.36).round()).tracking(0.0)
     }
 
     /// Label accessory, sidebar foot, timestamps, and captions.
     pub fn meta(self) -> TextStyle {
         let tv = self.spec.type_voice;
+        let size = if tv.snap > 0.0 { tv.size(11.0) } else { (11.0 * tv.scale * tv.meta_scale).round() };
         TextStyle {
-            family: if tv.italic_meta { SERIF } else { tv.body_family },
             italic: tv.italic_meta,
-            size: if tv.italic_meta { (12.0 * tv.scale).round() } else { self.k.ty.small.size },
-            tracking: MICRO_TRACKING,
-            ..self.k.ty.small
+            ..TextStyle::new(size, tv.body_weight)
+                .family(tv.meta_family)
+                .lh((size * 1.36).round())
+                .tracking(if tv.italic_meta { 0.0 } else { MICRO_TRACKING })
         }
     }
 
     /// Count or tag inside a chip or badge.
     pub fn tag(self) -> TextStyle {
         let tv = self.spec.type_voice;
+        if !tv.label_uppercase {
+            return TextStyle { tracking: MICRO_TRACKING, ..self.k.ty.small_medium };
+        }
+        // Directions that label in capitals tag in the same face, a size under the label.
+        let size = if tv.snap > 0.0 { tv.size(11.0) } else { (10.5 * tv.scale * tv.label_scale).round().max(9.0) };
         TextStyle {
-            family: if tv.label_uppercase { tv.mono_family } else { tv.body_family },
-            tracking: if tv.label_uppercase { 0.45 } else { MICRO_TRACKING },
+            family: tv.label_family,
+            size,
+            weight: tv.label_weight.max(500.0),
+            italic: tv.label_italic,
+            tracking: tv.label_tracking * 0.6,
             ..self.k.ty.small_medium
         }
     }
 
     /// User-content title and headline number.
     pub fn display(self) -> TextStyle {
-        let tv = self.spec.type_voice;
-        TextStyle::new((18.0 * tv.scale).round(), tv.display_weight)
-            .family(tv.display_family)
-            .lh(24.0)
-            .tracking(tv.display_tracking)
+        self.display_face(18.0, 24.0)
     }
 
     /// Document or hero headline leading its own column.
     pub fn headline(self) -> TextStyle {
+        self.display_face(22.0, 28.0)
+    }
+
+    /// Long-form content: the face, size and leading the direction reads in.
+    pub fn reading(self) -> TextStyle {
         let tv = self.spec.type_voice;
-        TextStyle::new((22.0 * tv.scale).round(), tv.display_weight)
-            .family(tv.display_family)
-            .lh(28.0)
-            .tracking(tv.display_tracking * 1.4)
+        TextStyle::new(tv.reading_size, tv.body_weight.min(440.0)).family(tv.reading_family).lh(tv.reading_leading)
     }
 
     /// Monospace copy (code, timestamps, IDs).
@@ -596,13 +641,23 @@ impl Paint {
         self.spec.shadow_color.alpha(if self.dark() { 0.32 } else { 0.08 })
     }
 
+    /// The ink a section label takes in this direction.
+    pub fn label_ink(self) -> Color {
+        match self.spec.idiom.label_ink {
+            LabelInk::Muted => self.muted(),
+            LabelInk::Ink => self.text(),
+            LabelInk::Accent => self.accent(),
+        }
+    }
+
+    /// A section label in the direction's own form: plain, ruled, bracketed, banded, boxed.
     pub fn section_label(self, title: &str) -> El {
-        text(self.format_label(title))
-            .key("section-label")
-            .role("heading")
-            .level(2)
-            .font(self.label())
-            .color(self.muted())
+        crate::ornament::section_label(self, "section-label", title, 2)
+    }
+
+    /// A divider across its parent, ruled the way the direction rules things.
+    pub fn divider(self) -> El {
+        crate::ornament::divider(self, "divider")
     }
 
     pub fn surface(self, element: El) -> El {
@@ -610,7 +665,7 @@ impl Paint {
     }
 
     pub fn dot(self, tone: Tone) -> El {
-        let r = if self.m.radii.xs == 0.0 && matches!(self.spec.surface_style, SurfaceStyle::PixelStep) {
+        let r = if self.m.radii.md == 0.0 && !matches!(self.spec.idiom.marker, Marker::Dot | Marker::Ring) {
             0.0
         } else {
             self.m.dot / 2.0

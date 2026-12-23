@@ -36,6 +36,7 @@ use rune::{
 };
 use rune_headless::{Segmented as RadioSegments, SegmentedItem};
 
+use crate::theme::Corners as _;
 use crate::motion;
 use crate::surface::{self, RIM};
 use crate::theme::Paint;
@@ -330,6 +331,7 @@ impl Segmented {
         let inner_r = (p.m.radii.md - INSET).max(0.0);
         let pad = self.padding_x(p);
         let on: Rc<[bool]> = (0..self.labels.len()).map(|i| self.on(i)).collect();
+        let knocked = crate::ornament::selection_is_solid(p) && p.spec.surface_style != crate::theme::SurfaceStyle::BevelClassic;
 
         let mut groove = row().key(self.key.clone()).h(height).padding(INSET).grid_columns(&self.tracks(p));
         groove = match self.width {
@@ -367,7 +369,7 @@ impl Segmented {
             let mut ink = text(label.clone())
                 .key("label")
                 .font(if checked { selected_font(p) } else { p.row_title() })
-                .color(if checked { c.text_base } else { c.text_muted })
+                .color(if checked && knocked { p.spec.select_ink } else if checked { c.text_base } else { c.text_muted })
                 .truncate()
                 .a11y_hidden();
             if !checked {
@@ -380,8 +382,7 @@ impl Segmented {
                 .min_w(0.0)
                 .px(pad)
                 .center()
-                .radius(inner_r)
-                .continuous_corners()
+                .rounded_for(p, inner_r)
                 .keyboard_focus_only()
                 .focus_ring(2.0, 0.0, c.border_focus);
             // An off segment doesn't light under the pointer, as a native disabled item doesn't.
@@ -417,14 +418,23 @@ fn selected_font(p: Paint) -> TextStyle {
 }
 
 fn recess(groove: El, p: Paint) -> El {
+    use crate::theme::SurfaceStyle;
+    let style = p.spec.surface_style;
+    let bw = p.spec.border_width.max(RIM);
+    // Where the chosen segment is a solid block or a bevel, the groove is only a frame for it.
+    if style == SurfaceStyle::BevelClassic {
+        return groove;
+    }
+    if crate::ornament::selection_is_solid(p) && p.spec.idiom.selection != crate::theme::Selection::Gloss {
+        return p.corner(groove, p.m.radii.md).border(bw.max(1.0), p.spec.border);
+    }
     let fill = if p.dark() {
         crate::color::mix_srgb(p.spec.bg_window, Color::BLACK, 0.25)
     } else {
         crate::color::mix_srgb(p.spec.bg_panel, p.spec.ink, 0.065)
     };
-    let bw = p.spec.border_width.max(RIM);
     let mut g = p.corner(groove, p.m.radii.md).fill(fill).border(bw, p.spec.border);
-    if !matches!(p.spec.surface_style, crate::theme::SurfaceStyle::TechnicalHairline | crate::theme::SurfaceStyle::HardOffset | crate::theme::SurfaceStyle::PixelStep) {
+    if !matches!(style, SurfaceStyle::TechnicalHairline | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline) {
         g = g.box_shadow(Shadow {
             y: 1.0,
             blur: 2.0,
@@ -437,28 +447,49 @@ fn recess(groove: El, p: Paint) -> El {
 }
 
 fn pill(p: Paint, h: f32, radius: f32) -> El {
+    use crate::color::mix_srgb;
+    use crate::theme::{Selection, SurfaceStyle};
+    let s = p.spec;
     let dark = p.dark();
     let (top, bottom) = surface::control_rim(p);
-    let fill = p.spec.bg_control;
-    let bw = p.spec.border_width.max(RIM);
+    let bw = s.border_width.max(RIM);
     let (contact, lift) = if dark { (0.34, 0.18) } else { (0.08, 0.06) };
-    let mut pill = p
-        .corner(el().h(h), radius)
-        .fill(fill)
-        .border_gradient(bw, top, bottom)
-        .a11y_hidden();
-    match p.spec.surface_style {
-        crate::theme::SurfaceStyle::HardOffset | crate::theme::SurfaceStyle::PixelStep => {
-            pill = pill.box_shadow(Shadow { x: 1.5, y: 1.5, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
+    let base = el().h(h).a11y_hidden();
+    let pill = match (s.idiom.selection, s.surface_style) {
+        // A pressed-in toggle: the bevel reversed, the face a step lighter.
+        (_, SurfaceStyle::BevelClassic) => {
+            surface::bevel(base.fill(mix_srgb(s.bg_panel, s.bevel_light, 0.5)), p, false)
         }
-        crate::theme::SurfaceStyle::TechnicalHairline => {}
-        _ => {
-            pill = pill
-                .box_shadow(Shadow { y: 2.0, blur: 5.0, color: p.spec.shadow_color.alpha(lift), ..Shadow::default() })
-                .box_shadow(Shadow { y: 1.0, blur: 1.5, color: p.spec.shadow_color.alpha(contact), ..Shadow::default() });
+        (Selection::Invert, _) => p.corner(base, radius.min(s.radii.sm)).fill(s.select_fill),
+        (Selection::Slab, _) => base
+            .child(el().absolute(0.0, 0.0).w_full().h_full().fill(s.shadow_color).slant(crate::ornament::LEAN).offset(2.0, 2.0))
+            .child(el().absolute(0.0, 0.0).w_full().h_full().fill(s.select_fill).slant(crate::ornament::LEAN)),
+        (Selection::Gloss, _) => {
+            let fill = s.select_fill;
+            p.corner(base, radius)
+                .fill(fill)
+                .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
+                .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
+                .box_shadow(Shadow { y: 1.0, blur: 2.0, color: s.shadow_color.alpha(0.25), ..Shadow::default() })
         }
-    }
-    if p.reduced_motion || p.spec.motion == crate::theme::MotionProfile::Instant {
+        (_, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep) => {
+            let d = 1.5 * s.lift;
+            p.corner(base, radius)
+                .fill(s.bg_control)
+                .border_gradient(bw, top, bottom)
+                .box_shadow(Shadow { x: d, y: d, blur: 0.0, color: s.shadow_color, ..Shadow::default() })
+        }
+        (_, SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline) => {
+            p.corner(base, radius).fill(s.bg_control).border_gradient(bw, top, bottom)
+        }
+        _ => p
+            .corner(base, radius)
+            .fill(s.bg_control)
+            .border_gradient(bw, top, bottom)
+            .box_shadow(Shadow { y: 2.0, blur: 5.0, color: s.shadow_color.alpha(lift), ..Shadow::default() })
+            .box_shadow(Shadow { y: 1.0, blur: 1.5, color: s.shadow_color.alpha(contact), ..Shadow::default() }),
+    };
+    if p.reduced_motion || s.motion == crate::theme::MotionProfile::Instant {
         pill.motion(Spring::NONE)
     } else {
         pill.motion(motion::LEAD).lead(motion::LEAD, motion::TRAIL)

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use rune::{Align, Color, El, Key, KeyEvent, Side, TextEdit, Tx, TxHandler, col, rich, row, text};
 use rune_kit::TextInput;
 
+use crate::theme::Corners as _;
 use crate::motion;
 use crate::palette::{highlight, rank};
 use crate::surface::{self, SurfaceLevel};
@@ -355,8 +356,7 @@ impl<S: 'static> SettingsSearch<S> {
                     .h(CAP_H + 4.0)
                     .px(2.0)
                     .center()
-                    .radius(CAP_RADIUS + 2.0)
-                    .continuous_corners()
+                    .rounded_for(p, CAP_RADIUS + 2.0)
                     .focusable(true)
                     // A click opens the palette, which takes focus itself; no ring flashes here.
                     .keyboard_focus_only()
@@ -428,8 +428,7 @@ impl<S: 'static> SettingsSearch<S> {
                         .px(8.0)
                         .gap(8.0)
                         .center_y()
-                        .radius(p.m.radii.sm)
-                        .continuous_corners()
+                        .rounded_for(p, p.m.radii.sm)
                         .fill(if on { c.layer_03 } else { Color::TRANSPARENT })
                         .on_hover_handler(TxHandler::new(move |s: &mut S, tx: &mut Tx| {
                             let st = hover_acc(s);

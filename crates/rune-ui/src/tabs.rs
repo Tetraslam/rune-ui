@@ -1,9 +1,11 @@
 //! Lightweight horizontal filter/view tab strip with tabular counts and direction-aware active indicator.
 
-use rune::{Color, El, Icon, Tx, TxHandler, icon, row, text};
+use rune::{Color, El, Icon, Shadow, Tx, TxHandler, el, icon, row, text};
 
 use crate::color::mix_srgb;
-use crate::theme::{Paint, SurfaceStyle};
+use crate::ornament;
+use crate::surface;
+use crate::theme::{Paint, SurfaceStyle, TabStyle};
 
 /// One tab in a [`TabBar`].
 #[derive(Clone, Debug)]
@@ -53,52 +55,97 @@ impl TabBar {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let style = p.spec.surface_style;
+        let spec = p.spec;
+        let style = spec.idiom.tab;
         let radius = p.m.radii.sm;
-        let mut strip = row().key(self.key).role("tablist").gap(3.0).center_y();
+        let h = 28.0;
+        let gap = match style {
+            TabStyle::Folder => 0.0,
+            TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket => 14.0,
+            _ => 3.0,
+        };
+        let mut strip = row().key(self.key).role("tablist").gap(gap).center_y();
 
         for item in self.items {
             let on = item.id == self.active;
-            let (fill, fg, count_fg) = if on {
-                match style {
-                    SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {
-                        (p.spec.primary_fill, p.spec.primary_ink, p.spec.primary_ink.alpha(0.85))
-                    }
-                    SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => {
-                        (mix_srgb(p.spec.bg_panel, p.spec.accent, 0.12), p.text(), p.accent())
-                    }
-                    _ => (mix_srgb(p.spec.bg_panel, p.spec.ink, if p.dark() { 0.11 } else { 0.07 }), p.text(), p.muted()),
-                }
-            } else {
-                (Color::TRANSPARENT, p.muted(), p.faint())
+            let quiet = (p.muted(), p.faint());
+            let (fg, count_fg) = match (on, style) {
+                (false, _) => quiet,
+                (true, TabStyle::Invert | TabStyle::Slab) => (spec.primary_ink, spec.primary_ink.alpha(0.8)),
+                (true, TabStyle::Gloss) => (spec.select_ink, spec.select_muted),
+                (true, _) => (p.text(), p.muted()),
             };
-
-            let tab_px = if p.spec.type_voice.label_uppercase { 7.0 } else { 9.0 };
-            let mut tab = p
-                .corner(
-                    row()
-                        .key(format!("tab-{}", item.id))
-                        .role("tab")
-                        .h(28.0)
-                        .px(tab_px)
-                        .gap(5.0)
-                        .center_y(),
-                    radius,
-                )
-                .fill(fill)
-                .hover_fill(if on { fill } else { p.k.c.hover });
-
-            if on && matches!(style, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::BevelClassic) {
-                tab = tab.border(p.spec.border_width.max(1.0), p.spec.border_strong);
-            } else if on && matches!(style, SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline) {
-                tab = tab.border_sides([0.0, 0.0, 2.0, 0.0], p.spec.accent);
-            }
+            let px = match style {
+                TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket => 0.0,
+                TabStyle::Slab => 14.0,
+                TabStyle::Folder => 11.0,
+                _ => 9.0,
+            };
+            let mut tab = row().key(format!("tab-{}", item.id)).role("tab").h(h).px(px).gap(5.0).center_y();
+            let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
+            tab = match (on, style) {
+                (true, TabStyle::Pill) => p.corner(tab, radius).fill(surface::tint(p, 0.11, 0.07)),
+                (true, TabStyle::Underline) => tab.child(
+                    el().key("tab-rule").absolute(0.0, h - 2.0).w_full().h(2.0).fill(spec.accent).inert().a11y_hidden(),
+                ),
+                (true, TabStyle::Invert) => p.corner(tab, radius).fill(spec.primary_fill),
+                (true, TabStyle::Folder) => {
+                    // A raised index tab: lit on top and at the sides, open to the page below.
+                    let (light, shade) = (spec.bevel_light, spec.bevel_dark);
+                    tab.fill(spec.bg_panel)
+                        .box_shadow(Shadow { x: 1.0, y: 1.0, blur: 0.0, color: light, inset: true, ..Shadow::default() })
+                        .box_shadow(Shadow { x: -1.0, blur: 0.0, color: shade, inset: true, ..Shadow::default() })
+                        .border_sides([1.0, 1.0, 0.0, 1.0], spec.border_strong)
+                }
+                (false, TabStyle::Folder) => tab.border_sides([0.0, 0.0, 1.0, 0.0], spec.border_strong),
+                (true, TabStyle::Slab) => tab
+                    .child(under("tab-backing").fill(spec.shadow_color).slant(ornament::LEAN).offset(2.0, 2.0))
+                    .child(under("tab-slab").fill(spec.primary_fill).slant(ornament::LEAN)),
+                (true, TabStyle::Gloss) => {
+                    let fill = spec.select_fill;
+                    p.corner(tab, h / 2.0)
+                        .fill(fill)
+                        .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
+                        .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
+                        .box_shadow(Shadow { y: 1.0, blur: 2.0, color: spec.shadow_color.alpha(0.25), ..Shadow::default() })
+                }
+                (true, TabStyle::Boxed) => {
+                    let boxed = p
+                        .corner(tab, radius)
+                        .fill(if spec.surface_style == SurfaceStyle::HardOffset { spec.primary_fill } else { spec.select_fill })
+                        .border(spec.border_width.max(1.0), spec.border_strong);
+                    if spec.surface_style == SurfaceStyle::HardOffset {
+                        boxed.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: spec.shadow_color, ..Shadow::default() })
+                    } else {
+                        boxed
+                    }
+                }
+                (false, TabStyle::Gloss) => p.corner(tab, h / 2.0).hover_fill(p.k.c.hover),
+                (false, TabStyle::Pill | TabStyle::Invert | TabStyle::Boxed) => p.corner(tab, radius).hover_fill(p.k.c.hover),
+                _ => tab,
+            };
+            let fg = if on && style == TabStyle::Boxed && spec.surface_style == SurfaceStyle::HardOffset {
+                spec.primary_ink
+            } else {
+                fg
+            };
 
             if let Some(glyph) = item.icon {
                 tab = tab.child(icon(glyph, 13.0).color(fg).a11y_hidden());
             }
-            let lbl = if p.spec.type_voice.label_uppercase { item.label.to_uppercase() } else { item.label };
-            tab = tab.child(text(lbl).font(if on { p.strong() } else { p.row_title() }).color(fg).nowrap());
+            let cased = if spec.type_voice.label_uppercase { item.label.to_uppercase() } else { item.label };
+            let lbl = match (style, on) {
+                (TabStyle::Bracket, true) => format!("[{cased}]"),
+                (TabStyle::Bracket, false) => format!(" {cased} "),
+                _ => cased,
+            };
+            // Unselected tabs take the hover in their ink where the idiom has no fill to tint.
+            let mut label = text(lbl).font(if on { p.strong() } else { p.row_title() }).color(fg).nowrap();
+            if !on && matches!(style, TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket | TabStyle::Slab | TabStyle::Folder) {
+                tab = tab.hover_group();
+                label = label.group_color(p.text());
+            }
+            tab = tab.child(label);
             if let Some(n) = item.count.filter(|&n| n > 0) {
                 tab = tab.child(text(n.to_string()).font(p.tabular(p.tag())).color(count_fg).nowrap());
             }

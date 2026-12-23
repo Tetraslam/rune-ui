@@ -4,7 +4,8 @@
 use rune::{Anim, Current, El, Icon, Spring, Transition, Tx, TxHandler, col, el, icon, row, text};
 
 use super::shell_style::ShellStyle;
-use crate::theme::Paint;
+use crate::ornament;
+use crate::theme::{Paint, Selection};
 
 /// The gap between the compact top bar's tabs.
 pub(crate) const TAB_GAP: f32 = 2.0;
@@ -70,44 +71,53 @@ impl NavItem {
         let on = self.selected;
         let compact = p.layout.compact_nav;
         let look = self.shell.nav(p);
-        let glyph = match (look.accent_icons, on) {
-            (true, _) => c.icon_accent,
-            (false, true) => c.icon_base,
-            (false, false) => c.icon_muted,
+        // A solid selection knocks the item's copy and glyph out of it.
+        let knocked = on && ornament::selection_is_solid(p);
+        let (on_ink, _) = ornament::selected_inks(p);
+        let glyph = match (knocked, look.accent_icons, on) {
+            (true, _, _) => on_ink,
+            (false, true, _) => c.icon_accent,
+            (false, false, true) => c.icon_base,
+            (false, false, false) => c.icon_muted,
         };
         let title = text(self.title.clone())
             .key("title")
             .font(if on && look.strong_selected { p.strong() } else { p.row_title() })
-            .color(if on { c.text_base } else { c.text_muted })
+            .color(if knocked { on_ink } else if on { c.text_base } else { c.text_muted })
             .a11y_hidden();
         let title = if compact { title } else { title.grow(1.0).truncate() };
-        let mut pill = p.corner(
-            row()
-                .key("pill")
-                .h(look.height)
-                .px(if compact { 9.0 } else { p.m.sidebar_px })
-                .gap(if compact { 6.0 } else { 8.0 })
-                .center_y(),
-            look.radius,
-        )
-        .child(
-            p.corner(
-                el().key("hover")
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .fill(c.hover)
-                    .group_opacity(0.0, 1.0)
-                    .a11y_hidden(),
-                look.radius,
-            ),
-        )
-        .child(icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden())
-        .child(title)
-        .children(self.trailing);
-        if on {
-            pill = pill.fill(look.selected_fill);
+        let mut pill = row()
+            .key("pill")
+            .h(look.height)
+            .px(if compact { 9.0 } else { p.m.sidebar_px })
+            .gap(if compact { 6.0 } else { 8.0 })
+            .center_y();
+        if p.spec.idiom.selection == Selection::Cursor && !compact {
+            pill = pill.pl(p.m.sidebar_px + 9.0);
         }
+        // The selection goes on first, so its shapes lie under the item's content.
+        pill = match (on, p.spec.idiom.selection) {
+            (false, _) => p.corner(pill, look.radius),
+            // A wash is tinted over whatever ground the sidebar actually stands on.
+            (true, Selection::Wash) => p.corner(pill, look.radius).fill(look.selected_fill),
+            (true, _) => ornament::selected(pill, p, look.radius),
+        };
+        let mut pill = pill
+            .child(
+                p.corner(
+                    el().key("hover")
+                        .absolute(0.0, 0.0)
+                        .w_full()
+                        .h_full()
+                        .fill(c.hover)
+                        .group_opacity(0.0, if on { 0.0 } else { 1.0 })
+                        .a11y_hidden(),
+                    look.radius,
+                ),
+            )
+            .child(icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden())
+            .child(title)
+            .children(self.trailing);
         if !compact {
             pill = pill.w_full();
         }
@@ -151,13 +161,12 @@ pub fn nav_group(p: Paint, key: impl Into<String>, label: &str) -> El {
         // the strip's gap after it, so it takes no room at all.
         return el().key(key.into()).w(0.0).h(0.0).mr(-TAB_GAP).a11y_hidden();
     }
-    text(p.format_label(label))
+    // The same form the direction gives every section label, a size quieter.
+    row()
         .key(key.into())
-        .role("heading")
-        .level(3)
-        .font(p.tag())
-        .color(p.faint())
+        .w_full()
         .px(p.m.sidebar_px)
-        .pt(10.0)
-        .pb(4.0)
+        .pt(12.0)
+        .pb(5.0)
+        .child(ornament::section_label(p, "group-label", label, 3).grow(1.0).shrink().min_w(0.0))
 }

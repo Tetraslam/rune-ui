@@ -10,6 +10,7 @@
 use rune::{Color, Edge, El, Shadow, Shortcut, Spring, SpringPair, TextStyle, Transition, col, row, text};
 use rune_kit::Kit;
 
+use crate::theme::Corners as _;
 use crate::theme::{KEYS, Paint};
 
 /// How big a key is: `Small` in a row's tray and a recorder, `Large` in an explainer or a
@@ -227,8 +228,7 @@ fn cap(p: Paint, key: String, label: &str, size: KeySize, down: bool, rolls: boo
         .h(size.face_h())
         .px(size.face_px())
         .center()
-        .radius(size.face_radius())
-        .continuous_corners()
+        .rounded_for(p, size.face_radius())
         .fill(m.face)
         .gradient(k.light(0.03 - 0.03 * pressed), k.dark_a(0.02 + 0.06 * pressed))
         .child(legend);
@@ -244,8 +244,7 @@ fn cap(p: Paint, key: String, label: &str, size: KeySize, down: bool, rolls: boo
         .px(KEYS.rim)
         .pt(KEYS.rim)
         .pb(size.skirt() - travel)
-        .radius(size.cap_radius())
-        .continuous_corners()
+        .rounded_for(p, size.cap_radius())
         .fill(m.cap_bottom)
         .gradient(m.cap_top, m.cap_bottom)
         .border_gradient(p.hair.min(KEYS.rim), m.rim_top, m.rim_bottom)
@@ -272,8 +271,7 @@ pub fn well(p: Paint, el: El, radius: f32) -> El {
     } else {
         (c.layer_04.mix(c.layer_03, 0.35), c.layer_03.mix(c.layer_02, 0.75), k.dark_a(0.11), k.light(0.95), 0.14)
     };
-    el.radius(radius)
-        .continuous_corners()
+    el.rounded_for(p, radius)
         .clip_rounded(radius)
         .fill(bottom)
         .gradient(top, bottom)

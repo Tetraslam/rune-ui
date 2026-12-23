@@ -3,7 +3,7 @@
 
 use rune::{Cx, El, Tx, col, row, text};
 use rune_ui::{
-    AppShell, Badge, ChordBar, ChordHint, CommandPalette, Density, NavItem, Paint, Segmented, SettingsSearch,
+    AppShell, ChordBar, ChordHint, CommandPalette, Density, NavItem, Paint, Segmented, SettingsSearch,
     ShellStyle, SidebarState, StatusBar, StatusPill, ToastOverlay, Tone, app_mark, nav_group,
 };
 
@@ -19,14 +19,6 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let search_bar = search_and_jump(s, p, &mut layer);
 
     let mut shell = AppShell::new(s.pane.title(), body).fill_body(s.pane.is_full_bleed());
-    // Show the active direction badge in the pane header for quick orientation.
-    let mode_tag = if dark { "Dark" } else { "Light" };
-    shell = shell.action(
-        Badge::new(format!("{} · {mode_tag}", s.theme.label()))
-            .key("active-theme-badge")
-            .tone(Tone::Accent)
-            .build(p),
-    );
     if s.pane == Pane::Settings {
         shell = shell.action(actions::header_button(s, p, &mut layer));
     }

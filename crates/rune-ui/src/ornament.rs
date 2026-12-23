@@ -1,0 +1,450 @@
+//! The small drawn things a direction is recognised by: how it sets a section label, rules a
+//! divider, marks an unread row, shapes a selection, and prints the window's ground. Components
+//! draw these instead of deciding for themselves, so a direction's [`Idiom`](crate::Idiom) reads
+//! the same in a list, a sidebar, a menu and a settings page.
+
+use rune::{Color, El, Shadow, canvas, col, el, row, text};
+
+use crate::color::mix_srgb;
+use crate::material::{self, Print, Texture};
+use crate::theme::{Divider, LabelStyle, Marker, Paint, Selection, SurfaceStyle};
+
+/// The lean of a slab, in radians: one family of angles for every leaning thing.
+pub const LEAN: f32 = 0.19;
+/// How far off level a stamp or a highlighter stroke sits, in radians.
+pub const TILT: f32 = -0.012;
+
+fn rule(p: Paint, key: &str, texture: Texture, color: Color, height: f32) -> El {
+    let base = el().key(key.to_owned()).h(height).a11y_hidden();
+    match material::overlay(Print::new(texture, color, 1.0), p.hair, 0.0) {
+        Some(layer) => base.child(layer),
+        None => base.fill(color),
+    }
+}
+
+/// A horizontal divider across its parent, in the direction's rule.
+pub fn divider(p: Paint, key: &str) -> El {
+    divider_in(p, key, p.spec.border)
+}
+
+/// [`divider`] in `color`.
+pub fn divider_in(p: Paint, key: &str, color: Color) -> El {
+    let hair = p.hair.max(0.5);
+    let strong = p.spec.border_strong;
+    match p.spec.idiom.divider {
+        Divider::Hair => el().key(key.to_owned()).w_full().h(hair).fill(color).a11y_hidden(),
+        Divider::Dotted => rule(p, key, Texture::DotRule, strong, 1.5).w_full(),
+        Divider::Dashed => rule(p, key, Texture::DashRule, strong, 1.0).w_full(),
+        Divider::Double => col()
+            .key(key.to_owned())
+            .w_full()
+            .gap(2.0)
+            .a11y_hidden()
+            .child(el().key("upper").w_full().h(1.0).fill(strong))
+            .child(el().key("lower").w_full().h(hair).fill(strong)),
+        Divider::Thick => el().key(key.to_owned()).w_full().h(2.0).fill(strong).a11y_hidden(),
+        Divider::None => el().key(key.to_owned()).w_full().h(0.0).a11y_hidden(),
+    }
+}
+
+/// How tall [`divider`] draws, for layouts that reserve its room.
+pub fn divider_height(p: Paint) -> f32 {
+    match p.spec.idiom.divider {
+        Divider::Hair => p.hair.max(0.5),
+        Divider::Dotted => 1.5,
+        Divider::Dashed => 1.0,
+        Divider::Double => 3.0 + p.hair.max(0.5),
+        Divider::Thick => 2.0,
+        Divider::None => 0.0,
+    }
+}
+
+/// The label copy as the direction writes it: capitals, brackets, a markdown heading.
+pub fn label_copy(p: Paint, title: &str) -> String {
+    let cased = p.format_label(title);
+    match p.spec.idiom.label {
+        LabelStyle::Bracket => format!("[ {cased} ]"),
+        LabelStyle::Markdown => format!("## {}", title.to_lowercase()),
+        _ => cased,
+    }
+}
+
+/// A section label keyed `key` at heading `level`, in the direction's own form. Forms that rule
+/// a line take the width they are given; give them `.grow(1.0)` in a row.
+pub fn section_label(p: Paint, key: &str, title: &str, level: u32) -> El {
+    let ink = p.label_ink();
+    let font = p.label();
+    let heading = |color: Color| {
+        text(label_copy(p, title)).key("label-text").role("heading").level(level).font(font).color(color).nowrap()
+    };
+    let hair = p.hair.max(0.5);
+    match p.spec.idiom.label {
+        LabelStyle::Plain | LabelStyle::Bracket | LabelStyle::Markdown => heading(ink).key(key.to_owned()),
+        LabelStyle::Rule => row()
+            .key(key.to_owned())
+            .gap(10.0)
+            .center_y()
+            .min_w(0.0)
+            .child(heading(ink))
+            .child(el().key("rule").grow(1.0).min_w(8.0).h(hair).fill(p.spec.border_strong).a11y_hidden()),
+        LabelStyle::Band => row()
+            .key(key.to_owned())
+            .h(20.0)
+            .px(8.0)
+            .center_y()
+            .min_w(0.0)
+            .fill(p.spec.header_fill)
+            .child(heading(p.spec.header_ink)),
+        LabelStyle::Tag => row().key(key.to_owned()).center_y().min_w(0.0).child(
+            row()
+                .key("cell")
+                .h(18.0)
+                .px(6.0)
+                .center_y()
+                .border(1.0, p.spec.border_strong)
+                .child(heading(ink)),
+        ),
+        LabelStyle::Leaders => row()
+            .key(key.to_owned())
+            .gap(8.0)
+            .center_y()
+            .min_w(0.0)
+            .child(rule(p, "lead", Texture::DotRule, p.spec.border_strong, 1.5).grow(1.0).min_w(8.0))
+            .child(heading(ink))
+            .child(rule(p, "trail", Texture::DotRule, p.spec.border_strong, 1.5).grow(1.0).min_w(8.0)),
+        LabelStyle::Overline => col()
+            .key(key.to_owned())
+            .gap(5.0)
+            .min_w(0.0)
+            .child(el().key("rule").w(28.0).h(2.0).fill(p.spec.border_strong).a11y_hidden())
+            .child(heading(ink)),
+        LabelStyle::Bullet => row()
+            .key(key.to_owned())
+            .gap(7.0)
+            .center_y()
+            .min_w(0.0)
+            .child(el().key("bullet").size(7.0, 7.0).fill(p.spec.accent).a11y_hidden())
+            .child(heading(ink)),
+    }
+}
+
+/// Whether the direction's section label rules a line and so wants its row's whole width.
+pub fn label_spans(p: Paint) -> bool {
+    matches!(p.spec.idiom.label, LabelStyle::Rule | LabelStyle::Leaders | LabelStyle::Band)
+}
+
+/// The mark before a row: filled in `color` when `live` (unread, active), quiet otherwise.
+/// Sits in a 16-point slot.
+pub fn marker(p: Paint, color: Color, live: bool) -> El {
+    let quiet = p.faint().alpha(0.55);
+    let slot = row().key("marker").w(16.0).h(16.0).center().a11y_hidden();
+    let mark = match p.spec.idiom.marker {
+        Marker::Dot => {
+            let d = if live { 7.0 } else { 4.0 };
+            el().size(d, d).radius(d / 2.0).fill(if live { color } else { quiet })
+        }
+        Marker::Square => {
+            let d = if live { 7.0 } else { 4.0 };
+            el().size(d, d).fill(if live { color } else { quiet })
+        }
+        Marker::Bar => el().size(3.0, if live { 14.0 } else { 6.0 }).fill(if live { color } else { quiet }),
+        Marker::Diamond => {
+            let d = if live { 6.5 } else { 4.0 };
+            el().size(d, d).fill(if live { color } else { quiet }).rotate(std::f32::consts::FRAC_PI_4)
+        }
+        Marker::Ring => {
+            if live {
+                el().size(8.0, 8.0).radius(4.0).fill(color)
+            } else {
+                el().size(8.0, 8.0).radius(4.0).border(1.25, quiet)
+            }
+        }
+        Marker::Glyph(glyph) => {
+            if live {
+                text(glyph).font(p.strong()).color(color)
+            } else {
+                el().size(3.0, 3.0).fill(quiet)
+            }
+        }
+    };
+    slot.child(mark)
+}
+
+/// A small solid triangle pointing at what is chosen.
+fn pointer(color: Color) -> El {
+    let shape = rune::Shape::new().fill(vec![[0.0, 0.0], [6.0, 4.5], [0.0, 9.0]], color).view_box(6.0, 9.0);
+    canvas(shape).size(6.0, 9.0).a11y_hidden()
+}
+
+/// The inks copy takes on a selected row: `(primary, secondary)`.
+pub fn selected_inks(p: Paint) -> (Color, Color) {
+    (p.spec.select_ink, p.spec.select_muted)
+}
+
+/// Dresses `row` (not yet given its content) as the selected one, in the direction's selection
+/// idiom. Call it before adding children: the shapes it draws go underneath them.
+pub fn selected(row: El, p: Paint, radius: f32) -> El {
+    let s = p.spec;
+    let fill = s.select_fill;
+    let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
+    match s.idiom.selection {
+        Selection::Wash => p.corner(row, radius).fill(fill),
+        Selection::Invert => p.corner(row, radius.min(s.radii.sm)).fill(fill),
+        Selection::Bar => row
+            .fill(fill)
+            .child(el().key("select-bar").absolute(0.0, 0.0).w(3.0).h_full().fill(s.accent).inert().a11y_hidden()),
+        Selection::Outline => {
+            let bw = s.border_width.max(1.0);
+            let lined = p.corner(row, radius).fill(fill).border(bw, s.border_strong);
+            if s.surface_style == SurfaceStyle::HardOffset {
+                lined.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: s.shadow_color, ..Shadow::default() })
+            } else {
+                lined
+            }
+        }
+        Selection::Slab => row
+            .child(under("select-backing").fill(s.shadow_color).slant(LEAN).offset(3.0, 3.0))
+            .child(under("select-slab").fill(fill).slant(LEAN)),
+        Selection::Rules => {
+            let hair = p.hair.max(0.5);
+            row.border_sides([hair, 0.0, hair, 0.0], s.border_strong)
+        }
+        Selection::Cursor => row.child(
+            el().key("select-cursor").absolute(2.0, 0.0).h_full().center().inert().child(pointer(s.ink)),
+        ),
+        Selection::Marker => row.child(
+            el().key("select-stroke")
+                .absolute(2.0, 0.0)
+                .w_full()
+                .h_full()
+                .py(4.0)
+                .pr(4.0)
+                .inert()
+                .a11y_hidden()
+                .child(el().w_full().h_full().radius(3.0).fill(fill).rotate(TILT)),
+        ),
+        Selection::Gloss => {
+            let top = mix_srgb(fill, Color::WHITE, 0.26);
+            let bottom = mix_srgb(fill, Color::BLACK, 0.12);
+            p.corner(row, radius)
+                .fill(fill)
+                .gradient(top, bottom)
+                .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.32), inset: true, ..Shadow::default() })
+                .box_shadow(Shadow { y: 1.0, blur: 2.0, color: s.shadow_color.alpha(0.22), ..Shadow::default() })
+        }
+    }
+}
+
+/// Lights `row` as the highlighted one in a menu, palette or picker: the direction's selection
+/// colour where its idiom is solid (a 1995 menu's navy bar, a terminal's inverse block), a
+/// quiet wash everywhere else. Unlike [`selected`] it adds no shapes, so it can be applied to a
+/// row that already has its content.
+pub fn highlighted(row: El, p: Paint) -> El {
+    let s = p.spec;
+    match s.idiom.selection {
+        Selection::Invert | Selection::Slab => row.fill(s.select_fill),
+        Selection::Gloss => row
+            .fill(s.select_fill)
+            .gradient(mix_srgb(s.select_fill, Color::WHITE, 0.24), mix_srgb(s.select_fill, Color::BLACK, 0.10)),
+        Selection::Outline => row.fill(s.select_fill).border(s.border_width.max(1.0), s.border_strong),
+        _ => row.fill(highlight_wash(p)),
+    }
+}
+
+/// The fill [`highlighted`] lays down, for hover states that must match it.
+pub fn highlight_wash(p: Paint) -> Color {
+    if selection_is_solid(p) || p.spec.idiom.selection == Selection::Outline {
+        p.spec.select_fill
+    } else {
+        crate::surface::tint(p, 0.085, 0.06)
+    }
+}
+
+/// Whether the selection idiom knocks copy out of a solid colour (so icons and counts on the
+/// row must take the selection's ink).
+pub fn selection_is_solid(p: Paint) -> bool {
+    matches!(p.spec.idiom.selection, Selection::Invert | Selection::Slab | Selection::Gloss)
+}
+
+/// The colours a tag is cut from: its wash and rim as a capsule, its ink, and its signal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TagColors {
+    pub wash: Color,
+    pub rim: (Color, Color),
+    pub ink: Color,
+    pub signal: Color,
+    /// Whether the tag carries a status or accent (a neutral tag has no signal to lay solid).
+    pub toned: bool,
+}
+
+/// The shape and content of one tag.
+pub struct TagSpec {
+    pub key: String,
+    pub label: String,
+    pub font: rune::TextStyle,
+    pub height: f32,
+    pub px: f32,
+    /// The capsule's corner in the pill idiom.
+    pub radius: f32,
+    /// A leading signal dot (the dot idiom always draws one for a toned tag).
+    pub dot: bool,
+    /// A bare count: idioms without a container set the figure alone.
+    pub count: bool,
+    pub lead: Option<El>,
+    pub trail: Option<El>,
+}
+
+/// The ink that reads on `fill`: the direction's own paper or ink, whichever contrasts.
+pub fn ink_on(p: Paint, fill: Color) -> Color {
+    let (paper, ink) = (p.spec.bg_card, p.spec.ink);
+    let (light, dark) = if p.dark() { (ink, paper) } else { (paper, ink) };
+    if crate::color::wcag(light, fill) >= crate::color::wcag(dark, fill) { light } else { dark }
+}
+
+/// A badge, status pill or count in the direction's badge idiom. Returns the element and the
+/// ink its content was set in (for an icon or a remove button drawn beside the label).
+pub fn tag(p: Paint, colors: TagColors, spec: TagSpec) -> El {
+    use crate::theme::BadgeStyle;
+    let style = p.spec.idiom.badge;
+    let mut spec = spec;
+    if p.spec.type_voice.label_uppercase {
+        spec.label = spec.label.to_uppercase();
+    }
+    let dot_of = |color: Color| el().key("dot").size(6.0, 6.0).radius(3.0).fill(color).a11y_hidden();
+    let label_of = |copy: String, ink: Color| text(copy).key("label").font(spec.font).color(ink).nowrap();
+    let shell = row().key(spec.key.clone()).h(spec.height).center().gap(5.0);
+    let bare = matches!(style, BadgeStyle::Bracket | BadgeStyle::Dot | BadgeStyle::Plain);
+
+    if bare {
+        let ink = if colors.toned || !spec.count { colors.ink } else { p.muted() };
+        let copy = match style {
+            BadgeStyle::Bracket => format!("[{}]", spec.label),
+            _ => spec.label.clone(),
+        };
+        let wants_dot = (spec.dot || style == BadgeStyle::Dot) && colors.toned && !spec.count;
+        let ink = if style == BadgeStyle::Dot && !spec.count { p.muted() } else { ink };
+        return shell
+            .children(wants_dot.then(|| dot_of(colors.signal)))
+            .children(spec.lead)
+            .child(label_of(copy, ink))
+            .children(spec.trail);
+    }
+
+    let (fill, ink, rim, radius, rotate) = match style {
+        BadgeStyle::Outline => {
+            let line = if colors.toned { colors.signal } else { p.spec.border_strong };
+            (Color::TRANSPARENT, colors.ink, (line, line), p.m.radii.xs, 0.0)
+        }
+        BadgeStyle::Solid => {
+            let fill = if colors.toned { colors.signal } else { mix_srgb(p.spec.bg_card, p.spec.ink, 0.16) };
+            let line = if p.spec.border_width >= 1.5 { p.spec.border_strong } else { fill };
+            let round = if p.m.radii.md == 0.0 { 0.0 } else { spec.radius.min(p.m.radii.sm.max(3.0)) };
+            (fill, ink_on(p, fill), (line, line), round, 0.0)
+        }
+        BadgeStyle::Stamp => {
+            let line = if colors.toned { colors.ink } else { p.muted() };
+            (Color::TRANSPARENT, line, (line, line), 2.0, if spec.count { 0.0 } else { -2.0 * TILT })
+        }
+        _ => (colors.wash, colors.ink, colors.rim, spec.radius, 0.0),
+    };
+    let bw = match style {
+        BadgeStyle::Stamp => 1.25,
+        BadgeStyle::Outline => 1.0,
+        BadgeStyle::Solid => p.spec.border_width.max(0.5),
+        _ => crate::surface::RIM,
+    };
+    let cased = if style == BadgeStyle::Stamp { spec.label.to_uppercase() } else { spec.label.clone() };
+    let mut chip = p
+        .corner(shell.min_w(spec.height).px(spec.px), radius)
+        .fill(fill)
+        .border_gradient(bw, rim.0, rim.1)
+        .children((spec.dot && style == BadgeStyle::Pill).then(|| dot_of(colors.signal)))
+        .children(spec.lead)
+        .child(label_of(cased, ink))
+        .children(spec.trail);
+    if rotate != 0.0 {
+        chip = chip.rotate(rotate);
+    }
+    chip
+}
+
+/// The ink a tag's own content (an icon beside its label) should take in this idiom.
+pub fn tag_ink(p: Paint, colors: TagColors) -> Color {
+    use crate::theme::BadgeStyle;
+    match p.spec.idiom.badge {
+        BadgeStyle::Solid => {
+            let fill = if colors.toned { colors.signal } else { mix_srgb(p.spec.bg_card, p.spec.ink, 0.16) };
+            ink_on(p, fill)
+        }
+        _ => colors.ink,
+    }
+}
+
+/// The window ground's atmosphere: its backdrop gradient, its light, and its print, each an
+/// inert full-window layer. Put them first among the window's children.
+pub fn backdrop(p: Paint) -> Vec<El> {
+    let m = p.spec.material;
+    let layer = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
+    let mut layers = Vec::new();
+    if let Some((top, bottom)) = m.backdrop {
+        layers.push(layer("backdrop").gradient(top, bottom));
+    }
+    if let Some(glow) = m.glow {
+        let strength = if p.dark() { 0.22 } else { 0.85 };
+        layers.push(layer("glow").radial_gradient(
+            [0.86, 0.0],
+            0.72,
+            [(0.0, glow.alpha(strength)), (0.45, glow.alpha(strength * 0.35)), (1.0, glow.alpha(0.0))],
+        ));
+    }
+    if let Some(print) = material::overlay(m.ground, p.hair, 0.0) {
+        layers.push(print.key("ground-print"));
+    }
+    layers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{Density, DirectionTheme};
+
+    #[test]
+    fn every_direction_draws_its_ornaments_in_both_appearances() {
+        for theme in DirectionTheme::ALL {
+            for dark in [false, true] {
+                let p = Paint::themed(theme, dark, Density::Standard, 2.0);
+                let _ = section_label(p, "label", "Today", 2);
+                let _ = divider(p, "rule");
+                let _ = marker(p, p.spec.accent, true);
+                let _ = marker(p, p.spec.accent, false);
+                let _ = selected(row().key("row"), p, p.m.radii.md);
+                let _ = backdrop(p);
+                assert!(divider_height(p) >= 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn solid_selections_read_on_their_own_fill() {
+        for theme in DirectionTheme::ALL {
+            for dark in [false, true] {
+                let p = Paint::themed(theme, dark, Density::Standard, 2.0);
+                let (ink, muted) = selected_inks(p);
+                let on = crate::color::wcag(ink, p.spec.select_fill);
+                assert!(on >= 4.5, "{} dark={dark}: selected ink {on:.2}", theme.id());
+                let quiet = crate::color::wcag(muted, p.spec.select_fill);
+                assert!(quiet >= 3.0, "{} dark={dark}: selected secondary {quiet:.2}", theme.id());
+            }
+        }
+    }
+
+    #[test]
+    fn labels_follow_the_idiom() {
+        let raw = Paint::themed(DirectionTheme::RawText, false, Density::Standard, 2.0);
+        assert_eq!(label_copy(raw, "Today"), "## today");
+        let acid = Paint::themed(DirectionTheme::AcidGraphics, true, Density::Standard, 2.0);
+        assert_eq!(label_copy(acid, "Today"), "[ TODAY ]");
+        let paper = Paint::themed(DirectionTheme::WarmPaper, false, Density::Standard, 2.0);
+        assert_eq!(label_copy(paper, "Today"), "Today");
+    }
+}

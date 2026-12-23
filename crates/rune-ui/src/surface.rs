@@ -141,72 +141,72 @@ pub fn apply(el: El, p: Paint, level: SurfaceLevel, radius: f32) -> El {
     apply_fill(el, p, level, radius, level.fill(p))
 }
 
+/// A hard, unblurred offset shadow `d` points down and to the right.
+fn offset_shadow(d: f32, color: Color) -> Shadow {
+    Shadow { x: d, y: d, blur: 0.0, color, ..Shadow::default() }
+}
+
+/// Whether `c` is a spot colour rather than a neutral: a printed second ink, not a shade.
+fn chromatic(c: Color) -> bool {
+    c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b) > 0.12
+}
+
+/// The two-step bevel of a 1995 control: an outer and an inner edge, lit from the top left.
+/// `raised` stands off the surface (a button, a window frame); otherwise it is cut into it (a
+/// field, a list well).
+pub fn bevel(el: El, p: Paint, raised: bool) -> El {
+    let s = p.spec;
+    let face = mix_srgb(s.bg_panel, s.bevel_light, 0.5);
+    let (outer_tl, inner_tl, inner_br, outer_br) = if raised {
+        (s.bevel_light, face, s.bevel_dark, s.border_strong)
+    } else {
+        (s.bevel_dark, s.border_strong, face, s.bevel_light)
+    };
+    let edge = |d: f32, color: Color| Shadow { x: d, y: d, blur: 0.0, color, inset: true, ..Shadow::default() };
+    // Painted in order: the two-point edges first, the one-point outer edges over them.
+    el.box_shadow(edge(2.0, inner_tl))
+        .box_shadow(edge(-2.0, inner_br))
+        .box_shadow(edge(1.0, outer_tl))
+        .box_shadow(edge(-1.0, outer_br))
+}
+
 pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Color) -> El {
     let (top, bottom) = level.rim_over(p, over_page(p, fill));
-    let bw = p.spec.border_width.max(RIM);
-    let mut el = p.corner(el.fill(fill), radius).border_gradient(bw, top, bottom);
+    let style = p.spec.surface_style;
+    let bw = if style == SurfaceStyle::BevelClassic { 0.0 } else { p.spec.border_width.max(RIM) };
+    let mut el = p.corner(el.fill(fill), radius);
+    if bw > 0.0 {
+        el = el.border_gradient(bw, top, bottom);
+    }
+    let lift = p.spec.lift;
 
-    match p.spec.surface_style {
+    match style {
         SurfaceStyle::HardOffset => {
-            let offset = match level {
-                SurfaceLevel::Panel => 0.0,
-                SurfaceLevel::Card => 3.0,
-                SurfaceLevel::Floating => 4.0,
-                SurfaceLevel::Overlay => 6.0,
-            };
+            let offset = lift
+                * match level {
+                    SurfaceLevel::Panel => 0.0,
+                    SurfaceLevel::Card => 3.0,
+                    SurfaceLevel::Floating => 4.0,
+                    SurfaceLevel::Overlay => 6.0,
+                };
             if offset > 0.0 {
-                el = el.box_shadow(Shadow {
-                    x: offset,
-                    y: offset,
-                    blur: 0.0,
-                    color: p.spec.shadow_color,
-                    ..Shadow::default()
-                });
+                el = el.box_shadow(offset_shadow(offset, p.spec.shadow_color));
             }
         }
         SurfaceStyle::PixelStep => {
-            let offset = match level {
-                SurfaceLevel::Panel => 0.0,
-                SurfaceLevel::Card => 2.0,
-                SurfaceLevel::Floating | SurfaceLevel::Overlay => 4.0,
-            };
+            let offset = lift
+                * match level {
+                    SurfaceLevel::Panel => 2.0,
+                    SurfaceLevel::Card => 2.0,
+                    SurfaceLevel::Floating | SurfaceLevel::Overlay => 4.0,
+                };
             if offset > 0.0 {
-                el = el.box_shadow(Shadow {
-                    x: offset,
-                    y: offset,
-                    blur: 0.0,
-                    color: p.spec.shadow_color,
-                    ..Shadow::default()
-                });
+                el = el.box_shadow(offset_shadow(offset, p.spec.shadow_color));
             }
         }
         SurfaceStyle::BevelClassic => {
-            el = el
-                .box_shadow(Shadow {
-                    x: 1.5,
-                    y: 1.5,
-                    blur: 0.0,
-                    color: p.spec.bevel_light,
-                    inset: true,
-                    ..Shadow::default()
-                })
-                .box_shadow(Shadow {
-                    x: -1.5,
-                    y: -1.5,
-                    blur: 0.0,
-                    color: p.spec.bevel_dark,
-                    inset: true,
-                    ..Shadow::default()
-                });
-            if matches!(level, SurfaceLevel::Floating | SurfaceLevel::Overlay) {
-                el = el.box_shadow(Shadow {
-                    x: 3.0,
-                    y: 3.0,
-                    blur: 8.0,
-                    color: Color::BLACK.alpha(if p.dark() { 0.50 } else { 0.22 }),
-                    ..Shadow::default()
-                });
-            }
+            // A card is a well cut into the grey; everything else stands off it.
+            el = bevel(el, p, level != SurfaceLevel::Card);
         }
         SurfaceStyle::AquaGloss => {
             let sheen = Color::WHITE.alpha(if p.dark() { 0.14 } else { 0.55 });
@@ -226,20 +226,17 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
             }
         }
         SurfaceStyle::PrintOutline => {
-            let offset = match level {
-                SurfaceLevel::Panel => 0.0,
-                SurfaceLevel::Card => 1.5,
-                SurfaceLevel::Floating => 3.0,
-                SurfaceLevel::Overlay => 4.0,
-            };
+            let offset = lift
+                * match level {
+                    SurfaceLevel::Panel => 0.0,
+                    SurfaceLevel::Card => 1.5,
+                    SurfaceLevel::Floating => 3.0,
+                    SurfaceLevel::Overlay => 4.0,
+                };
             if offset > 0.0 {
-                el = el.box_shadow(Shadow {
-                    x: offset,
-                    y: offset,
-                    blur: 0.0,
-                    color: p.spec.shadow_color.alpha(if p.dark() { 0.40 } else { 0.16 }),
-                    ..Shadow::default()
-                });
+                // A second ink prints solid, out of register; a neutral is only a contact shade.
+                let alpha = if chromatic(p.spec.shadow_color) { 0.9 } else if p.dark() { 0.40 } else { 0.16 };
+                el = el.box_shadow(offset_shadow(offset, p.spec.shadow_color.alpha(alpha)));
             }
         }
         SurfaceStyle::StudioLit | SurfaceStyle::TechnicalHairline | SurfaceStyle::SoftBloom => {
@@ -285,48 +282,30 @@ pub fn control_contact(p: Paint) -> Color {
     blended(p.spec.shadow_color.alpha(if p.dark() { 0.28 } else { 0.06 }), page(p))
 }
 
+/// A surface that takes something from the reader (a field, a search box): the control fill,
+/// the direction's rim or sunken bevel, and its field print underneath whatever is added next.
 pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
     let fill = control_fill(p, active);
     let (top, bottom) = control_rim_over(p, page(p));
-    let bw = p.spec.border_width.max(RIM);
-    let mut el = p.corner(el, radius).fill(fill).border_gradient(bw, top, bottom);
-    match p.spec.surface_style {
-        SurfaceStyle::BevelClassic => {
-            el = el
-                .box_shadow(Shadow {
-                    x: 1.0,
-                    y: 1.0,
-                    blur: 0.0,
-                    color: p.spec.bevel_dark,
-                    inset: true,
-                    ..Shadow::default()
-                })
-                .box_shadow(Shadow {
-                    x: -1.0,
-                    y: -1.0,
-                    blur: 0.0,
-                    color: p.spec.bevel_light,
-                    inset: true,
-                    ..Shadow::default()
-                });
-        }
-        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {
-            if active {
-                el = el.box_shadow(Shadow {
-                    x: 2.0,
-                    y: 2.0,
-                    blur: 0.0,
-                    color: p.spec.shadow_color,
-                    ..Shadow::default()
-                });
-            }
-        }
-        SurfaceStyle::TechnicalHairline => {}
-        _ => {
-            el = el.shadow(1.0, 2.0, control_contact(p));
-        }
+    let style = p.spec.surface_style;
+    let mut el = p.corner(el, radius).fill(fill);
+    if style != SurfaceStyle::BevelClassic {
+        el = el.border_gradient(p.spec.border_width.max(RIM), top, bottom);
     }
-    el
+    el = match style {
+        SurfaceStyle::BevelClassic => bevel(el, p, false),
+        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {
+            if active { el.box_shadow(offset_shadow(2.0 * p.spec.lift, p.spec.shadow_color)) } else { el }
+        }
+        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => el,
+        _ => el.shadow(1.0, 2.0, control_contact(p)),
+    };
+    field_print(el, p, radius)
+}
+
+/// Lays the direction's field print under `el`'s later children.
+pub fn field_print(el: El, p: Paint, radius: f32) -> El {
+    crate::material::printed(el, p.spec.material.field, p.hair, radius)
 }
 
 pub fn callout_rim(p: Paint, base_border: Color) -> (Color, Color) {

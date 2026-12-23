@@ -1,20 +1,25 @@
-//! Interactive 43-direction theme gallery grouped by category, with live swatches,
-//! Light/Dark & ShellStyle switches, and instant switching.
+//! The direction gallery: every theme as a live specimen drawn in its own paint (its ground and
+//! print, its title face, its selection, tag and button), grouped by category. Picking one
+//! re-themes the whole studio.
 
 use rune::{El, col, el, row, text};
 use rune_ui::{
-    Badge, DirectionCategory, DirectionTheme, Paint, Segmented, SettingsRow, SettingsSection, ShellStyle, SurfaceLevel,
-    Tone, page, surface,
+    Button, ButtonSize, ButtonTone, DirectionCategory, DirectionTheme, Paint, Segmented, SettingsRow, SettingsSection,
+    ShellStyle, StatusPill, SurfaceLevel, Tone, ornament, page, surface,
 };
 
 use crate::state::Studio;
 
+/// A specimen's size: three to a row on the content rail.
+const SPECIMEN: (f32, f32) = (236.0, 140.0);
+
 pub fn view(s: &Studio, p: Paint) -> El {
     let shell_labels: Vec<&str> = ShellStyle::ALL.iter().map(|sh| sh.label()).collect();
-    let frame_section = SettingsSection::new("frame", "Window & Frame")
+    let recommended = s.theme.recommended_shell();
+    let frame_section = SettingsSection::new("frame", "Window")
         .row(
-            SettingsRow::new("shell-style", "Shell layout")
-                .description("Switch between floating panel, flush hairline, or floating sidebar island.")
+            SettingsRow::new("shell-style", "Shell")
+                .description(format!("{} is drawn for the {} shell.", s.theme.label(), recommended.label().to_lowercase()))
                 .control(
                     Segmented::new("shell-switch", &shell_labels, Some(s.shell.index()))
                         .fit()
@@ -29,28 +34,24 @@ pub fn view(s: &Studio, p: Paint) -> El {
     let dark = p.dark();
 
     for category in DirectionCategory::ALL {
-        let themes: Vec<DirectionTheme> = DirectionTheme::ALL
-            .into_iter()
-            .filter(|t| t.category() == category)
-            .collect();
-
-        let mut grid = row().key(format!("cat-grid-{category:?}")).w_full().gap(10.0).flex_wrap();
-        for theme in themes {
+        let mut grid = row().key(format!("cat-grid-{category:?}")).w_full().gap(12.0).flex_wrap();
+        let mut count = 0;
+        for theme in DirectionTheme::ALL.into_iter().filter(|t| t.category() == category) {
             grid = grid.child(theme_card(theme, theme == s.theme, dark, p));
+            count += 1;
         }
-
         sections.push(
             col()
                 .key(format!("cat-{category:?}"))
                 .w_full()
-                .gap(p.m.label_gap)
+                .gap(p.m.label_gap + 2.0)
                 .child(
                     row()
                         .w_full()
-                        .px(p.m.row_px)
-                        .justify_between()
-                        .center_y()
-                        .child(p.section_label(category.label())),
+                        .gap(10.0)
+                        .items_end()
+                        .child(p.section_label(category.label()).grow(1.0).shrink().min_w(0.0))
+                        .child(text(count.to_string()).font(p.tabular(p.meta())).color(p.faint())),
                 )
                 .child(grid),
         );
@@ -59,52 +60,114 @@ pub fn view(s: &Studio, p: Paint) -> El {
     page(p, "themes", sections)
 }
 
-fn theme_card(theme: DirectionTheme, active: bool, dark: bool, p: Paint) -> El {
-    let spec = theme.spec(dark);
-    let swatch = |c, k: &str| {
-        el().key(k.to_owned())
-            .size(16.0, 16.0)
-            .radius(if spec.radii.xs == 0.0 { 0.0 } else { 4.0 })
-            .fill(c)
-            .border(0.5, spec.border_strong)
-    };
+/// One direction, drawn in itself.
+fn specimen(theme: DirectionTheme, dark: bool, scale: f32) -> El {
+    let tp = Paint::themed(theme, dark, theme.recommended_density(), scale);
+    let spec = tp.spec;
+    let (w, h) = SPECIMEN;
 
-    let swatches = row()
-        .key("swatches")
-        .gap(4.0)
-        .center_y()
-        .child(swatch(spec.bg_panel, "sw-panel"))
-        .child(swatch(spec.bg_card, "sw-card"))
-        .child(swatch(spec.ink, "sw-ink"))
-        .child(swatch(spec.accent, "sw-accent"))
-        .child(swatch(spec.primary_fill, "sw-primary"));
+    // A selected row in the direction's own selection idiom, mark and tag.
+    let solid = ornament::selection_is_solid(tp);
+    let (on_ink, _) = ornament::selected_inks(tp);
+    let row_ink = if solid { on_ink } else { tp.text() };
+    let chosen = ornament::selected(row().key("row").w_full().h(26.0).px(8.0).gap(6.0).center_y(), tp, spec.radii.sm)
+        .child(ornament::marker(tp, if solid { on_ink } else { spec.accent }, true))
+        .child(text("Selected").font(tp.strong()).color(row_ink).grow(1.0).truncate())
+        .child(StatusPill::new("Live").key("tag").tone(Tone::Success).compact(true).on_selection(true).build(tp));
 
-    let mut head = row()
-        .key("card-head")
+    let resting = row()
+        .key("rest")
         .w_full()
-        .justify_between()
-        .center_y()
+        .h(24.0)
+        .px(8.0)
         .gap(6.0)
-        .child(text(theme.label()).font(p.strong()).color(p.text()).truncate());
+        .center_y()
+        .child(ornament::marker(tp, spec.accent, false))
+        .child(text("At rest").font(tp.row_title()).color(tp.muted()).grow(1.0).truncate())
+        .child(text("09:45").font(tp.tabular(tp.meta())).color(tp.faint()));
+
+    let foot = row()
+        .key("foot")
+        .w_full()
+        .pt(4.0)
+        .gap(6.0)
+        .center_y()
+        .child(Button::new("Apply").key("primary").size(ButtonSize::Small).tone(ButtonTone::Primary).focusable(false).build(tp))
+        .child(Button::new("Cancel").key("neutral").size(ButtonSize::Small).tone(ButtonTone::Neutral).focusable(false).build(tp));
+
+    let sheet = surface::apply(col().key("sheet").w_full().px(8.0).pt(8.0).pb(9.0).gap(2.0), tp, SurfaceLevel::Panel, spec.radii.lg.min(8.0))
+        .child(
+            text(tp.format_title(short_name(theme)))
+                .key("name")
+                .font(tp.title())
+                .color(tp.text())
+                .truncate()
+                .w_full()
+                .h(26.0)
+                .px(8.0),
+        )
+        .child(chosen)
+        .child(resting)
+        .child(foot.px(8.0));
+
+    el().key("specimen")
+        .w(w)
+        .h(h)
+        .fill(spec.bg_window)
+        .clip_rounded(6.0)
+        .children(ornament::backdrop(tp))
+        .child(col().key("stage").w_full().h_full().px(12.0).pt(12.0).child(sheet))
+        // The specimen is a picture of the direction: its controls answer nothing.
+        .inert()
+}
+
+/// The direction's name without its family prefix, to fit a specimen's title line.
+fn short_name(theme: DirectionTheme) -> &'static str {
+    let label = theme.label();
+    label.rsplit(" · ").next().unwrap_or(label)
+}
+
+fn theme_card(theme: DirectionTheme, active: bool, dark: bool, p: Paint) -> El {
+    let scale = if p.hair > 0.0 { 1.0 / p.hair } else { 1.0 };
+    let (w, _) = SPECIMEN;
+    let ring = if active { p.spec.accent } else { p.spec.border };
+    let frame = el()
+        .key("frame")
+        .radius(7.0)
+        .border(if active { 2.0 } else { p.hair.max(0.5) }, ring)
+        .padding(if active { 2.0 } else { 0.0 })
+        .child(specimen(theme, dark, scale));
+
+    let mut name = row()
+        .key("name-row")
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .child(text(theme.label()).font(p.strong()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0));
     if active {
-        head = head.child(Badge::new("Active").tone(Tone::Accent).build(p));
+        name = name.child(StatusPill::new("Active").key("active").tone(Tone::Accent).compact(true).build(p));
     }
 
-    let card = col()
+    col()
         .key(format!("theme-card-{}", theme.id()))
-        .w(234.0)
-        .px(12.0)
-        .py(10.0)
-        .gap(8.0)
+        .role("button")
+        .label(format!("Use {}", theme.label()))
+        .w(w + if active { 4.0 } else { 0.0 })
+        .gap(7.0)
+        .pb(8.0)
+        .hover_group()
+        .focusable(true)
+        .keyboard_focus_only()
+        .focus_ring(2.0, 3.0, p.k.c.border_focus)
         .on_press(move |st: &mut Studio| st.set_theme(theme))
-        .child(head)
-        .child(text(theme.summary()).font(p.description()).color(p.muted()).wrap().w_full())
-        .child(swatches);
-
-    let styled = surface::apply(card, p, SurfaceLevel::Card, p.m.radii.lg);
-    if active {
-        styled.border(2.0, p.spec.accent)
-    } else {
-        styled.hover_fill(p.k.c.hover)
-    }
+        .child(frame)
+        .child(
+            col()
+                .key("caption")
+                .w_full()
+                .px(2.0)
+                .gap(2.0)
+                .child(name)
+                .child(text(theme.summary()).font(p.description()).color(p.muted()).wrap().w_full()),
+        )
 }

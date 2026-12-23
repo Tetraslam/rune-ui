@@ -5,12 +5,12 @@
 
 use std::collections::BTreeSet;
 
-use rune::{Color, El, IntoPressHandler, Tx, TxHandler, el, icon, row, text};
+use rune::{Color, El, IntoPressHandler, Tx, TxHandler, icon, row, text};
 
-use crate::color::mix_srgb;
 use crate::icons;
+use crate::ornament;
 use crate::surface;
-use crate::theme::{Paint, SurfaceStyle};
+use crate::theme::{Paint, Selection};
 
 /// Selection and cursor state for a keyboard-navigable, multi-selectable list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -121,26 +121,29 @@ impl ListSectionHeader {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let label = p.format_label(&self.title);
-        let font = if p.spec.type_voice.italic_meta {
-            p.serif_italic(13.5, 18.0)
-        } else {
-            p.label()
-        };
+        let inset = row_inset(p);
         let mut r = row()
             .key(self.key)
             .w_full()
-            .h(if self.first { 28.0 } else { 36.0 })
-            .px(p.m.row_px)
-            .pb(4.0)
+            .h(if self.first { 30.0 } else { 40.0 })
+            .px(inset.0 + inset.1)
+            .pb(6.0)
+            .gap(10.0)
             .items_end()
-            .justify_between()
-            .child(text(label).font(font).color(p.muted()));
+            .child(ornament::section_label(p, "section-label", &self.title, 3).grow(1.0).shrink().min_w(0.0));
         if let Some(t) = self.trailing {
-            r = r.child(text(t).font(p.tabular(p.meta())).color(p.faint()));
+            r = r.child(text(t).font(p.tabular(p.meta())).color(p.faint()).nowrap());
         }
         r
     }
+}
+
+/// A row's `(outer margin, inner padding)`: rounded washes sit inset from the pane's edge;
+/// bars, rules and solid blocks run the full width.
+fn row_inset(p: Paint) -> (f32, f32) {
+    let flush = p.m.radii.md == 0.0
+        || matches!(p.spec.idiom.selection, Selection::Bar | Selection::Rules | Selection::Slab | Selection::Cursor);
+    if flush { (0.0, 16.0) } else { (6.0, 10.0) }
 }
 
 /// A desktop list row (mail thread, issue, note, log entry, file) with unread/selected/picked
@@ -152,6 +155,7 @@ pub struct ListRow {
     snippet: Option<String>,
     trailing: Option<String>,
     badge: Option<El>,
+    tag: Option<(String, crate::theme::Tone)>,
     leading: Option<El>,
     unread: bool,
     selected: bool,
@@ -171,6 +175,7 @@ impl ListRow {
             snippet: None,
             trailing: None,
             badge: None,
+            tag: None,
             leading: None,
             unread: false,
             selected: false,
@@ -199,6 +204,13 @@ impl ListRow {
 
     pub fn badge(mut self, el: El) -> Self {
         self.badge = Some(el);
+        self
+    }
+
+    /// A status tag before the trailing copy, drawn by the row so it can be knocked out of a
+    /// solid selection. Prefer it to [`Self::badge`] for a plain toned label.
+    pub fn tag(mut self, label: impl Into<String>, tone: crate::theme::Tone) -> Self {
+        self.tag = Some((label.into(), tone));
         self
     }
 
@@ -246,81 +258,83 @@ impl ListRow {
         let accent = self.accent.unwrap_or(p.spec.accent);
         let row_h = if self.compact { p.m.row_h_compact + 8.0 } else { p.m.row_h - 6.0 };
         let radius = p.m.radii.md;
+        let (mx, px) = row_inset(p);
+
+        // A solid selection knocks every ink on the row out of it.
+        let knocked = self.selected && ornament::selection_is_solid(p);
+        let (on_ink, on_muted) = ornament::selected_inks(p);
+        let ink = if knocked { on_ink } else { p.text() };
+        let muted = if knocked { on_muted } else { p.muted() };
+        let faint = if knocked { on_muted } else { p.faint() };
 
         let mark = if let Some(custom) = self.leading {
             custom
         } else if self.picked {
-            icon(&icons::CHECK, 12.0).color(accent).a11y_hidden()
-        } else if self.unread {
-            let r = if p.spec.surface_style == SurfaceStyle::PixelStep { 0.0 } else { 3.5 };
-            el().size(7.0, 7.0).radius(r).fill(accent).a11y_hidden()
+            row().key("marker").w(16.0).h(16.0).center().child(
+                icon(&icons::CHECK, 12.0).color(if knocked { on_ink } else { accent }).a11y_hidden(),
+            )
         } else {
-            let r = if p.spec.surface_style == SurfaceStyle::PixelStep { 0.0 } else { 2.5 };
-            el().size(5.0, 5.0).radius(r).ml(1.0).fill(p.faint().alpha(0.45)).a11y_hidden()
+            ornament::marker(p, if knocked { on_ink } else { accent }, self.unread)
         };
 
-        let fill = if self.selected {
-            match p.spec.surface_style {
-                SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {
-                    mix_srgb(p.spec.bg_card, accent, if p.dark() { 0.28 } else { 0.22 })
-                }
-                _ => mix_srgb(p.spec.bg_panel, accent, if p.dark() { 0.16 } else { 0.11 }),
-            }
-        } else if self.picked {
-            mix_srgb(p.spec.bg_panel, accent, if p.dark() { 0.10 } else { 0.07 })
-        } else {
-            Color::TRANSPARENT
-        };
-
-        let primary_color = if self.unread || self.selected || self.picked { p.text() } else { p.muted() };
-        let primary_font = if self.unread || self.selected { p.strong() } else { p.row_title() };
+        // Weight carries unread; the darkest ink on the row is what the reader came for.
+        let lead = self.unread || self.selected || self.picked;
+        let primary_font = if self.unread { p.strong() } else { p.row_title() };
+        let primary_color = if lead { ink } else { muted };
 
         let has_snippet = self.snippet.as_deref().is_some_and(|s| !s.is_empty()) && !self.compact;
         let mut mid = row().key("mid").grow(1.0).shrink().min_w(0.0).gap(8.0).center_y();
         if let Some(sec) = self.secondary {
-            let sec_color = if self.unread || self.selected { p.text() } else { p.muted() };
-            let sec_font = if self.unread { p.strong() } else { p.row_title() };
-            let mut sec_el = text(sec).font(sec_font).color(sec_color).truncate().shrink().min_w(0.0);
+            let mut sec_el = text(sec)
+                .font(if self.unread { p.strong() } else { p.row_title() })
+                .color(if lead { ink } else { muted })
+                .truncate()
+                .shrink()
+                .min_w(0.0);
             if !has_snippet {
                 sec_el = sec_el.grow(1.0);
             }
             mid = mid.child(sec_el);
         }
         if let Some(snip) = self.snippet.filter(|_| has_snippet) {
-            mid = mid.child(text(snip).font(p.description()).color(p.faint()).truncate().grow(1.0).shrink().min_w(0.0));
+            mid = mid.child(text(snip).font(p.description()).color(faint).truncate().grow(1.0).shrink().min_w(0.0));
         }
 
         let sender_w = if self.compact { 104.0 } else { 136.0 };
-        let mut r = p
-            .corner(
-                row()
-                    .key(self.key)
-                    .h(row_h)
-                    .mx(6.0)
-                    .px(10.0)
-                    .gap(8.0)
-                    .center_y(),
-                radius,
-            )
-            .fill(fill)
-            .hover_fill(p.k.c.hover)
-            .child(row().w(16.0).center_y().child(mark))
+        // A pointing cursor needs a gutter of its own before the row's mark.
+        let lead_pad = if p.spec.idiom.selection == Selection::Cursor { px + 8.0 } else { px };
+        let mut r = row().key(self.key).h(row_h).mx(mx).pl(lead_pad).pr(px).gap(8.0).center_y();
+        r = if self.selected {
+            ornament::selected(r, p, radius)
+        } else if self.picked {
+            p.corner(r, radius).fill(surface::tint(p, 0.07, 0.045)).hover_fill(p.k.c.hover)
+        } else {
+            p.corner(r, radius).hover_fill(p.k.c.hover)
+        };
+        r = r
+            .child(mark)
             .child(row().w(sender_w).shrink().child(text(self.primary).font(primary_font).color(primary_color).truncate()))
             .child(mid);
 
-        if self.selected && matches!(p.spec.surface_style, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::TechnicalHairline) {
-            r = r.border(p.spec.border_width.max(1.0), p.spec.border_strong);
-        }
-
         if let Some(badge) = self.badge {
             r = r.child(badge);
+        }
+        if let Some((label, tone)) = self.tag {
+            r = r.child(
+                crate::status_pill::StatusPill::new(label)
+                    .key("row-tag")
+                    .tone(tone)
+                    .compact(true)
+                    .on_selection(self.selected)
+                    .build(p),
+            );
         }
         if let Some(trail) = self.trailing {
             r = r.child(
                 row()
                     .min_w(44.0)
                     .justify_end()
-                    .child(text(trail).font(p.tabular(p.meta())).color(if self.unread { p.muted() } else { p.faint() })),
+                    .child(text(trail).font(p.tabular(p.meta())).color(if self.unread || knocked { muted } else { faint }).nowrap()),
             );
         }
         if let Some(press) = self.on_press {

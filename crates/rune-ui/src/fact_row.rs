@@ -27,6 +27,7 @@ use std::time::Duration;
 use rune::{El, TextEdit, TextStyle, Tx, TxHandler, col, el, icon, row, text};
 use rune_kit::TextInput;
 
+use crate::theme::Corners as _;
 use crate::copy::{self, CopyButton, CopyButtonState};
 use crate::motion;
 use crate::surface;
@@ -373,8 +374,7 @@ fn reveal_button(p: Paint, label: &str, revealed: bool, handler: TxHandler) -> E
         .label(said)
         .size(side, side)
         .center()
-        .radius(p.m.radii.sm)
-        .continuous_corners()
+        .rounded_for(p, p.m.radii.sm)
         .child(slot)
         .focusable(true)
         .keyboard_focus_only()
@@ -472,8 +472,7 @@ fn countdown(p: Paint, remaining: f32, period: f32) -> El {
         .px(8.0)
         .gap(6.0)
         .center_y()
-        .radius(CAPSULE_H / 2.0)
-        .continuous_corners()
+        .rounded_for(p, CAPSULE_H / 2.0)
         .fill(surface::tint(p, 0.05, 0.04))
         .child(track.a11y_hidden())
         .child(text(format!("{secs}s")).key("secs").font(p.tabular(p.meta())).color(ink).min_w(SECS_W).a11y_hidden())

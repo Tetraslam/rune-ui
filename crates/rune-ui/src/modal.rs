@@ -17,6 +17,7 @@ use rune::{
 use rune_headless::Dialog;
 use rune_kit::Kit;
 
+use crate::theme::Corners as _;
 use crate::motion;
 use crate::settings::{ShellStyle, SidebarState};
 use crate::surface::{self, SurfaceLevel};
@@ -97,7 +98,12 @@ fn tint(k: &Kit, dark: f32, light: f32) -> Color {
 /// The modal title's type: 15/21, tracked in, 560 in dark and 600 on paper.
 pub fn title_font(p: Paint) -> TextStyle {
     let weight = if p.dark() { TITLE_WEIGHT.0 } else { TITLE_WEIGHT.1 };
-    TextStyle { size: TITLE_SIZE, weight, ..p.title() }.lh(TITLE_LINE).tracking(TITLE_TRACKING)
+    let face = p.title();
+    // A direction with a display face of its own titles its sheets in it, at its own weight.
+    if face.family != rune::tok::Family::Sans {
+        return TextStyle { size: face.size.max(TITLE_SIZE), ..face }.lh(face.line_height.max(TITLE_LINE));
+    }
+    TextStyle { size: TITLE_SIZE, weight, ..face }.lh(TITLE_LINE).tracking(TITLE_TRACKING)
 }
 
 /// The scrim's colour for `p`'s appearance ([`SCRIM`]).
@@ -199,7 +205,10 @@ impl ModalPanel {
         let desc_key = format!("{}-description", self.key);
         let has_desc = self.description.is_some();
         let has_footer = !self.footer.is_empty() || self.footer_lead.is_some();
-        let heading = self.heading(p, &desc_key);
+        // Directions whose windows carry a caption bar or a sign band give a sheet one too.
+        let captioned = matches!(p.spec.idiom.header, crate::theme::HeaderStyle::TitleBar | crate::theme::HeaderStyle::Band);
+        let caption = captioned.then(|| caption_bar(p, &self.title));
+        let heading = self.heading(p, &desc_key, captioned);
         let body = (!self.body.is_empty()).then(|| {
             col()
                 .key("modal-body")
@@ -220,7 +229,7 @@ impl ModalPanel {
             .w_full()
             .shrink()
             .min_h(0.0)
-            .pt(HEADER_TOP)
+            .pt(if captioned { HEADER_TOP - 6.0 } else { HEADER_TOP })
             .px(m.card_edge())
             .pb(if has_footer { BODY_TO_FOOTER } else { BODY_BOTTOM })
             .gap(MODAL.gap)
@@ -234,12 +243,12 @@ impl ModalPanel {
             .label(self.title)
             .w_full()
             .max_w(self.width.px())
-            .radius(MODAL_RADIUS)
-            .continuous_corners()
+            .rounded_for(p, MODAL_RADIUS)
             // Its rim and shadows come from the sheet that mounts it.
             .fill(SurfaceLevel::Overlay.fill(p))
             // Keep focused controls active when clicking empty panel space (with tx.live_only()).
             .child(Dialog::focus_shield())
+            .children(caption)
             .child(content)
             .children(footer);
         if has_desc {
@@ -250,8 +259,16 @@ impl ModalPanel {
 
     /// The title (with the close button on its line, if any) over the description, on the text
     /// rail, beside the emblem when there is one.
-    fn heading(&mut self, p: Paint, desc_key: &str) -> El {
-        let title = text(self.title.clone()).key("title").role("heading").level(1).font(title_font(p)).color(p.text());
+    fn heading(&mut self, p: Paint, desc_key: &str, captioned: bool) -> El {
+        // Under a caption bar the title is already said; the heading keeps its place for the
+        // close button and the description.
+        let title = text(if captioned { String::new() } else { self.title.clone() })
+            .key("title")
+            .role("heading")
+            .level(1)
+            .font(title_font(p))
+            .color(p.text());
+        let title = if captioned { title.h(0.0).a11y_hidden() } else { title };
         let title = match self.close.take() {
             Some(close) => row()
                 .key("title-row")
@@ -281,6 +298,30 @@ impl ModalPanel {
             .child(emblem(p, glyph, tone).mt((-lift).max(0.0)))
             .child(words.grow(1.0).shrink().min_w(0.0).mt(lift.max(0.0)))
     }
+}
+
+/// A sheet's caption: the window's own caption bar or sign band, carrying the title.
+fn caption_bar(p: Paint, title: &str) -> El {
+    let s = p.spec;
+    let bevelled = s.surface_style == crate::theme::SurfaceStyle::BevelClassic;
+    let inset = if bevelled { 3.0 } else { 0.0 };
+    let bar = row()
+        .key("caption-bar")
+        .w_full()
+        .h(28.0)
+        .px(p.m.card_edge() + p.m.row_px - inset)
+        .center_y()
+        .fill(s.header_fill)
+        .child(text(p.format_title(title)).key("caption").font(p.title()).color(s.header_ink).truncate().a11y_hidden());
+    let bar = if s.surface_style == crate::theme::SurfaceStyle::AquaGloss {
+        bar.gradient(
+            crate::color::mix_srgb(s.header_fill, Color::WHITE, 0.30),
+            crate::color::mix_srgb(s.header_fill, Color::BLACK, 0.14),
+        )
+    } else {
+        bar
+    };
+    row().key("caption-frame").w_full().px(inset).pt(inset).child(bar)
 }
 
 /// The footer band: a hairline, then the actions on a faint tray that runs to the sheet's
@@ -324,8 +365,7 @@ fn emblem(p: Paint, glyph: &'static Icon, tone: Tone) -> El {
         .key("emblem")
         .size(EMBLEM, EMBLEM)
         .center()
-        .radius(EMBLEM_RADIUS)
-        .continuous_corners()
+        .rounded_for(p, EMBLEM_RADIUS)
         .fill(mark.alpha(wash))
         .border_gradient(surface::RIM, mark.alpha(top), mark.alpha(bottom))
         .a11y_hidden()
@@ -397,8 +437,7 @@ fn close_button(p: Paint, close: TxHandler) -> El {
             .size(CLOSE, CLOSE)
             .mr(-(CLOSE - CLOSE_INK) / 2.0)
             .center()
-            .radius(p.m.radii.md)
-            .continuous_corners()
+            .rounded_for(p, p.m.radii.md)
             .focusable(true)
             .focus_ring(2.0, 0.0, c.border_focus)
             .on_press(close)
@@ -510,8 +549,7 @@ impl ModalSheet {
         layer.push(
             pin(el().key(format!("{}-scrim", self.key)))
                 .role("none")
-                .radius(radius)
-                .continuous_corners()
+                .rounded_for(p, radius)
                 .fill(scrim(p))
                 .transition(motion::modal_scrim(p))
                 .a11y_hidden(),

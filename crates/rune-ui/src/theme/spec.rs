@@ -5,7 +5,7 @@ use rune::tok::Family;
 use rune::{Color, Spring, SpringPair};
 
 use crate::color::{Role, StatusPalette, mix_srgb, srgb};
-use crate::fonts::SERIF;
+use crate::material::{Print, Texture};
 use crate::settings::ShellStyle;
 use crate::theme::{Density, Radii};
 
@@ -76,6 +76,9 @@ pub enum MotionProfile {
     Instant,
     /// Gentle, optical settle (`0.32s` in / `0.24s` out) for Lens, Painterly, Solarpunk, Aero.
     Dreamy,
+    /// A quick arrival with a little overshoot, and a clean exit (Kinetic Menu, Memphis,
+    /// Neobrutalism): the one profile whose enter and exit differ in character.
+    Lively,
 }
 
 impl MotionProfile {
@@ -85,6 +88,7 @@ impl MotionProfile {
             Self::Snappy => SpringPair::new(Spring::new(0.14, 0.0), Spring::new(0.10, 0.0)),
             Self::Instant => SpringPair::new(Spring::NONE, Spring::NONE),
             Self::Dreamy => SpringPair::new(Spring::new(0.32, 0.0), Spring::new(0.24, 0.0)),
+            Self::Lively => SpringPair::new(Spring::new(0.26, 0.22), Spring::new(0.12, 0.0)),
         }
     }
 
@@ -94,141 +98,421 @@ impl MotionProfile {
             Self::Snappy => SpringPair::new(Spring::new(0.14, 0.0), Spring::new(0.10, 0.0)),
             Self::Instant => SpringPair::new(Spring::NONE, Spring::NONE),
             Self::Dreamy => SpringPair::new(Spring::new(0.28, 0.0), Spring::new(0.22, 0.0)),
+            Self::Lively => SpringPair::new(Spring::new(0.24, 0.18), Spring::new(0.12, 0.0)),
         }
     }
 
+    /// How far a pressed control gives. Hard-cut directions do not scale; their press is a
+    /// change of state (a sunken bevel, a shadow closing), not a squeeze.
     pub const fn press_scale(self) -> f32 {
         match self {
             Self::Studio => 0.97,
             Self::Snappy => 0.96,
             Self::Instant => 1.0,
             Self::Dreamy => 0.975,
+            Self::Lively => 0.95,
+        }
+    }
+
+    /// How long a hover takes to leave, in seconds (it always arrives at once).
+    pub const fn hover_out(self) -> f32 {
+        match self {
+            Self::Studio => 0.10,
+            Self::Snappy => 0.07,
+            Self::Instant => 0.0,
+            Self::Dreamy => 0.18,
+            Self::Lively => 0.08,
         }
     }
 }
 
-/// Typographic personality for a direction.
+/// Typographic personality for a direction: which faces set titles, body, labels, captions and
+/// long reading, at what weight, case and spacing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeVoice {
     pub display_family: Family,
-    pub body_family: Family,
-    pub mono_family: Family,
     pub display_weight: f32,
+    /// Tracking in points at the 18-point display size; other display sizes scale it.
     pub display_tracking: f32,
+    pub display_italic: bool,
+    /// Titles set in capitals.
+    pub display_upper: bool,
+    /// Size multiplier for titles and headlines (condensed and inscriptional faces set larger).
+    pub display_scale: f32,
+    pub display_variations: &'static str,
+    pub body_family: Family,
+    pub body_weight: f32,
+    pub strong_weight: f32,
+    pub body_tracking: f32,
+    pub mono_family: Family,
+    pub label_family: Family,
+    pub label_weight: f32,
     pub label_uppercase: bool,
     pub label_tracking: f32,
+    pub label_italic: bool,
+    /// Size multiplier for labels (script and square faces need their own).
+    pub label_scale: f32,
+    pub meta_family: Family,
     pub italic_meta: bool,
+    pub meta_scale: f32,
+    /// The face long-form content reads in, its size and its line height.
+    pub reading_family: Family,
+    pub reading_size: f32,
+    pub reading_leading: f32,
+    /// Size multiplier for every UI role.
     pub scale: f32,
+    /// A pixel face's native size: every role snaps to this or twice this. `0.0` for outlines.
+    pub snap: f32,
 }
 
 impl TypeVoice {
-    pub const SANS_CLEAN: Self = Self {
-        display_family: Family::Sans,
-        body_family: Family::Sans,
-        mono_family: Family::Mono,
-        display_weight: 600.0,
-        display_tracking: -0.22,
-        label_uppercase: false,
-        label_tracking: 0.04,
-        italic_meta: false,
-        scale: 1.0,
-    };
+    /// Inter throughout, CommitMono for figures: the neutral base every other voice edits.
+    pub const fn new() -> Self {
+        Self {
+            display_family: Family::Sans,
+            display_weight: 620.0,
+            display_tracking: -0.22,
+            display_italic: false,
+            display_upper: false,
+            display_scale: 1.0,
+            display_variations: "",
+            body_family: Family::Sans,
+            body_weight: 440.0,
+            strong_weight: 560.0,
+            body_tracking: -0.04,
+            mono_family: Family::Mono,
+            label_family: Family::Sans,
+            label_weight: 540.0,
+            label_uppercase: false,
+            label_tracking: 0.02,
+            label_italic: false,
+            label_scale: 1.0,
+            meta_family: Family::Sans,
+            italic_meta: false,
+            meta_scale: 1.0,
+            reading_family: Family::Sans,
+            reading_size: 14.0,
+            reading_leading: 22.0,
+            scale: 1.0,
+            snap: 0.0,
+        }
+    }
 
-    pub const SANS_BOLD_GRID: Self = Self {
-        display_family: Family::Sans,
-        body_family: Family::Sans,
-        mono_family: Family::Mono,
-        display_weight: 700.0,
-        display_tracking: -0.35,
-        label_uppercase: true,
-        label_tracking: 0.75,
-        italic_meta: false,
-        scale: 1.0,
-    };
+    /// Titles in `family` at `weight`, tracked `tracking` points at 18.
+    pub const fn display(self, family: Family, weight: f32, tracking: f32) -> Self {
+        Self { display_family: family, display_weight: weight, display_tracking: tracking, ..self }
+    }
 
-    pub const SERIF_EDITORIAL: Self = Self {
-        display_family: SERIF,
-        body_family: Family::Sans,
-        mono_family: Family::Mono,
-        display_weight: 600.0,
-        display_tracking: -0.15,
-        label_uppercase: false,
-        label_tracking: 0.08,
-        italic_meta: true,
-        scale: 1.02,
-    };
+    pub const fn display_italic(self) -> Self {
+        Self { display_italic: true, ..self }
+    }
 
-    pub const SERIF_MONUMENTAL: Self = Self {
-        display_family: SERIF,
-        body_family: SERIF,
-        mono_family: Family::Mono,
-        display_weight: 600.0,
-        display_tracking: -0.10,
-        label_uppercase: true,
-        label_tracking: 0.9,
-        italic_meta: true,
-        scale: 1.03,
-    };
+    pub const fn display_upper(self) -> Self {
+        Self { display_upper: true, ..self }
+    }
 
-    pub const SERIF_TITLE_CARD: Self = Self {
-        display_family: SERIF,
-        body_family: Family::Sans,
-        mono_family: Family::Mono,
-        display_weight: 700.0,
-        display_tracking: -0.45,
-        label_uppercase: true,
-        label_tracking: 1.1,
-        italic_meta: false,
-        scale: 1.04,
-    };
+    pub const fn display_scale(self, scale: f32) -> Self {
+        Self { display_scale: scale, ..self }
+    }
 
-    pub const MONO_TECHNICAL: Self = Self {
-        display_family: Family::Mono,
-        body_family: Family::Mono,
-        mono_family: Family::Mono,
-        display_weight: 500.0,
-        display_tracking: -0.05,
-        label_uppercase: true,
-        label_tracking: 0.85,
-        italic_meta: false,
-        scale: 0.95,
-    };
+    pub const fn display_variations(self, variations: &'static str) -> Self {
+        Self { display_variations: variations, ..self }
+    }
 
-    pub const TECHNICAL_MIXED: Self = Self {
-        display_family: Family::Sans,
-        body_family: Family::Sans,
-        mono_family: Family::Mono,
-        display_weight: 600.0,
-        display_tracking: -0.15,
-        label_uppercase: true,
-        label_tracking: 0.8,
-        italic_meta: false,
-        scale: 0.97,
-    };
+    /// UI copy in `family`, regular at `weight` and emphasised at `strong`.
+    pub const fn body(self, family: Family, weight: f32, strong: f32) -> Self {
+        Self { body_family: family, body_weight: weight, strong_weight: strong, ..self }
+    }
 
-    pub const DECO_CLASSICAL: Self = Self {
-        display_family: SERIF,
-        body_family: Family::Sans,
-        mono_family: Family::Mono,
-        display_weight: 500.0,
-        display_tracking: 0.65,
-        label_uppercase: true,
-        label_tracking: 1.2,
-        italic_meta: false,
-        scale: 1.01,
-    };
+    pub const fn body_tracking(self, tracking: f32) -> Self {
+        Self { body_tracking: tracking, ..self }
+    }
 
-    pub const RETRO_COMPACT: Self = Self {
-        display_family: Family::Sans,
-        body_family: Family::Sans,
-        mono_family: Family::Mono,
-        display_weight: 700.0,
-        display_tracking: 0.0,
-        label_uppercase: false,
-        label_tracking: 0.0,
-        italic_meta: false,
-        scale: 0.95,
-    };
+    pub const fn mono(self, family: Family) -> Self {
+        Self { mono_family: family, ..self }
+    }
+
+    /// Section labels in `family` at `weight`, tracked `tracking` points.
+    pub const fn label(self, family: Family, weight: f32, tracking: f32) -> Self {
+        Self { label_family: family, label_weight: weight, label_tracking: tracking, ..self }
+    }
+
+    pub const fn label_upper(self) -> Self {
+        Self { label_uppercase: true, ..self }
+    }
+
+    pub const fn label_italic(self) -> Self {
+        Self { label_italic: true, ..self }
+    }
+
+    pub const fn label_scale(self, scale: f32) -> Self {
+        Self { label_scale: scale, ..self }
+    }
+
+    pub const fn meta_scale(self, scale: f32) -> Self {
+        Self { meta_scale: scale, ..self }
+    }
+
+    /// Captions and timestamps in `family`, italic or not.
+    pub const fn meta(self, family: Family, italic: bool) -> Self {
+        Self { meta_family: family, italic_meta: italic, ..self }
+    }
+
+    /// Long-form content in `family` at `size` on `leading`.
+    pub const fn reading(self, family: Family, size: f32, leading: f32) -> Self {
+        Self { reading_family: family, reading_size: size, reading_leading: leading, ..self }
+    }
+
+    pub const fn scale(self, scale: f32) -> Self {
+        Self { scale, ..self }
+    }
+
+    pub const fn snap(self, unit: f32) -> Self {
+        Self { snap: unit, ..self }
+    }
+
+    /// A UI size in this voice: scaled, then rounded to a whole point, or snapped to a pixel
+    /// face's grid.
+    pub fn size(self, points: f32) -> f32 {
+        if self.snap > 0.0 {
+            if points * self.scale >= self.snap * 1.45 { self.snap * 2.0 } else { self.snap }
+        } else {
+            (points * self.scale).round()
+        }
+    }
+
+    /// A display size: [`Self::size`] times the display multiplier.
+    pub fn display_size(self, points: f32) -> f32 {
+        if self.snap > 0.0 { self.size(points) } else { (points * self.scale * self.display_scale).round() }
+    }
+}
+
+impl Default for TypeVoice {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// How a selected row, navigation item or menu entry shows it is the one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Selection {
+    /// A tinted rounded fill.
+    #[default]
+    Wash,
+    /// The selection colour laid solid, the copy knocked out of it.
+    Invert,
+    /// A bar in the accent on the leading edge over a faint wash.
+    Bar,
+    /// A full outline in the strong border over a tint.
+    Outline,
+    /// A solid slab leaning forward, the copy knocked out.
+    Slab,
+    /// Hairline rules above and below; the copy keeps its ink.
+    Rules,
+    /// A pointing marker at the leading edge and nothing else.
+    Cursor,
+    /// A highlighter stroke behind the copy.
+    Marker,
+    /// A lit gel: a glossy vertical gradient of the selection colour.
+    Gloss,
+}
+
+/// How the active tab in a strip shows itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TabStyle {
+    /// A quiet filled pill.
+    #[default]
+    Pill,
+    /// A rule under the label in the accent.
+    Underline,
+    /// A solid block, the label knocked out.
+    Invert,
+    /// A raised index tab joined to the page below.
+    Folder,
+    /// The label in square brackets.
+    Bracket,
+    /// A leaning solid slab.
+    Slab,
+    /// Weight and ink alone.
+    Plain,
+    /// A lit gel capsule.
+    Gloss,
+    /// An outlined box.
+    Boxed,
+}
+
+/// How a section label is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LabelStyle {
+    /// The label alone, in the label face.
+    #[default]
+    Plain,
+    /// The label, then a hairline running to the end of the row.
+    Rule,
+    /// `[ LABEL ]`.
+    Bracket,
+    /// `## label`, as written.
+    Markdown,
+    /// A solid band across the row, the label knocked out.
+    Band,
+    /// The label in a ruled box, as a drawing's field name.
+    Tag,
+    /// The label centred between dotted leaders.
+    Leaders,
+    /// A heavy rule above the label.
+    Overline,
+    /// A small filled square before the label.
+    Bullet,
+}
+
+/// Which ink a section label takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LabelInk {
+    #[default]
+    Muted,
+    Ink,
+    Accent,
+}
+
+/// How a badge or status tag is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BadgeStyle {
+    /// A tinted capsule with a quiet rim.
+    #[default]
+    Pill,
+    /// A rim alone.
+    Outline,
+    /// The signal laid solid, the label knocked out.
+    Solid,
+    /// `[label]` in the signal's ink.
+    Bracket,
+    /// A signal dot before plain copy.
+    Dot,
+    /// The label in the signal's ink and nothing else.
+    Plain,
+    /// A rubber stamp: outlined capitals a degree or two off level.
+    Stamp,
+}
+
+/// How a divider between regions is ruled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Divider {
+    #[default]
+    Hair,
+    Dotted,
+    Dashed,
+    Double,
+    Thick,
+    /// White space only.
+    None,
+}
+
+/// The mark before an unread or live row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Marker {
+    #[default]
+    Dot,
+    Square,
+    /// A short upright bar.
+    Bar,
+    Diamond,
+    Ring,
+    /// A character in the body face.
+    Glyph(&'static str),
+}
+
+/// How the pane header presents its title.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum HeaderStyle {
+    /// The title at the leading edge.
+    #[default]
+    Plain,
+    /// A filled caption bar, the title knocked out (Windows 95).
+    TitleBar,
+    /// The title centred between pinstripes (System 7).
+    Striped,
+    /// A solid sign band, the title knocked out (wayfinding).
+    Band,
+    /// The title centred over a double rule (mastheads).
+    Masthead,
+    /// A heavy rule over the title (Swiss posters, warning panels).
+    Overline,
+    /// The title in a solid rectangular cartouche (woodblock prints).
+    Cartouche,
+    /// The title on a leaning slab.
+    Slab,
+    /// `# title`, as written.
+    Markdown,
+    /// The title in a ruled cell, as a drawing's title block.
+    TitleBlock,
+}
+
+/// The structural vocabulary of a direction: the shapes its states, labels and rules take.
+/// Where [`SurfaceStyle`] says what things are made of, this says how they are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Idiom {
+    pub selection: Selection,
+    pub tab: TabStyle,
+    pub label: LabelStyle,
+    pub label_ink: LabelInk,
+    pub badge: BadgeStyle,
+    pub divider: Divider,
+    pub marker: Marker,
+    pub header: HeaderStyle,
+}
+
+impl Idiom {
+    pub const fn new() -> Self {
+        Self {
+            selection: Selection::Wash,
+            tab: TabStyle::Pill,
+            label: LabelStyle::Plain,
+            label_ink: LabelInk::Muted,
+            badge: BadgeStyle::Pill,
+            divider: Divider::Hair,
+            marker: Marker::Dot,
+            header: HeaderStyle::Plain,
+        }
+    }
+
+    pub const fn selection(self, selection: Selection) -> Self {
+        Self { selection, ..self }
+    }
+    pub const fn tab(self, tab: TabStyle) -> Self {
+        Self { tab, ..self }
+    }
+    pub const fn label(self, label: LabelStyle, ink: LabelInk) -> Self {
+        Self { label, label_ink: ink, ..self }
+    }
+    pub const fn badge(self, badge: BadgeStyle) -> Self {
+        Self { badge, ..self }
+    }
+    pub const fn divider(self, divider: Divider) -> Self {
+        Self { divider, ..self }
+    }
+    pub const fn marker(self, marker: Marker) -> Self {
+        Self { marker, ..self }
+    }
+    pub const fn header(self, header: HeaderStyle) -> Self {
+        Self { header, ..self }
+    }
+}
+
+/// What a direction's surfaces are printed with.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Material {
+    /// The window's own ground, where nothing is written.
+    pub ground: Print,
+    /// The same print behind the sidebar's copy, quietened.
+    pub sidebar: Print,
+    /// Content panels and cards.
+    pub panel: Print,
+    /// Surfaces that take something from the reader: fields, composers, drop zones.
+    pub field: Print,
+    /// A vertical gradient over the window ground, top to bottom (a sky, a bokashi).
+    pub backdrop: Option<(Color, Color)>,
+    /// A soft light blooming from the window's top trailing corner.
+    pub glow: Option<Color>,
 }
 
 /// Complete resolved theme specification for one direction and one appearance (Light or Dark).
@@ -254,6 +538,14 @@ pub struct ThemeSpec {
     pub primary_fill: Color,
     pub primary_ink: Color,
     pub focus: Color,
+    // Selection: what the chosen row, item or tab is filled with, and the ink that reads on it.
+    pub select_fill: Color,
+    pub select_ink: Color,
+    /// The quieter ink for secondary copy on a selected row.
+    pub select_muted: Color,
+    // The pane header's own fill and ink, for header styles that fill it.
+    pub header_fill: Color,
+    pub header_ink: Color,
     // Borders & elevation accents
     pub border: Color,
     pub border_strong: Color,
@@ -267,13 +559,20 @@ pub struct ThemeSpec {
     pub border_width: f32,
     pub radii: Radii,
     pub continuous_corners: bool,
+    /// A push button's own corner, where it differs from the surface scale (System 7).
+    pub button_radius: Option<f32>,
+    /// Multiplier on hard offset shadows: how far a raised thing stands off the page.
+    pub lift: f32,
     pub type_voice: TypeVoice,
+    pub idiom: Idiom,
+    pub material: Material,
     pub motion: MotionProfile,
     pub recommended_shell: ShellStyle,
     pub recommended_density: Density,
 }
 
-/// Compact author input for building a contrast-verified [`ThemeSpec`].
+/// Compact author input for building a contrast-verified [`ThemeSpec`]. Start from
+/// [`ThemeDraft::new`] and set what the direction decides; everything else derives.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeDraft {
     pub dark: bool,
@@ -284,25 +583,199 @@ pub struct ThemeDraft {
     pub bg_control: u32,
     pub ink: u32,
     pub accent: u32,
+    /// Explicit secondary and tertiary inks; otherwise mixed from ink and panel.
+    pub ink_muted: Option<u32>,
+    pub ink_faint: Option<u32>,
     /// Optional explicit primary button fill; defaults to `ink` (or `accent` for loud/glossy styles).
     pub primary_fill: Option<u32>,
     /// Optional explicit strong border color; defaults to ink-derived rim.
     pub border_strong: Option<u32>,
+    /// Optional explicit quiet border; defaults to a lighter mix of the strong one.
+    pub border: Option<u32>,
     /// Optional explicit status roles (otherwise contrast-calibrated defaults for this ground).
     pub status_override: Option<StatusPalette>,
     /// Optional explicit shadow/bloom color; defaults to deep ink or accent bloom.
     pub shadow_rgb: Option<u32>,
+    /// Optional explicit `(light, dark)` bevel edges.
+    pub bevel: Option<(u32, u32)>,
+    /// The selection's solid colour, for idioms that lay it solid; a tint is mixed otherwise.
+    pub select_fill: Option<u32>,
+    /// Tint washes with the accent instead of the ink.
+    pub accent_selection: bool,
+    /// The pane header's fill, for header styles that fill it; defaults to the selection's.
+    pub header_fill: Option<u32>,
     pub surface_style: SurfaceStyle,
     pub border_width: f32,
     pub radii: Radii,
     pub continuous_corners: bool,
+    pub button_radius: Option<f32>,
+    pub lift: f32,
     pub type_voice: TypeVoice,
+    pub idiom: Idiom,
+    /// `(texture, strength)` printed on the window ground, on panels, and on input surfaces.
+    pub ground: (Texture, f32),
+    pub panel: (Texture, f32),
+    pub field: (Texture, f32),
+    /// How much of the ground's print shows behind the sidebar's copy.
+    pub sidebar_fade: f32,
+    /// The ink textures print in; defaults to the theme's ink.
+    pub print_ink: Option<u32>,
+    /// A vertical gradient over the window ground, top to bottom.
+    pub backdrop: Option<(u32, u32)>,
+    /// A soft bloom from the window's top trailing corner.
+    pub glow: Option<u32>,
     pub motion: MotionProfile,
     pub recommended_shell: ShellStyle,
     pub recommended_density: Density,
 }
 
 impl ThemeDraft {
+    /// A neutral studio draft in `dark` or light, to be overwritten field by field.
+    pub const fn new(dark: bool) -> Self {
+        Self {
+            dark,
+            bg_window: if dark { 0x121212 } else { 0xe9e9e7 },
+            bg_panel: if dark { 0x1a1a1a } else { 0xf5f5f3 },
+            bg_card: if dark { 0x212121 } else { 0xfcfcfb },
+            bg_sidebar: if dark { 0x161616 } else { 0xededeb },
+            bg_control: if dark { 0x2a2a2a } else { 0xffffff },
+            ink: if dark { 0xededed } else { 0x171717 },
+            accent: if dark { 0x8ab4ff } else { 0x1f5fd0 },
+            ink_muted: None,
+            ink_faint: None,
+            primary_fill: None,
+            border_strong: None,
+            border: None,
+            status_override: None,
+            shadow_rgb: None,
+            bevel: None,
+            select_fill: None,
+            accent_selection: false,
+            header_fill: None,
+            surface_style: SurfaceStyle::StudioLit,
+            border_width: 0.5,
+            radii: RADII_STUDIO,
+            continuous_corners: true,
+            button_radius: None,
+            lift: 1.0,
+            type_voice: TypeVoice::new(),
+            idiom: Idiom::new(),
+            ground: (Texture::None, 0.0),
+            panel: (Texture::None, 0.0),
+            field: (Texture::None, 0.0),
+            sidebar_fade: 0.45,
+            print_ink: None,
+            backdrop: None,
+            glow: None,
+            motion: MotionProfile::Studio,
+            recommended_shell: ShellStyle::FloatingPanel,
+            recommended_density: Density::Standard,
+        }
+    }
+
+    /// The five surfaces, deepest to nearest: window ground, sidebar, panel, card, control.
+    pub const fn surfaces(self, window: u32, sidebar: u32, panel: u32, card: u32, control: u32) -> Self {
+        Self { bg_window: window, bg_sidebar: sidebar, bg_panel: panel, bg_card: card, bg_control: control, ..self }
+    }
+
+    pub const fn inks(self, ink: u32, accent: u32) -> Self {
+        Self { ink, accent, ..self }
+    }
+
+    pub const fn quiet_inks(self, muted: u32, faint: u32) -> Self {
+        Self { ink_muted: Some(muted), ink_faint: Some(faint), ..self }
+    }
+
+    pub const fn primary(self, fill: u32) -> Self {
+        Self { primary_fill: Some(fill), ..self }
+    }
+
+    pub const fn borders(self, strong: u32, quiet: u32) -> Self {
+        Self { border_strong: Some(strong), border: Some(quiet), ..self }
+    }
+
+    pub const fn border_strong(self, strong: u32) -> Self {
+        Self { border_strong: Some(strong), ..self }
+    }
+
+    pub const fn shadow(self, rgb: u32) -> Self {
+        Self { shadow_rgb: Some(rgb), ..self }
+    }
+
+    pub const fn bevel(self, light: u32, dark: u32) -> Self {
+        Self { bevel: Some((light, dark)), ..self }
+    }
+
+    pub const fn select(self, fill: u32) -> Self {
+        Self { select_fill: Some(fill), ..self }
+    }
+
+    pub const fn accent_selection(self) -> Self {
+        Self { accent_selection: true, ..self }
+    }
+
+    pub const fn header(self, fill: u32) -> Self {
+        Self { header_fill: Some(fill), ..self }
+    }
+
+    pub const fn status(self, palette: StatusPalette) -> Self {
+        Self { status_override: Some(palette), ..self }
+    }
+
+    /// Surface physics, border weight, radii and whether corners are continuous.
+    pub const fn build_of(self, style: SurfaceStyle, border_width: f32, radii: Radii, continuous: bool) -> Self {
+        Self { surface_style: style, border_width, radii, continuous_corners: continuous, ..self }
+    }
+
+    pub const fn button_radius(self, radius: f32) -> Self {
+        Self { button_radius: Some(radius), ..self }
+    }
+
+    pub const fn lift(self, lift: f32) -> Self {
+        Self { lift, ..self }
+    }
+
+    pub const fn voice(self, voice: TypeVoice) -> Self {
+        Self { type_voice: voice, ..self }
+    }
+
+    pub const fn idiom(self, idiom: Idiom) -> Self {
+        Self { idiom, ..self }
+    }
+
+    pub const fn ground(self, texture: Texture, strength: f32) -> Self {
+        Self { ground: (texture, strength), ..self }
+    }
+
+    pub const fn panel(self, texture: Texture, strength: f32) -> Self {
+        Self { panel: (texture, strength), ..self }
+    }
+
+    pub const fn field(self, texture: Texture, strength: f32) -> Self {
+        Self { field: (texture, strength), ..self }
+    }
+
+    pub const fn sidebar_fade(self, fade: f32) -> Self {
+        Self { sidebar_fade: fade, ..self }
+    }
+
+    pub const fn print_ink(self, rgb: u32) -> Self {
+        Self { print_ink: Some(rgb), ..self }
+    }
+
+    pub const fn backdrop(self, top: u32, bottom: u32) -> Self {
+        Self { backdrop: Some((top, bottom)), ..self }
+    }
+
+    pub const fn glow(self, rgb: u32) -> Self {
+        Self { glow: Some(rgb), ..self }
+    }
+
+    /// Motion, the shell the direction is drawn for, and its natural density.
+    pub const fn feel(self, motion: MotionProfile, shell: ShellStyle, density: Density) -> Self {
+        Self { motion, recommended_shell: shell, recommended_density: density, ..self }
+    }
+
     /// Resolves this draft into a complete [`ThemeSpec`], guaranteeing WCAG readability on all
     /// surfaces while preserving the direction's exact palette character.
     pub fn build(self) -> ThemeSpec {
@@ -317,10 +790,10 @@ impl ThemeDraft {
 
         let surfaces = [bg_panel, bg_card, bg_sidebar, bg_window];
         let ink = rune_kit::legible_on_all(raw_ink, &surfaces, 7.0);
-        let raw_muted = mix_srgb(bg_panel, ink, if dark { 0.72 } else { 0.64 });
-        let ink_muted = rune_kit::legible_on_all(raw_muted, &[bg_panel, bg_card, bg_sidebar], 4.5);
-        let raw_faint = mix_srgb(bg_panel, ink, if dark { 0.54 } else { 0.48 });
-        let ink_faint = rune_kit::legible_on_all(raw_faint, &[bg_panel, bg_card, bg_sidebar], 3.1);
+        let raw_muted = self.ink_muted.map(srgb).unwrap_or_else(|| mix_srgb(bg_panel, ink, if dark { 0.72 } else { 0.64 }));
+        let ink_muted = rune_kit::legible_on_all(raw_muted, &surfaces, 4.5);
+        let raw_faint = self.ink_faint.map(srgb).unwrap_or_else(|| mix_srgb(bg_panel, ink, if dark { 0.54 } else { 0.48 }));
+        let ink_faint = rune_kit::legible_on_all(raw_faint, &surfaces, 3.1);
 
         let accent_signal = rune_kit::legible_on_all(accent, &[bg_panel, bg_card, bg_sidebar], 3.1);
         let accent_wash = mix_srgb(bg_card, accent_signal, crate::color::WASH);
@@ -345,13 +818,13 @@ impl ThemeDraft {
             SurfaceStyle::BevelClassic => mix_srgb(bg_panel, ink, if dark { 0.38 } else { 0.42 }),
             _ => mix_srgb(bg_panel, ink, if dark { 0.20 } else { 0.18 }),
         });
-        let border = match self.surface_style {
+        let border = self.border.map(srgb).unwrap_or_else(|| match self.surface_style {
             SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => border_strong,
             SurfaceStyle::PrintOutline => mix_srgb(bg_panel, border_strong, 0.75),
             SurfaceStyle::TechnicalHairline => mix_srgb(bg_panel, ink, if dark { 0.18 } else { 0.16 }),
             SurfaceStyle::BevelClassic => mix_srgb(bg_panel, ink, if dark { 0.24 } else { 0.26 }),
             _ => mix_srgb(bg_panel, ink, if dark { 0.12 } else { 0.11 }),
-        };
+        });
 
         let glass = matches!(self.surface_style, SurfaceStyle::StudioLit | SurfaceStyle::AquaGloss | SurfaceStyle::SoftBloom);
         let bg_floating = if glass {
@@ -373,22 +846,63 @@ impl ThemeDraft {
             _ => Color::BLACK,
         });
 
-        let bevel_light = if dark {
-            mix_srgb(bg_card, Color::WHITE, 0.28)
-        } else {
-            mix_srgb(bg_card, Color::WHITE, 0.85)
+        let (bevel_light, bevel_dark) = match self.bevel {
+            Some((light, shade)) => (srgb(light), srgb(shade)),
+            None if dark => (mix_srgb(bg_card, Color::WHITE, 0.28), mix_srgb(bg_card, Color::BLACK, 0.55)),
+            None => (mix_srgb(bg_card, Color::WHITE, 0.85), mix_srgb(bg_card, Color::BLACK, 0.45)),
         };
-        let bevel_dark = if dark {
-            mix_srgb(bg_card, Color::BLACK, 0.55)
+
+        // Selection: solid for the idioms that knock copy out of it, a tint for the rest.
+        let solid = matches!(self.idiom.selection, Selection::Invert | Selection::Slab | Selection::Gloss);
+        let (select_fill, select_ink, select_muted) = if solid {
+            let fill = self.select_fill.map(srgb).unwrap_or(match self.idiom.selection {
+                Selection::Invert => ink,
+                _ => accent,
+            });
+            let on = pick_on_color(fill, bg_panel, ink);
+            (fill, on, mix_srgb(fill, on, 0.78))
         } else {
-            mix_srgb(bg_card, Color::BLACK, 0.45)
+            let fill = match self.select_fill {
+                Some(rgb) => srgb(rgb),
+                None => {
+                    let (tint, amount) = match (self.idiom.selection, self.accent_selection) {
+                        (Selection::Marker, _) => (accent, if dark { 0.34 } else { 0.30 }),
+                        (Selection::Rules | Selection::Cursor, _) => (ink, 0.0),
+                        (_, true) => (accent, if dark { 0.18 } else { 0.12 }),
+                        (_, false) => (ink, if dark { 0.11 } else { 0.075 }),
+                    };
+                    mix_srgb(bg_panel, tint, amount)
+                }
+            };
+            let on = rune_kit::legible_on_all(ink, &[fill], 7.0);
+            (fill, on, rune_kit::legible_on_all(ink_muted, &[fill], 4.5))
         };
+
+        let header_fill = self.header_fill.map(srgb).unwrap_or(match self.idiom.header {
+            HeaderStyle::TitleBar | HeaderStyle::Band | HeaderStyle::Cartouche | HeaderStyle::Slab => {
+                if solid { select_fill } else { primary_fill }
+            }
+            _ => bg_panel,
+        });
+        let header_ink = pick_on_color(header_fill, bg_panel, ink);
 
         let mut raw_status = self.status_override.unwrap_or_else(|| StatusPalette::for_appearance(dark));
         if self.status_override.is_none() {
             raw_status.info = Role { ink: accent_ink, signal: accent_signal };
         }
         let status = calibrate_status(raw_status, bg_card, bg_panel, dark);
+
+        let print_ink = self.print_ink.map(srgb).unwrap_or(ink);
+        let print = |(texture, strength): (Texture, f32)| Print::new(texture, print_ink, strength);
+        let ground = print(self.ground);
+        let material = Material {
+            ground,
+            sidebar: ground.scaled(self.sidebar_fade),
+            panel: print(self.panel),
+            field: print(self.field),
+            backdrop: self.backdrop.map(|(top, bottom)| (srgb(top), srgb(bottom))),
+            glow: self.glow.map(srgb),
+        };
 
         ThemeSpec {
             dark,
@@ -408,6 +922,11 @@ impl ThemeDraft {
             primary_fill,
             primary_ink,
             focus,
+            select_fill,
+            select_ink,
+            select_muted,
+            header_fill,
+            header_ink,
             border,
             border_strong,
             shadow_color,
@@ -418,7 +937,11 @@ impl ThemeDraft {
             border_width: self.border_width,
             radii: self.radii,
             continuous_corners: self.continuous_corners,
+            button_radius: self.button_radius,
+            lift: self.lift,
             type_voice: self.type_voice,
+            idiom: self.idiom,
+            material,
             motion: self.motion,
             recommended_shell: self.recommended_shell,
             recommended_density: self.recommended_density,
@@ -435,8 +958,8 @@ fn pick_on_color(bg: Color, prefer_a: Color, prefer_b: Color) -> Color {
     if crate::color::wcag(best, bg) >= 4.5 {
         return best;
     }
-    let white = srgb(0xfafafa);
-    let black = srgb(0x111111);
+    let white = srgb(0xffffff);
+    let black = srgb(0x000000);
     if crate::color::wcag(white, bg) >= crate::color::wcag(black, bg) { white } else { black }
 }
 

@@ -21,6 +21,7 @@ use std::rc::Rc;
 use rune::{Color, El, Icon, Key, KeyEvent, Shadow, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::Dialog;
 
+use crate::theme::Corners as _;
 use crate::button::{Button, ButtonTone};
 use crate::modal::{self, MODAL_RADIUS};
 use crate::status_pill::StatusPill;
@@ -300,7 +301,7 @@ impl DecisionCard {
         let content = content.child(heading).children(facts).children(well).children(candidates);
         let footer = actions.map(|buttons| footer_band(p, ground, self.footer_lead.take(), buttons));
         let card = col().key(self.key.clone()).role("alertdialog").label(self.title.clone()).w_full();
-        let card = card.max_w(self.width.unwrap_or(ModalWidth::Narrow).px()).radius(MODAL_RADIUS).continuous_corners();
+        let card = card.max_w(self.width.unwrap_or(ModalWidth::Narrow).px()).rounded_for(p, MODAL_RADIUS);
         let mut card = card.fill(level.fill(p)).child(Dialog::focus_shield()).child(content).children(footer);
         if self.subtitle.is_some() {
             card = card.described_by(format!("{}-subtitle", self.key));
@@ -430,7 +431,7 @@ fn candidate_row(p: Paint, ground: Color, card: &str, option: &CandidateOption, 
     let check = el().key("check").size(14.0, 14.0).center().a11y_hidden().children(mark);
     let said = option.subtitle.as_ref().map_or_else(|| option.title.clone(), |sub| format!("{}, {sub}", option.title));
     let row_el = row().key(candidate_key(card, at.0)).w_full().px(10.0).py(8.0).gap(10.0).center_y();
-    let row_el = row_el.radius(m.radii.md).continuous_corners().role("radio").label(said).checked(selected);
+    let row_el = row_el.rounded_for(p, m.radii.md).role("radio").label(said).checked(selected);
     let row_el = row_el.position_in_set(at.0 + 1, at.1).child(words).children(badge).child(check);
     if !selected {
         return row_el;
@@ -472,7 +473,7 @@ fn unverified(p: Paint, ground: Color, heading: String, body: WellBody) -> El {
         WellBody::Custom(body) => body,
     };
     let well = col().key("unverified").role("note").label(heading).w_full().px(12.0).py(10.0).gap(6.0);
-    let well = well.radius(p.m.radii.lg).continuous_corners().fill(fill).border_gradient(surface::RIM, quiet, lit);
+    let well = well.rounded_for(p, p.m.radii.lg).fill(fill).border_gradient(surface::RIM, quiet, lit);
     well.box_shadow(Shadow { y: 1.0, blur: 2.0, color: lip, inset: true, ..Shadow::default() }).child(head).child(body)
 }
 
@@ -480,7 +481,7 @@ fn unverified(p: Paint, ground: Color, heading: String, body: WellBody) -> El {
 fn emblem(p: Paint, glyph: &'static Icon, tone: Tone) -> El {
     let mark = p.tone_mark(tone);
     let (wash, top, bottom) = if p.dark() { (0.15, 0.38, 0.14) } else { (0.10, 0.16, 0.30) };
-    let medallion = row().key("emblem").size(EMBLEM.0, EMBLEM.0).center().radius(9.0).continuous_corners().a11y_hidden();
+    let medallion = row().key("emblem").size(EMBLEM.0, EMBLEM.0).center().rounded_for(p, 9.0).a11y_hidden();
     let medallion = medallion.fill(mark.alpha(wash)).border_gradient(surface::RIM, mark.alpha(top), mark.alpha(bottom));
     medallion.child(icon(glyph, 16.0).key("glyph").color(mark))
 }

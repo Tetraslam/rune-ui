@@ -11,6 +11,7 @@ use rune_headless::shortcut::{ShortcutAccess, ShortcutChange, ShortcutValidate};
 pub use rune_headless::{ShortcutRecorderState, ShortcutRejection, shortcut_error_message, shortcut_rejection_message};
 use rune_kit::Keybind;
 
+use crate::theme::Corners as _;
 use crate::button::{Button, ButtonSize, ButtonTone};
 use crate::keycaps::{Held, KEY_UP, KeySize, chord_text, held_caps, key_motion, tray_empty, tray_held, well};
 use crate::surface::mini_caps;
@@ -477,8 +478,7 @@ fn inline_face(p: Paint, phase: &RecorderPhase, size: KeySize) -> El {
         .padding(KEYS.focus_pad)
         .gap(8.0)
         .center_y()
-        .radius(size.button_radius())
-        .continuous_corners()
+        .rounded_for(p, size.button_radius())
         .focus_ring(2.0, 0.0, c.border_focus);
     if marked.is_some() {
         face = face.pl(lead(p, size) + KEYS.focus_pad);
@@ -540,8 +540,7 @@ fn field_face(p: Paint, phase: &RecorderPhase, size: KeySize, width: f32) -> El 
     row()
         .key("face")
         .w(width)
-        .radius(radius)
-        .continuous_corners()
+        .rounded_for(p, radius)
         .focus_ring(2.0, 1.0, k.c.border_focus)
         .box_shadow(line)
         .box_shadow(halo)

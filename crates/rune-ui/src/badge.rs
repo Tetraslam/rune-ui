@@ -4,6 +4,7 @@ use rune::{Color, El, Icon, IntoPressHandler, TxHandler, icon, row, text};
 
 use crate::color::mix_srgb;
 use crate::icons;
+use crate::ornament::{self, TagColors, TagSpec};
 use crate::theme::{Paint, Tone};
 
 /// A compact inline label or tag with optional accent tint and remove action.
@@ -77,24 +78,36 @@ impl Badge {
             )
         };
 
-        let mut chip = p
-            .corner(row().key(self.key).h(22.0).px(7.0).gap(5.0).center_y(), p.m.radii.sm)
-            .fill(fill)
-            .border(p.spec.border_width.max(0.5), border);
-
-        if let Some(glyph) = self.icon {
-            chip = chip.child(icon(glyph, 11.5).color(ink).a11y_hidden());
-        }
-        chip = chip.child(text(self.label).font(p.tag()).color(ink).nowrap());
-        if let Some(remove) = self.on_remove {
-            chip = chip.child(
-                p.corner(row().key("remove").size(16.0, 16.0).center(), p.m.radii.xs)
-                    .hover_fill(p.k.c.hover)
-                    .on_press(remove)
-                    .child(icon(&icons::CLOSE, 10.0).color(ink).a11y_hidden()),
-            );
-        }
-        chip
+        let toned = self.custom_accent.is_some() || self.tone == Tone::Accent || p.state(self.tone).is_some();
+        let signal = self
+            .custom_accent
+            .or_else(|| p.state(self.tone).map(|state| state.icon))
+            .unwrap_or(if self.tone == Tone::Accent { p.spec.accent } else { p.spec.border_strong });
+        let colors = TagColors { wash: fill, rim: (border, border), ink, signal, toned };
+        let on = ornament::tag_ink(p, colors);
+        let lead = self.icon.map(|glyph| icon(glyph, 11.5).color(on).a11y_hidden());
+        let trail = self.on_remove.map(|remove| {
+            p.corner(row().key("remove").size(16.0, 16.0).center(), p.m.radii.xs)
+                .hover_fill(p.k.c.hover)
+                .on_press(remove)
+                .child(icon(&icons::CLOSE, 10.0).color(on).a11y_hidden())
+        });
+        ornament::tag(
+            p,
+            colors,
+            TagSpec {
+                key: self.key,
+                label: self.label,
+                font: p.tag(),
+                height: 22.0,
+                px: 7.0,
+                radius: p.m.radii.sm,
+                dot: false,
+                count: false,
+                lead,
+                trail,
+            },
+        )
     }
 }
 

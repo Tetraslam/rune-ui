@@ -7,6 +7,7 @@ use std::rc::Rc;
 use rune::{Anim, AnimExt, Curve, Cursor, Drag, Easing, El, Phase, Spring, Tx, el, icon};
 
 use super::shell_style::ShellStyle;
+use crate::theme::Corners as _;
 use crate::icons;
 use crate::theme::{HEADER_H, PANEL_INSET, Paint, STANDARD};
 
@@ -193,8 +194,7 @@ pub(crate) fn toggle<S: 'static>(p: Paint, state: SidebarState, style: ShellStyl
         .label(if open { "Hide sidebar" } else { "Show sidebar" })
         .absolute(x, TOGGLE_TOP)
         .size(TOGGLE, TOGGLE)
-        .radius(p.m.radii.md)
-        .continuous_corners()
+        .rounded_for(p, p.m.radii.md)
         .hover(c.hover)
         .press(c.pressed)
         .hover_motion(Anim::INSTANT, Anim::INSTANT)

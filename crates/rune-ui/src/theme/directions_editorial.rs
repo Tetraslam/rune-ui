@@ -1,278 +1,408 @@
-//! Editorial, Literary, Archive, and Print direction specs (Light + Dark).
+//! Editorial and print directions: paper, ink, and the page as an object.
 
+use rune::tok::Family;
+
+use crate::fonts::{DIDONE, ET_BOOK, GARAMOND, MARKER, MINCHO, SCRIPT, SERIF, SYNE_FAMILY};
+use crate::material::Texture;
 use crate::settings::ShellStyle;
-use crate::theme::Density;
 use crate::theme::directions::DirectionTheme;
 use crate::theme::spec::{
-    MotionProfile, RADII_CRISP, RADII_SOFT, RADII_SQUARE, RADII_STUDIO, SurfaceStyle, ThemeDraft, ThemeSpec, TypeVoice,
+    BadgeStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, MotionProfile, RADII_CRISP, RADII_SOFT,
+    RADII_SQUARE, RADII_STUDIO, Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
+use crate::theme::{Density, Radii};
 
 pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
-    match theme {
-        DirectionTheme::WarmPaper => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x121110 } else { 0xf0ece4 },
-            bg_panel: if dark { 0x191715 } else { 0xf8f5ef },
-            bg_card: if dark { 0x221f1c } else { 0xfffdf9 },
-            bg_sidebar: if dark { 0x151311 } else { 0xf3efe7 },
-            bg_control: if dark { 0x2a2623 } else { 0xffffff },
-            ink: if dark { 0xf2ede4 } else { 0x1d1916 },
-            accent: if dark { 0xe86b3a } else { 0xc94a1c },
-            primary_fill: Some(if dark { 0xf0ebe2 } else { 0x1f1a17 }),
-            border_strong: None,
-            status_override: None,
-            shadow_rgb: Some(0x1a120a),
-            surface_style: SurfaceStyle::StudioLit,
-            border_width: 0.5,
-            radii: RADII_STUDIO,
-            continuous_corners: true,
-            type_voice: TypeVoice::SERIF_EDITORIAL,
-            motion: MotionProfile::Studio,
-            recommended_shell: ShellStyle::FloatingPanel,
-            recommended_density: Density::Standard,
-        }
-        .build(),
+    let d = ThemeDraft::new(dark);
+    let draft = match theme {
+        // Warm stepped paper, states as ink overlays, one accent that means "yours", and an
+        // ordered-dither field on whatever takes input. The accent is viridian, not ember.
+        DirectionTheme::WarmPaper => (if dark {
+            d.surfaces(0x151310, 0x181613, 0x1d1a17, 0x24211d, 0x2c2824).inks(0xece5d8, 0x63cbb3)
+        } else {
+            d.surfaces(0xe9e4d9, 0xece8de, 0xf5f1e8, 0xfbf8f1, 0xfffdf8).inks(0x1f1b16, 0x0f6b5c)
+        })
+        .shadow(0x1a140c)
+        .build_of(SurfaceStyle::StudioLit, 0.5, Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 13.0 }, true)
+        .voice(
+            TypeVoice::new()
+                .display(SERIF, 600.0, -0.18)
+                .label(SERIF, 400.0, 0.0)
+                .label_italic()
+                .label_scale(1.1)
+                .meta(SERIF, true)
+                .meta_scale(1.08)
+                .reading(SERIF, 15.5, 24.0),
+        )
+        .idiom(Idiom::new())
+        .ground(Texture::Grain, if dark { 0.10 } else { 0.07 })
+        .field(Texture::Dither, if dark { 0.10 } else { 0.07 })
+        .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 
-        DirectionTheme::IllustratedSerif => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x111520 } else { 0xf2eadf },
-            bg_panel: if dark { 0x171c2a } else { 0xf9f3ea },
-            bg_card: if dark { 0x1f2536 } else { 0xfffbf5 },
-            bg_sidebar: if dark { 0x131824 } else { 0xf4ece1 },
-            bg_control: if dark { 0x262e42 } else { 0xfffdf9 },
-            ink: if dark { 0xf2eadc } else { 0x231d19 },
-            accent: if dark { 0xe5a454 } else { 0xa85132 },
-            primary_fill: Some(if dark { 0xe5a454 } else { 0x2f4b3e }),
-            border_strong: None,
-            status_override: None,
-            shadow_rgb: Some(if dark { 0x060912 } else { 0x2e2114 }),
-            surface_style: SurfaceStyle::StudioLit,
-            border_width: 0.75,
-            radii: RADII_SOFT,
-            continuous_corners: true,
-            type_voice: TypeVoice::SERIF_EDITORIAL,
-            motion: MotionProfile::Dreamy,
-            recommended_shell: ShellStyle::FloatingPanel,
-            recommended_density: Density::Roomy,
-        }
-        .build(),
+        // A serif site with a sense of place: a sunlit terrace by day, lantern light by night.
+        DirectionTheme::IllustratedSerif => (if dark {
+            d.surfaces(0x11141e, 0x141824, 0x181c29, 0x1f2433, 0x272d3f)
+                .inks(0xe9e4d6, 0xf0b563)
+                .backdrop(0x0b0e1a, 0x1a1c2b)
+                .glow(0xf0b563)
+        } else {
+            d.surfaces(0xe6dfce, 0xe9e3d3, 0xf7f1e4, 0xfcf8ee, 0xfffcf4)
+                .inks(0x2a2118, 0xb4532a)
+                .backdrop(0xd7e2e2, 0xeadfc8)
+                .glow(0xffe9b5)
+        })
+        .build_of(SurfaceStyle::SoftBloom, 0.5, RADII_STUDIO, true)
+        .voice(
+            TypeVoice::new()
+                .display(SERIF, 600.0, -0.2)
+                .display_scale(1.1)
+                .body(SERIF, 400.0, 620.0)
+                .body_tracking(0.0)
+                .label(SERIF, 400.0, 0.0)
+                .label_italic()
+                .label_scale(1.1)
+                .meta(SERIF, true)
+                .meta_scale(1.08)
+                .reading(SERIF, 16.0, 26.0)
+                .scale(1.04),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Bar)
+                .tab(TabStyle::Underline)
+                .badge(BadgeStyle::Plain)
+                .marker(Marker::Diamond),
+        )
+        .accent_selection()
+        .panel(Texture::Grain, 0.05)
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Roomy),
 
-        DirectionTheme::EditorialGrandeur => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x0e0d0c } else { 0xeeebe3 },
-            bg_panel: if dark { 0x141311 } else { 0xf7f5ef },
-            bg_card: if dark { 0x1c1a18 } else { 0xfdfcf9 },
-            bg_sidebar: if dark { 0x11100e } else { 0xf2efe8 },
-            bg_control: if dark { 0x24211e } else { 0xffffff },
-            ink: if dark { 0xf0ece1 } else { 0x151412 },
-            accent: if dark { 0xd4a45a } else { 0x7c2424 },
-            primary_fill: Some(if dark { 0xede7d9 } else { 0x181614 }),
-            border_strong: Some(if dark { 0x3b362e } else { 0xc9c2b4 }),
-            status_override: None,
-            shadow_rgb: Some(0x14110c),
-            surface_style: SurfaceStyle::TechnicalHairline,
-            border_width: 1.0,
-            radii: RADII_CRISP,
-            continuous_corners: false,
-            type_voice: TypeVoice::SERIF_MONUMENTAL,
-            motion: MotionProfile::Dreamy,
-            recommended_shell: ShellStyle::FlushHairline,
-            recommended_density: Density::Roomy,
-        }
-        .build(),
+        // Palladium: a monumental didone over a great deal of unprinted page. No ornament.
+        DirectionTheme::EditorialGrandeur => (if dark {
+            d.surfaces(0x0a0a0b, 0x0d0d0f, 0x111113, 0x18181b, 0x202024).inks(0xeceae4, 0xd3b277)
+        } else {
+            d.surfaces(0xeceae3, 0xf1efe9, 0xf8f6f1, 0xfdfcf9, 0xffffff).inks(0x121212, 0x6e1423)
+        })
+        .borders(if dark { 0x3a3a3e } else { 0x1c1c1c }, if dark { 0x26262a } else { 0xd9d6cd })
+        .build_of(SurfaceStyle::TechnicalHairline, 0.5, RADII_SQUARE, false)
+        .voice(
+            TypeVoice::new()
+                .display(DIDONE, 500.0, -0.1)
+                .display_scale(1.3)
+                .body(SERIF, 400.0, 620.0)
+                .body_tracking(0.0)
+                .label(Family::Sans, 560.0, 1.1)
+                .label_upper()
+                .label_scale(0.86)
+                .meta(SERIF, true)
+                .meta_scale(1.08)
+                .reading(SERIF, 16.5, 27.0)
+                .scale(1.04),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Rules)
+                .tab(TabStyle::Plain)
+                .label(LabelStyle::Rule, LabelInk::Muted)
+                .badge(BadgeStyle::Plain)
+                .header(HeaderStyle::Masthead),
+        )
+        .feel(MotionProfile::Studio, ShellStyle::FlushHairline, Density::Roomy),
 
-        DirectionTheme::EditorialMagazine => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x111111 } else { 0xebebea },
-            bg_panel: if dark { 0x161616 } else { 0xfafaf8 },
-            bg_card: if dark { 0x1f1f1f } else { 0xffffff },
-            bg_sidebar: if dark { 0x131313 } else { 0xf3f3f0 },
-            bg_control: if dark { 0x282828 } else { 0xffffff },
-            ink: if dark { 0xf5f5f2 } else { 0x111111 },
-            accent: if dark { 0xf25c43 } else { 0xd9381e },
-            primary_fill: Some(if dark { 0xf5f5f2 } else { 0x111111 }),
-            border_strong: Some(if dark { 0x444440 } else { 0x1c1c1a }),
-            status_override: None,
-            shadow_rgb: None,
-            surface_style: SurfaceStyle::TechnicalHairline,
-            border_width: 1.0,
-            radii: RADII_SQUARE,
-            continuous_corners: false,
-            type_voice: TypeVoice::SERIF_EDITORIAL,
-            motion: MotionProfile::Snappy,
-            recommended_shell: ShellStyle::FlushHairline,
-            recommended_density: Density::Standard,
-        }
-        .build(),
+        // A magazine: a hard grid, heavy serif headlines, condensed kickers in one section colour.
+        DirectionTheme::EditorialMagazine => (if dark {
+            d.surfaces(0x0a0a0a, 0x0e0e0e, 0x131313, 0x1b1b1b, 0x242424).inks(0xf4f2ec, 0xff5a3c)
+        } else {
+            d.surfaces(0xe6e4de, 0xf3f2ee, 0xffffff, 0xf8f7f4, 0xffffff).inks(0x0c0c0c, 0xe2341d)
+        })
+        .borders(if dark { 0xf4f2ec } else { 0x0c0c0c }, if dark { 0x2e2e2e } else { 0xd8d6cf })
+        .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
+        .voice(
+            TypeVoice::new()
+                .display(DIDONE, 800.0, -0.3)
+                .display_scale(1.25)
+                .body(Family::Sans, 440.0, 640.0)
+                .label(crate::fonts::CONDENSED, 700.0, 0.9)
+                .label_upper()
+                .label_scale(1.12)
+                .meta(SERIF, true)
+                .meta_scale(1.06)
+                .reading(SERIF, 16.0, 25.0),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Bar)
+                .tab(TabStyle::Underline)
+                .label(LabelStyle::Overline, LabelInk::Accent)
+                .badge(BadgeStyle::Solid)
+                .divider(Divider::Thick)
+                .marker(Marker::Square)
+                .header(HeaderStyle::Overline),
+        )
+        .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),
 
-        DirectionTheme::TufteDataInk => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x111110 } else { 0xf7f7ef },
-            bg_panel: if dark { 0x161614 } else { 0xfffff8 },
-            bg_card: if dark { 0x1c1c19 } else { 0xfffffa },
-            bg_sidebar: if dark { 0x131311 } else { 0xfafaf2 },
-            bg_control: if dark { 0x22221e } else { 0xf8f8f0 },
-            ink: if dark { 0xeeeee6 } else { 0x111111 },
-            accent: if dark { 0xd87070 } else { 0x8b1e24 },
-            primary_fill: Some(if dark { 0xeeeee6 } else { 0x1a1a18 }),
-            border_strong: Some(if dark { 0x353530 } else { 0xc9c8be }),
-            status_override: None,
-            shadow_rgb: None,
-            surface_style: SurfaceStyle::TechnicalHairline,
-            border_width: 0.75,
-            radii: RADII_SQUARE,
-            continuous_corners: false,
-            type_voice: TypeVoice::SERIF_MONUMENTAL,
-            motion: MotionProfile::Instant,
-            recommended_shell: ShellStyle::FlushHairline,
-            recommended_density: Density::Compact,
-        }
-        .build(),
+        // Tufte: ET Book on its own near-white, rules instead of boxes, nothing that is not data.
+        DirectionTheme::TufteDataInk => (if dark {
+            d.surfaces(0x121211, 0x141413, 0x151514, 0x1a1a18, 0x20201e).inks(0xddddd0, 0xe0795e)
+        } else {
+            d.surfaces(0xf5f5ea, 0xfafaf0, 0xfffff8, 0xfffff8, 0xfffffb).inks(0x111111, 0xa00000)
+        })
+        .borders(if dark { 0x55554c } else { 0x77776c }, if dark { 0x2c2c28 } else { 0xdcdccc })
+        .build_of(SurfaceStyle::TechnicalHairline, 0.5, RADII_SQUARE, false)
+        .voice(
+            TypeVoice::new()
+                .display(ET_BOOK, 400.0, 0.0)
+                .display_italic()
+                .display_scale(1.3)
+                .body(ET_BOOK, 400.0, 700.0)
+                .body_tracking(0.0)
+                .label(ET_BOOK, 400.0, 0.0)
+                .label_italic()
+                .label_scale(1.22)
+                .meta(ET_BOOK, true)
+                .meta_scale(1.2)
+                .reading(ET_BOOK, 17.0, 25.0)
+                .scale(1.12),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Rules)
+                .tab(TabStyle::Plain)
+                .label(LabelStyle::Plain, LabelInk::Ink)
+                .badge(BadgeStyle::Plain),
+        )
+        .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Compact),
 
-        DirectionTheme::MuseumArchive => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x121412 } else { 0xe9e5da },
-            bg_panel: if dark { 0x181b18 } else { 0xf4f0e6 },
-            bg_card: if dark { 0x202420 } else { 0xfbf8f1 },
-            bg_sidebar: if dark { 0x151815 } else { 0xeee9de },
-            bg_control: if dark { 0x272c27 } else { 0xffffff },
-            ink: if dark { 0xedeae0 } else { 0x1e201c },
-            accent: if dark { 0xa8b578 } else { 0x4b5d3b },
-            primary_fill: Some(if dark { 0xd8d3c4 } else { 0x232720 }),
-            border_strong: Some(if dark { 0x454a42 } else { 0x8c8676 }),
-            status_override: None,
-            shadow_rgb: Some(0x141612),
-            surface_style: SurfaceStyle::PrintOutline,
-            border_width: 1.0,
-            radii: RADII_CRISP,
-            continuous_corners: false,
-            type_voice: TypeVoice::DECO_CLASSICAL,
-            motion: MotionProfile::Studio,
-            recommended_shell: ShellStyle::FlushHairline,
-            recommended_density: Density::Standard,
-        }
-        .build(),
+        // A museum record: laid paper, a serif object title, catalogue facts in ruled field labels.
+        DirectionTheme::MuseumArchive => (if dark {
+            d.surfaces(0x121618, 0x151a1c, 0x1a1f21, 0x21272a, 0x293033).inks(0xe6e2d6, 0x9fbf8f)
+        } else {
+            d.surfaces(0xe1dccd, 0xe6e1d3, 0xf2eee3, 0xf9f6ee, 0xfdfbf5).inks(0x23221d, 0x3f5a3a)
+        })
+        .border_strong(if dark { 0x5c6659 } else { 0x8b8672 })
+        .build_of(SurfaceStyle::TechnicalHairline, 0.75, RADII_CRISP, false)
+        .voice(
+            TypeVoice::new()
+                .display(GARAMOND, 500.0, 0.0)
+                .display_scale(1.28)
+                .body(GARAMOND, 400.0, 650.0)
+                .body_tracking(0.0)
+                .label(Family::Mono, 500.0, 0.7)
+                .label_upper()
+                .label_scale(0.84)
+                .meta(GARAMOND, true)
+                .meta_scale(1.2)
+                .reading(GARAMOND, 17.5, 26.0)
+                .scale(1.14),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Bar)
+                .tab(TabStyle::Underline)
+                .label(LabelStyle::Tag, LabelInk::Muted)
+                .badge(BadgeStyle::Outline)
+                .marker(Marker::Ring),
+        )
+        .accent_selection()
+        .ground(Texture::Linen, if dark { 0.10 } else { 0.07 })
+        .panel(Texture::Laid, if dark { 0.05 } else { 0.045 })
+        .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 
-        DirectionTheme::IlluminatedManuscript => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x12101c } else { 0xede4ce },
-            bg_panel: if dark { 0x181526 } else { 0xf7f0de },
-            bg_card: if dark { 0x211d33 } else { 0xfdf8eb },
-            bg_sidebar: if dark { 0x151221 } else { 0xf1e8d3 },
-            bg_control: if dark { 0x292440 } else { 0xfffcf4 },
-            ink: if dark { 0xf4ead3 } else { 0x221a14 },
-            accent: if dark { 0xe5b84b } else { 0xa62626 },
-            primary_fill: Some(if dark { 0xe5b84b } else { 0x8f1d1d }),
-            border_strong: Some(if dark { 0x9c7f38 } else { 0x9c7b32 }),
-            status_override: None,
-            shadow_rgb: Some(if dark { 0x090710 } else { 0x3b2a14 }),
-            surface_style: SurfaceStyle::PrintOutline,
-            border_width: 1.5,
-            radii: RADII_CRISP,
-            continuous_corners: false,
-            type_voice: TypeVoice::SERIF_MONUMENTAL,
-            motion: MotionProfile::Dreamy,
-            recommended_shell: ShellStyle::FloatingPanel,
-            recommended_density: Density::Roomy,
-        }
-        .build(),
+        // Vellum, iron-gall ink, rubrication for what begins something, gold leaf for the frame.
+        DirectionTheme::IlluminatedManuscript => (if dark {
+            d.surfaces(0x130f0a, 0x17120c, 0x1c1610, 0x241c14, 0x2d2419)
+                .inks(0xeadcbd, 0xe0584a)
+                .border_strong(0xa8853a)
+        } else {
+            d.surfaces(0xe2d4b3, 0xe7dabb, 0xf3e9cf, 0xf8f0da, 0xfcf6e4)
+                .inks(0x2b1d12, 0xa3201d)
+                .border_strong(0x9a7b2c)
+        })
+        .primary(if dark { 0xe0584a } else { 0xa3201d })
+        .shadow(0x2b1d12)
+        .build_of(SurfaceStyle::PrintOutline, 1.0, RADII_CRISP, false)
+        .voice(
+            TypeVoice::new()
+                .display(GARAMOND, 600.0, 0.0)
+                .display_scale(1.34)
+                .body(GARAMOND, 400.0, 680.0)
+                .body_tracking(0.0)
+                .label(GARAMOND, 600.0, 1.3)
+                .label_upper()
+                .meta(GARAMOND, true)
+                .meta_scale(1.2)
+                .reading(GARAMOND, 18.0, 27.0)
+                .scale(1.16),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Bar)
+                .tab(TabStyle::Underline)
+                .label(LabelStyle::Plain, LabelInk::Accent)
+                .badge(BadgeStyle::Plain)
+                .divider(Divider::Double)
+                .marker(Marker::Diamond)
+                .header(HeaderStyle::Masthead),
+        )
+        .accent_selection()
+        .ground(Texture::Fiber, if dark { 0.14 } else { 0.11 })
+        .panel(Texture::Grain, 0.06)
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Roomy),
 
-        DirectionTheme::UkiyoeWoodblock => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x101824 } else { 0xebe3d2 },
-            bg_panel: if dark { 0x162130 } else { 0xf5eedf },
-            bg_card: if dark { 0x1e2c40 } else { 0xfbf6ea },
-            bg_sidebar: if dark { 0x131d2b } else { 0xefe7d7 },
-            bg_control: if dark { 0x25354c } else { 0xfffcf3 },
-            ink: if dark { 0xf2ebdc } else { 0x161b22 },
-            accent: if dark { 0xe6654e } else { 0x1d4e73 },
-            primary_fill: Some(if dark { 0xe6654e } else { 0xb83724 }),
-            border_strong: Some(if dark { 0x5c728a } else { 0x1d2530 }),
-            status_override: None,
-            shadow_rgb: Some(0x0c141f),
-            surface_style: SurfaceStyle::PrintOutline,
-            border_width: 1.5,
-            radii: RADII_CRISP,
-            continuous_corners: false,
-            type_voice: TypeVoice::SERIF_EDITORIAL,
-            motion: MotionProfile::Dreamy,
-            recommended_shell: ShellStyle::FloatingPanel,
-            recommended_density: Density::Standard,
-        }
-        .build(),
+        // A woodblock print: flat pigment planes, a sumi key line, a bokashi across the sky, and
+        // the title in a rectangular cartouche. Night is Hiroshige's: greys, never black.
+        DirectionTheme::UkiyoeWoodblock => (if dark {
+            d.surfaces(0x1c232e, 0x202834, 0x252d3a, 0x2c3543, 0x343e4e)
+                .inks(0xe9e3d2, 0x8fb8d8)
+                .border_strong(0x0d1118)
+                .backdrop(0x0f131a, 0x232c39)
+                .header(0xc04a3a)
+                .primary(0xc04a3a)
+        } else {
+            d.surfaces(0xece2ca, 0xefe6d0, 0xf5eedc, 0xf9f4e6, 0xfdf9ee)
+                .inks(0x1b1a1c, 0x1f4e79)
+                .border_strong(0x1b1a1c)
+                .backdrop(0x9db7c9, 0xefe6d0)
+                .header(0xb23a2b)
+                .primary(0x1f4e79)
+        })
+        .shadow(0x1b1a1c)
+        .build_of(SurfaceStyle::PrintOutline, 1.5, Radii { xs: 0.0, sm: 1.0, md: 1.0, lg: 2.0, xl: 2.0 }, false)
+        .voice(
+            TypeVoice::new()
+                .display(MINCHO, 800.0, 0.0)
+                .display_scale(1.12)
+                .label(MINCHO, 500.0, 0.2)
+                .label_scale(1.06)
+                .meta(SERIF, true)
+                .meta_scale(1.06)
+                .reading(SERIF, 15.5, 25.0),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Outline)
+                .tab(TabStyle::Invert)
+                .label(LabelStyle::Plain, LabelInk::Ink)
+                .badge(BadgeStyle::Solid)
+                .marker(Marker::Square)
+                .header(HeaderStyle::Cartouche),
+        )
+        .accent_selection()
+        .ground(Texture::Woodgrain, if dark { 0.10 } else { 0.07 })
+        .panel(Texture::Fiber, if dark { 0.035 } else { 0.05 })
+        .sidebar_fade(0.8)
+        .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 
-        DirectionTheme::RisographZine => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x11152c } else { 0xf1ece2 },
-            bg_panel: if dark { 0x171c3a } else { 0xf9f5ed },
-            bg_card: if dark { 0x20274f } else { 0xfffdf8 },
-            bg_sidebar: if dark { 0x141933 } else { 0xf4efe6 },
-            bg_control: if dark { 0x293261 } else { 0xffffff },
-            ink: if dark { 0xf7f2e8 } else { 0x16255e },
-            accent: if dark { 0xff5c8a } else { 0xe52b63 },
-            primary_fill: Some(if dark { 0xff5c8a } else { 0x1c45c7 }),
-            border_strong: Some(if dark { 0x5d72d6 } else { 0x16255e }),
-            status_override: None,
-            shadow_rgb: Some(if dark { 0xff5c8a } else { 0x1c45c7 }),
-            surface_style: SurfaceStyle::PrintOutline,
-            border_width: 1.5,
-            radii: RADII_CRISP,
-            continuous_corners: false,
-            type_voice: TypeVoice::SANS_BOLD_GRID,
-            motion: MotionProfile::Snappy,
-            recommended_shell: ShellStyle::FloatingPanel,
-            recommended_density: Density::Standard,
-        }
-        .build(),
+        // Two spot inks on uncoated stock: medium blue and fluorescent pink, the second printed a
+        // point out of register under everything raised. Typed body, loud display.
+        DirectionTheme::RisographZine => (if dark {
+            d.surfaces(0x100e16, 0x14121b, 0x18161f, 0x201d29, 0x292534)
+                .inks(0xf2ede1, 0xff5fb8)
+                .border_strong(0xf2ede1)
+                .print_ink(0x5aa9ff)
+                .shadow(0x3f7fe0)
+        } else {
+            d.surfaces(0xe6dfce, 0xeae4d5, 0xf2ede1, 0xf8f4ea, 0xfdfaf2)
+                .inks(0x14227a, 0xf0308f)
+                .border_strong(0x14227a)
+                .print_ink(0x0078bf)
+                .shadow(0xff48b0)
+        })
+        .build_of(SurfaceStyle::PrintOutline, 1.5, RADII_SQUARE, false)
+        .voice(
+            TypeVoice::new()
+                .display(SYNE_FAMILY, 800.0, -0.3)
+                .display_scale(1.1)
+                .body(Family::Mono, 400.0, 500.0)
+                .body_tracking(0.0)
+                .label(SYNE_FAMILY, 700.0, 0.6)
+                .label_upper()
+                .meta(Family::Mono, false)
+                .reading(Family::Mono, 13.0, 21.0)
+                .scale(0.96),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Marker)
+                .tab(TabStyle::Invert)
+                .label(LabelStyle::Plain, LabelInk::Accent)
+                .badge(BadgeStyle::Stamp)
+                .divider(Divider::Dashed)
+                .marker(Marker::Square),
+        )
+        .ground(Texture::Stipple, if dark { 0.22 } else { 0.16 })
+        .panel(Texture::Grain, 0.08)
+        .field(Texture::Halftone, 0.16)
+        .sidebar_fade(0.6)
+        .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
 
-        DirectionTheme::Scrapbook => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x1c1714 } else { 0xe8dfd1 },
-            bg_panel: if dark { 0x241e1a } else { 0xf4ede1 },
-            bg_card: if dark { 0x2e2722 } else { 0xfffcf5 },
-            bg_sidebar: if dark { 0x201a16 } else { 0xede4d6 },
-            bg_control: if dark { 0x38302a } else { 0xffffff },
-            ink: if dark { 0xf5ede0 } else { 0x241c17 },
-            accent: if dark { 0xf27d3b } else { 0xd94f1e },
-            primary_fill: Some(if dark { 0xf27d3b } else { 0x274066 }),
-            border_strong: Some(if dark { 0x6b5c4d } else { 0x3b2f26 }),
-            status_override: None,
-            shadow_rgb: Some(0x1f160e),
-            surface_style: SurfaceStyle::PrintOutline,
-            border_width: 1.5,
-            radii: RADII_CRISP,
-            continuous_corners: false,
-            type_voice: TypeVoice::SERIF_EDITORIAL,
-            motion: MotionProfile::Studio,
-            recommended_shell: ShellStyle::FloatingSidebar,
-            recommended_density: Density::Standard,
-        }
-        .build(),
+        // An album page: a quiet kraft backing, white clippings lying on it, captions in a quick
+        // hand, one decisive orange.
+        DirectionTheme::Scrapbook => (if dark {
+            d.surfaces(0x14110d, 0x17140f, 0x1d1a15, 0x27231c, 0x312c24).inks(0xefe8d8, 0xff7a3d)
+        } else {
+            d.surfaces(0xd6c9b0, 0xdbcfb8, 0xf4eee0, 0xfdfaf2, 0xffffff).inks(0x2a2520, 0xe5531a)
+        })
+        .shadow(0x2a1c0c)
+        .build_of(SurfaceStyle::StudioLit, 0.5, Radii { xs: 0.0, sm: 1.0, md: 2.0, lg: 2.0, xl: 3.0 }, false)
+        .voice(
+            TypeVoice::new()
+                .display(SERIF, 700.0, -0.2)
+                .display_scale(1.08)
+                .label(SCRIPT, 600.0, 0.0)
+                .label_scale(1.5)
+                .meta(SCRIPT, false)
+                .meta_scale(1.42)
+                .reading(SERIF, 15.5, 25.0),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Marker)
+                .tab(TabStyle::Folder)
+                .label(LabelStyle::Plain, LabelInk::Ink)
+                .badge(BadgeStyle::Stamp)
+                .divider(Divider::Dashed),
+        )
+        .ground(Texture::Linen, if dark { 0.16 } else { 0.12 })
+        .panel(Texture::Grain, 0.06)
+        .sidebar_fade(0.7)
+        .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Roomy),
 
-        DirectionTheme::HandDrawnSketch => ThemeDraft {
-            dark,
-            bg_window: if dark { 0x16191c } else { 0xf4f4f2 },
-            bg_panel: if dark { 0x1d2126 } else { 0xfefefe },
-            bg_card: if dark { 0x252a30 } else { 0xffffff },
-            bg_sidebar: if dark { 0x191d21 } else { 0xf8f8f6 },
-            bg_control: if dark { 0x2d333b } else { 0xfafaf8 },
-            ink: if dark { 0xf0f2f5 } else { 0x1e1e24 },
-            accent: if dark { 0x8ea6ff } else { 0x4b5ee4 },
-            primary_fill: Some(if dark { 0x8ea6ff } else { 0x1e1e24 }),
-            border_strong: Some(if dark { 0xc7ccd4 } else { 0x222228 }),
-            status_override: None,
-            shadow_rgb: Some(if dark { 0x0c0e10 } else { 0x1e1e24 }),
-            surface_style: SurfaceStyle::PrintOutline,
-            border_width: 1.5,
-            radii: RADII_SOFT,
-            continuous_corners: false,
-            type_voice: TypeVoice::SANS_CLEAN,
-            motion: MotionProfile::Snappy,
-            recommended_shell: ShellStyle::FloatingPanel,
-            recommended_density: Density::Standard,
-        }
-        .build(),
+        // A whiteboard by day, a chalkboard by night: a marker hand, hachure where you write,
+        // and chrome that keeps its geometry.
+        DirectionTheme::HandDrawnSketch => (if dark {
+            d.surfaces(0x18201c, 0x1b2420, 0x202a25, 0x27322d, 0x303c36).inks(0xecece4, 0xffd43b)
+        } else {
+            d.surfaces(0xecebe5, 0xf0efea, 0xffffff, 0xffffff, 0xffffff).inks(0x1e1e1e, 0x1864ab)
+        })
+        .border_strong(if dark { 0xecece4 } else { 0x1e1e1e })
+        .shadow(if dark { 0x0c100e } else { 0x1e1e1e })
+        .build_of(SurfaceStyle::PrintOutline, 1.5, RADII_SOFT, false)
+        .voice(
+            TypeVoice::new()
+                .display(MARKER, 700.0, 0.0)
+                .display_scale(1.08)
+                .body(MARKER, 450.0, 680.0)
+                .body_tracking(0.0)
+                .label(MARKER, 650.0, 0.1)
+                .meta(MARKER, false)
+                .reading(MARKER, 15.0, 24.0),
+        )
+        .idiom(
+            Idiom::new()
+                .selection(Selection::Marker)
+                .tab(TabStyle::Underline)
+                .label(LabelStyle::Plain, LabelInk::Ink)
+                .badge(BadgeStyle::Outline)
+                .divider(Divider::Dashed)
+                .marker(Marker::Ring),
+        )
+        .ground(Texture::Dots, if dark { 0.22 } else { 0.26 })
+        .field(Texture::Hatch, if dark { 0.14 } else { 0.12 })
+        .sidebar_fade(0.6)
+        .feel(MotionProfile::Lively, ShellStyle::FloatingPanel, Density::Standard),
 
-        _ => unreachable!("handled in another direction group"),
-    }
+        _ => d,
+    };
+    draft.build()
 }

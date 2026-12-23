@@ -428,7 +428,7 @@ impl SettingsSection {
 pub fn section_header(p: Paint, title: &str, accessory: Option<El>) -> El {
     row()
         .key("header")
-        .h(SECTION_LABEL_LINE)
+        .min_h(SECTION_LABEL_LINE)
         .mx(p.m.row_px)
         .gap(8.0)
         .center_y()

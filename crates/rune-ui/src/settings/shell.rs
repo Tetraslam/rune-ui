@@ -16,8 +16,11 @@ use rune::{Anim, El, Live, ScrollFade, ScrollPos, ScrollSpec, Transition, col, e
 use super::nav::TAB_GAP;
 use super::shell_style::{self, ISLAND_CLEAR, ISLAND_INSET, ShellStyle};
 use super::sidebar::{self, Access, FADE_FLOOR, SIDEBAR_SPRING, SidebarState, TRAFFIC_LIGHTS_END};
+use crate::color::mix_srgb;
+use crate::material::{self, Print, Texture};
+use crate::ornament;
 use crate::surface::{self, SurfaceLevel};
-use crate::theme::{HEADER_H, PANEL_INSET, PANEL_RADIUS, Paint};
+use crate::theme::{HEADER_H, HeaderStyle, PANEL_INSET, PANEL_RADIUS, Paint, SurfaceStyle};
 
 /// How far a pane body's content dissolves under the header (top) and at the panel's foot, each
 /// only while content is hidden past that edge.
@@ -238,7 +241,7 @@ impl SettingsShell {
         let rule = Live::new(if self.fill_body { 1.0 } else { surface::scroll_rule_opacity(self.scroll_y) });
         let pane = match style {
             ShellStyle::FloatingPanel => panel(p).mx(PANEL_INSET).mb(PANEL_INSET),
-            _ => bleed().pl(style.content_pl()),
+            _ => bleed(p, style).pl(style.content_pl()),
         };
         let body_el = if self.fill_body {
             col().key("body").grow(1.0).shrink().min_w(0.0).min_h(0.0).child(self.body)
@@ -253,6 +256,7 @@ impl SettingsShell {
             .role("window")
             .fill(style.ground(p))
             .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
+            .children(atmosphere(p, style))
             .child(bar)
             .child(pane)
     }
@@ -281,7 +285,13 @@ impl SettingsShell {
             .opacity_motion(SIDEBAR_SPRING);
         match style {
             ShellStyle::FloatingPanel => {}
-            ShellStyle::FlushHairline => inner = inner.child(shell_style::hairline(p, w)),
+            ShellStyle::FlushHairline => {
+                // The flush sidebar is a surface of its own: it carries the ground's print, quietened.
+                if let Some(print) = material::overlay(p.spec.material.sidebar, p.hair, 0.0) {
+                    inner = inner.child(print);
+                }
+                inner = inner.child(shell_style::hairline(p, w));
+            }
             ShellStyle::FloatingSidebar => inner = inner.child(shell_style::island_frame(p)),
         }
         let inner = inner
@@ -305,12 +315,29 @@ impl SettingsShell {
         if let (ShellStyle::FlushHairline, Some(fill)) = (style, style.sidebar_fill(p)) {
             sidebar = sidebar.fill(fill);
         }
+        // Beside a floating panel the sidebar's copy sits on the window ground itself: a veil of
+        // the ground colour quietens the print behind it and leaves the gutters at full strength.
+        if style == ShellStyle::FloatingPanel && !p.spec.material.ground.is_none() {
+            let m = p.spec.material;
+            let shown = if m.ground.strength > 0.0 { m.sidebar.strength / m.ground.strength } else { 1.0 };
+            if shown < 0.999 {
+                sidebar = sidebar.child(
+                    el().key("sidebar-veil")
+                        .absolute(0.0, 0.0)
+                        .w_full()
+                        .h_full()
+                        .fill(p.spec.bg_window.alpha((1.0 - shown).clamp(0.0, 1.0)))
+                        .inert()
+                        .a11y_hidden(),
+                );
+            }
+        }
         let sidebar = sidebar.child(inner);
         let clearance = if self.controls.is_some() { sidebar::title_clearance(p, open, style) } else { 0.0 };
         let rule = Live::new(if self.fill_body { 1.0 } else { surface::scroll_rule_opacity(self.scroll_y) });
         let pane = match style {
             ShellStyle::FloatingPanel => panel(p).ml(PANEL_INSET).mt(PANEL_INSET).mr(PANEL_INSET).mb(PANEL_INSET),
-            _ => bleed().pt(PANEL_INSET).pl(style.content_pl()),
+            _ => bleed(p, style).pt(PANEL_INSET).pl(style.content_pl()),
         };
         let body_el = if self.fill_body {
             col().key("body").grow(1.0).shrink().min_w(0.0).min_h(0.0).child(self.body)
@@ -329,6 +356,7 @@ impl SettingsShell {
             .w_full()
             .h_full()
             .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
+            .children(atmosphere(p, style))
             .child(sidebar)
             .child(pane)
             // The empty inset above the pane moves the window, as a titlebar does.
@@ -337,31 +365,150 @@ impl SettingsShell {
     }
 }
 
+/// The window ground's backdrop, light and print. A flush shell has no ground showing (its
+/// sidebar and page are surfaces of their own), so it draws none.
+fn atmosphere(p: Paint, style: ShellStyle) -> Vec<El> {
+    if style == ShellStyle::FlushHairline { Vec::new() } else { ornament::backdrop(p) }
+}
+
 /// A full-bleed content pane: no panel of its own, the window's ground is its page.
-fn bleed() -> El {
-    col().key("panel").grow(1.0).shrink().min_w(0.0).min_h(0.0).clip_soft(0.0)
+fn bleed(p: Paint, style: ShellStyle) -> El {
+    let pane = col().key("panel").grow(1.0).shrink().min_w(0.0).min_h(0.0).clip_soft(0.0);
+    // Flush, the page is a printed surface; beside an island it is the window ground, already printed.
+    if style == ShellStyle::FlushHairline { material::printed(pane, p.spec.material.panel, p.hair, 0.0) } else { pane }
 }
 
 fn panel(p: Paint) -> El {
     let panel = col().key("panel").grow(1.0).shrink().min_w(0.0).min_h(0.0);
     let r = if p.m.radii.xl == 0.0 { 0.0 } else { PANEL_RADIUS.min(p.m.radii.xl) };
-    surface::apply(panel, p, SurfaceLevel::Panel, r).clip_soft(0.0)
+    let panel = surface::apply(panel, p, SurfaceLevel::Panel, r).clip_soft(0.0);
+    material::printed(panel, p.spec.material.panel, p.hair, r)
 }
 
-fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f32>, full_width: bool) -> El {
-    let hair = p.hair.max(0.5);
-    let title_text = text(title.to_owned())
+/// How tall a striped title's band of pinstripes is: six lines.
+const STRIPES_H: f32 = 12.0;
+/// A caption bar's inset inside a bevelled window frame.
+const CAPTION_INSET: f32 = 3.0;
+
+/// The pane header's ornament under its title, and whether the scroll-linked hairline still
+/// belongs under it.
+fn header_dressing(p: Paint) -> (Vec<El>, bool) {
+    let s = p.spec;
+    let h = p.m.header_h;
+    let layer = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
+    match s.idiom.header {
+        HeaderStyle::Plain | HeaderStyle::Markdown | HeaderStyle::Cartouche | HeaderStyle::Slab | HeaderStyle::TitleBlock => {
+            (Vec::new(), true)
+        }
+        HeaderStyle::TitleBar => {
+            let fill = s.header_fill;
+            let band = if s.surface_style == SurfaceStyle::BevelClassic {
+                layer("caption").px(CAPTION_INSET).py(CAPTION_INSET).child(el().w_full().h_full().fill(fill))
+            } else if s.surface_style == SurfaceStyle::AquaGloss {
+                layer("caption")
+                    .fill(fill)
+                    .gradient(mix_srgb(fill, rune::Color::WHITE, 0.30), mix_srgb(fill, rune::Color::BLACK, 0.14))
+                    .border_sides([0.0, 0.0, 1.0, 0.0], mix_srgb(fill, rune::Color::BLACK, 0.45))
+                    .box_shadow(rune::Shadow { y: 1.0, color: rune::Color::WHITE.alpha(0.40), inset: true, ..rune::Shadow::default() })
+            } else {
+                layer("caption").fill(fill)
+            };
+            (vec![band], false)
+        }
+        HeaderStyle::Band => (vec![layer("band").fill(s.header_fill)], false),
+        HeaderStyle::Striped => {
+            let stripes = material::overlay(Print::new(Texture::Pinstripe, s.ink, 1.0), p.hair, 0.0);
+            let band = layer("stripes")
+                .px(8.0)
+                .center_y()
+                .child(el().w_full().h(STRIPES_H).children(stripes));
+            let foot = el().key("header-foot").absolute(0.0, h - 1.0).w_full().h(1.0).fill(s.border_strong).a11y_hidden();
+            (vec![band, foot], false)
+        }
+        HeaderStyle::Masthead => {
+            let dh = ornament::divider_height(p);
+            (vec![ornament::divider_in(p, "header-foot", s.border_strong).absolute(0.0, h - dh)], false)
+        }
+        HeaderStyle::Overline => {
+            let top = el().key("header-overline").absolute(0.0, 0.0).w_full().h(3.0).fill(s.border_strong).a11y_hidden();
+            (vec![top], true)
+        }
+    }
+}
+
+/// The title itself in the header's form: plain, knocked out of a cartouche or slab, boxed.
+fn header_title(p: Paint, title: &str) -> El {
+    let s = p.spec;
+    let copy = match s.idiom.header {
+        HeaderStyle::Markdown => format!("# {}", title.to_lowercase()),
+        _ => p.format_title(title),
+    };
+    let filled = matches!(s.idiom.header, HeaderStyle::TitleBar | HeaderStyle::Band | HeaderStyle::Cartouche | HeaderStyle::Slab);
+    let label = text(copy)
         .key("pane-title")
         .role("heading")
         .level(1)
         .font(p.title())
-        .color(p.text())
-        .grow(1.0)
-        .shrink()
+        .color(if filled { s.header_ink } else { p.text() })
         .truncate();
-    let header_bar = row().window_drag().key("pane-header").w_full().h(p.m.header_h);
+    match s.idiom.header {
+        HeaderStyle::Cartouche => row()
+            .key("title-cartouche")
+            .h(28.0)
+            .px(10.0)
+            .center_y()
+            .shrink()
+            .min_w(0.0)
+            .fill(s.header_fill)
+            .child(label),
+        HeaderStyle::Slab => {
+            let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
+            row()
+                .key("title-slab")
+                .h(30.0)
+                .px(18.0)
+                .center_y()
+                .shrink()
+                .min_w(0.0)
+                .child(under("slab-backing").fill(s.shadow_color).slant(ornament::LEAN).offset(3.0, 3.0))
+                .child(under("slab").fill(s.header_fill).slant(ornament::LEAN))
+                .child(label)
+        }
+        HeaderStyle::TitleBlock => row()
+            .key("title-block")
+            .h(28.0)
+            .px(12.0)
+            .center_y()
+            .shrink()
+            .min_w(0.0)
+            .border(1.0, s.border_strong)
+            .child(label),
+        HeaderStyle::Striped => row()
+            .key("title-knockout")
+            .h(STRIPES_H + 6.0)
+            .px(8.0)
+            .center_y()
+            .shrink()
+            .min_w(0.0)
+            .fill(s.bg_panel)
+            .child(label),
+        _ => label.shrink().min_w(0.0),
+    }
+}
+
+fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f32>, full_width: bool) -> El {
+    let hair = p.hair.max(0.5);
+    let centred = matches!(p.spec.idiom.header, HeaderStyle::Striped | HeaderStyle::Masthead);
+    let (dressing, scroll_rule) = header_dressing(p);
+    let spacer = |key: &str| el().key(key.to_owned()).grow(1.0).min_w(0.0).a11y_hidden();
+    // The title, then air to the actions; a centred title takes air on both sides.
+    let line = |slot: El| {
+        let slot = if centred { slot.child(spacer("title-lead")) } else { slot };
+        slot.child(header_title(p, title)).child(spacer("title-air")).children(actions)
+    };
+    let header_bar = row().window_drag().key("pane-header").w_full().h(p.m.header_h).children(dressing);
     let header_bar = if full_width {
-        header_bar.child(
+        header_bar.child(line(
             row()
                 .key("title-row")
                 .w_full()
@@ -369,15 +516,13 @@ fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f
                 .pl(p.m.row_px + clearance)
                 .pr(p.m.row_px)
                 .gap(8.0)
-                .center_y()
-                .child(title_text)
-                .children(actions),
-        )
+                .center_y(),
+        ))
     } else {
         let rail = p.m.content_max + 2.0 * p.m.card_edge();
         header_bar
             .child(el().key("toggle-space").grow(1.0).w(0.0).min_w(clearance).h_full())
-            .child(
+            .child(line(
                 row()
                     .key("title-row")
                     .w(rail)
@@ -387,12 +532,13 @@ fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f
                     .pl(p.m.gutter)
                     .pr(p.m.card_edge())
                     .gap(8.0)
-                    .center_y()
-                    .child(title_text)
-                    .children(actions),
-            )
+                    .center_y(),
+            ))
             .child(el().key("rail-end").grow(1.0).w(0.0).h_full())
     };
+    if !scroll_rule {
+        return header_bar;
+    }
     header_bar.child(
         el().key("header-rule")
             .absolute(0.0, p.m.header_h - hair)

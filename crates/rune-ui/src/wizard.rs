@@ -24,6 +24,7 @@
 
 use rune::{Align, Color, El, Icon, Tx, TxHandler, col, el, icon, row, text};
 
+use crate::theme::Corners as _;
 use crate::button::{Button, ButtonTone, DISABLED_ALPHA};
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::Paint;
@@ -307,7 +308,7 @@ impl DropZone {
         let lit = self.lit();
         let colors = DropZoneColors::of(p, lit);
         let glyph = self.icon.unwrap_or(&rune_kit::glyphs::FILE);
-        let well = el().key("well").size(WELL, WELL).center().radius(WELL_RADIUS).continuous_corners();
+        let well = el().key("well").size(WELL, WELL).center().rounded_for(p, WELL_RADIUS);
         let well = well.fill(colors.well).a11y_hidden().child(icon(glyph, GLYPH).key("glyph").color(colors.glyph));
         let title = match self.rolling.take() {
             Some(key) => {
@@ -332,8 +333,7 @@ impl DropZone {
             .py(ZONE_PY)
             .gap(WELL_GAP)
             .items_center()
-            .radius(p.m.radii.lg)
-            .continuous_corners()
+            .rounded_for(p, p.m.radii.lg)
             .fill(colors.fill)
             .border_gradient(surface::RIM, top, bottom)
             .child(well)

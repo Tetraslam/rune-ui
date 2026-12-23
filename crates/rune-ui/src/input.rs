@@ -238,7 +238,10 @@ impl<S: 'static> Composer<S> {
                 }
             });
 
+        // The composer is the surface that takes something from you: it carries the direction's
+        // field print, alive where the direction's field is.
         let mut card = surface::apply(col().key(self.key.clone()).w_full(), p, SurfaceLevel::Card, p.m.radii.lg)
+            .children(crate::material::living(p.spec.material.field, p.hair, p.m.radii.lg, p.reduced_motion))
             .child(editor);
 
         if self.state.show_format {

@@ -66,6 +66,17 @@ pub const TRAIL: Spring = Spring::new(0.28, 0.0);
 /// held. Paint-only (layout and hit testing keep the resting size), and left off entirely under
 /// Reduce Motion.
 pub fn tactile_press(el: El, p: Paint) -> El {
+    use crate::theme::SurfaceStyle;
+    // Hard-edged directions do not squeeze: the control sinks into its shadow or its bevel, at
+    // once. That is a change of state, so it holds under reduced motion too.
+    let sink = match p.spec.surface_style {
+        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => 2.0 * p.spec.lift.max(0.5),
+        SurfaceStyle::BevelClassic => 1.0,
+        _ => 0.0,
+    };
+    if sink > 0.0 {
+        return el.press_offset(sink, sink).press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT);
+    }
     let scale = p.spec.motion.press_scale();
     if p.reduced_motion || (scale - 1.0).abs() < f32::EPSILON {
         return el;
@@ -73,7 +84,6 @@ pub fn tactile_press(el: El, p: Paint) -> El {
     el.press_scale(scale).press_motion(POP_PRESS.enter, POP_PRESS.exit)
 }
 
-/// The Reduce Motion form of every transition here: a plain fade.
 fn reduced() -> Transition {
     Transition::opacity().springs(REDUCED)
 }
