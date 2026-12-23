@@ -1,6 +1,6 @@
 //! Training runs: a table of figures beside the report on the one selected.
 
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, El, ScrollFade, ScrollSpec, Tx, col, el, row, text};
 use rune_ui::{
     Button, ButtonSize, ButtonTone, CopyButton, LineChart, Paint, Series, SplitPane, TabBar, TabItem, Toast, list,
     ornament, sparkline_about, surface, tabs,
@@ -21,8 +21,10 @@ const CURVE_RANGE: (f32, f32) = (6.0, 32.0);
 
 /// Column widths: run, figure, difference, curve, when.
 const COL_RUN: f32 = 132.0;
-const COL_FIG: f32 = 46.0;
-const COL_DELTA: f32 = 50.0;
+const COL_FIG: f32 = 50.0;
+const COL_DELTA: f32 = 54.0;
+/// Air between the figures and the gap line.
+const CURVE_GAP: f32 = 20.0;
 const COL_CURVE: f32 = 76.0;
 const COL_WHEN: f32 = 86.0;
 
@@ -73,7 +75,7 @@ fn insets(p: Paint) -> (f32, f32) {
 
 fn head(s: &App, p: Paint) -> El {
     let (mx, lead) = insets(p);
-    let label = |copy: &str| text(p.format_label(copy)).font(p.meta()).color(p.faint()).nowrap();
+    let label = |copy: &str| text(p.format_label(copy)).font(p.meta()).color(p.faint()).truncate();
     let mut head = row()
         .key("runs-head")
         .w_full()
@@ -83,8 +85,9 @@ fn head(s: &App, p: Paint) -> El {
         .center_y()
         .child(row().w(COL_RUN).child(label("Run")))
         .child(row().grow(1.0).shrink().min_w(0.0).child(label("What changed")))
-        .child(row().w(COL_FIG + COL_DELTA).justify_end().child(label("72 h RMSE, cm")))
-        .child(row().w(COL_CURVE + 16.0).justify_end().child(label("Against baseline")));
+        // Each header sits over its own column and is short enough for the widest face.
+        .child(row().w(COL_FIG + COL_DELTA).pl(8.0).justify_end().child(label("RMSE, cm")))
+        .child(row().w(COL_CURVE + CURVE_GAP).pl(CURVE_GAP).child(label("Gap")));
     if !s.report.open {
         head = head.child(row().w(COL_WHEN).justify_end().child(label("Started")));
     }
@@ -115,9 +118,9 @@ fn run_row(s: &App, p: Paint, index: usize) -> El {
     let outcome = outcome_of(s, index);
     let knocked = on && ornament::selection_is_solid(p);
     let (on_ink, on_muted) = ornament::selected_inks(p);
-    let ink = if knocked { on_ink } else { p.text() };
-    let muted = if knocked { on_muted } else { p.muted() };
-    let faint = if knocked { on_muted } else { p.faint() };
+    let ink = if on { on_ink } else { p.text() };
+    let muted = if on { on_muted } else { p.muted() };
+    let faint = if on { on_muted } else { p.faint() };
     let (mx, lead) = insets(p);
     let figure = p.tabular(p.row_title());
 
@@ -183,7 +186,7 @@ fn run_row(s: &App, p: Paint, index: usize) -> El {
         .child(row().w(COL_RUN).pr(12.0).child(text(run.id).font(name_font).color(ink).truncate()))
         .child(row().grow(1.0).shrink().min_w(0.0).pr(12.0).child(text(run.change).font(p.row_title()).color(muted).truncate()))
         .child(figures)
-        .child(row().w(COL_CURVE + 16.0).justify_end().child(curve));
+        .child(row().w(COL_CURVE + CURVE_GAP).justify_end().child(curve));
     if !s.report.open {
         r = r.child(row().w(COL_WHEN).justify_end().child(text(run.started).font(p.tabular(p.meta())).color(faint).nowrap()));
     }
@@ -215,7 +218,12 @@ fn report(s: &App, p: Paint) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .child(surface::well(page.key("report-scroll").scroll(ScrollSpec::default()), p).grow(1.0).min_h(0.0))
+        .child(surface::well(
+            page.key("report-scroll")
+                .scroll(ScrollSpec::default())
+                .scroll_fade(ScrollFade::strength(20.0).linear().with_end(ScrollFade::strength(36.0).linear())),
+            p,
+        ).grow(1.0).min_h(0.0))
 }
 
 fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> El {

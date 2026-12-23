@@ -121,9 +121,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         DirectionTheme::Neobrutalism => (if dark {
             d.surfaces(0x18181b, 0x1d1d21, 0x232327, 0x2d2d33, 0x38383f).inks(0xffffff, 0xff90e8)
         } else {
-            d.surfaces(0xf1ebdb, 0xf5f0e2, 0xfffdf5, 0xffffff, 0xffffff).inks(0x000000, 0xff90e8)
+            d.surfaces(0xf1ebdb, 0xf5f0e2, 0xfffdf5, 0xffffff, 0xffffff).inks(0x000000, 0x000000).primary(0xffd43b)
         })
-        .select(if dark { 0x8a3d78 } else { 0xff90e8 })
+        .select(if dark { 0x8a3d78 } else { 0xffd43b })
         .borders(0x000000, 0x000000)
         .shadow(0x000000)
         .build_of(SurfaceStyle::HardOffset, 2.0, Radii { xs: 3.0, sm: 5.0, md: 5.0, lg: 6.0, xl: 8.0 }, false)

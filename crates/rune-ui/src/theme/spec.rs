@@ -892,7 +892,8 @@ impl ThemeDraft {
                 _ => accent,
             });
             let on = pick_on_color(fill, bg_panel, ink);
-            (fill, on, mix_srgb(fill, on, 0.78))
+            // Secondary copy on a solid selection stays close to its ink: it has to read at a glance.
+            (fill, on, rune_kit::legible_on_all(mix_srgb(fill, on, 0.86), &[fill], 4.5))
         } else {
             let fill = match self.select_fill {
                 Some(rgb) => srgb(rgb),
@@ -916,7 +917,9 @@ impl ThemeDraft {
             }
             _ => bg_panel,
         });
-        let header_ink = pick_on_color(header_fill, bg_panel, ink);
+        // A filled header knocks its title out in the cleanest paper or ink the direction has, never
+        // a mid-grey panel tone.
+        let header_ink = pick_on_color(header_fill, bg_card, ink);
 
         let mut raw_status = self.status_override.unwrap_or_else(|| StatusPalette::for_appearance(dark));
         if self.status_override.is_none() {

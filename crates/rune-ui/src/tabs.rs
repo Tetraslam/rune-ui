@@ -176,6 +176,10 @@ impl TabBar {
             } else {
                 fg
             };
+            // A count in a filled tab is the tab's own ink a step back, never the page's grey.
+            let filled = matches!(style, TabStyle::Invert | TabStyle::Slab | TabStyle::Gloss)
+                || style == TabStyle::Boxed && spec.surface_style == SurfaceStyle::HardOffset;
+            let count_fg = if on && filled { fg.alpha(0.82) } else { count_fg };
 
             if let Some(glyph) = item.icon {
                 tab = tab.child(icon(glyph, 13.0).color(fg).a11y_hidden());

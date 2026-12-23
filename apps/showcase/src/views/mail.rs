@@ -1,6 +1,6 @@
 //! Correspondence: a list of threads beside the one being read, with the reply at its foot.
 
-use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, ScrollFade, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_ui::{
     AttachmentChip, Button, ButtonSize, ButtonTone, Composer, KeyHintBar, ListRow, ListSectionHeader, Paint, SearchBar,
     SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, ornament, surface, tabs,
@@ -168,7 +168,7 @@ fn reader(s: &App, p: Paint) -> El {
             .child(text("No thread selected").font(p.description()).color(p.faint()));
     };
     let people = t.people();
-    let mut page = col().key("reader-page").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(26.0).pb(28.0);
+    let mut page = col().key("reader-page").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(26.0).pb(44.0);
     page = page.child(head(t, &people, p));
     for (i, m) in t.messages.iter().enumerate() {
         page = page.child(message(i, m, p));
@@ -179,8 +179,13 @@ fn reader(s: &App, p: Paint) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .child(surface::well(page.key("reader-scroll").scroll(ScrollSpec::default()), p).grow(1.0).min_h(0.0))
-        .child(el().key("reader-rule").w_full().h(p.hair.max(0.5)).fill(p.spec.border).a11y_hidden())
+        .child(surface::well(
+            page.key("reader-scroll")
+                .scroll(ScrollSpec::default())
+                // Prose dissolves under the head and above the reply; it is never cut mid-line.
+                .scroll_fade(ScrollFade::strength(20.0).linear().with_end(ScrollFade::strength(36.0).linear())),
+            p,
+        ).grow(1.0).min_h(0.0))
         .child(reply(s, t, &people, p))
 }
 

@@ -310,9 +310,11 @@ impl ListRow {
         // A solid selection knocks every ink on the row out of it.
         let knocked = self.selected && ornament::selection_is_solid(p);
         let (on_ink, on_muted) = ornament::selected_inks(p);
-        let ink = if knocked { on_ink } else { p.text() };
-        let muted = if knocked { on_muted } else { p.muted() };
-        let faint = if knocked { on_muted } else { p.faint() };
+        // Every ink on a selected row is one the direction has checked against the selection's
+        // own fill: a paperclip or a time in the page's faint grey is lost on navy or yellow.
+        let ink = if self.selected { on_ink } else { p.text() };
+        let muted = if self.selected { on_muted } else { p.muted() };
+        let faint = if self.selected { on_muted } else { p.faint() };
 
         // Unread is the only mark a row carries. A read row keeps the slot and leaves it empty.
         let mark = if let Some(custom) = self.leading {

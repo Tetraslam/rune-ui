@@ -470,7 +470,7 @@ mod tests {
                 let on = crate::color::wcag(ink, p.spec.select_fill);
                 assert!(on >= 4.5, "{} dark={dark}: selected ink {on:.2}", theme.id());
                 let quiet = crate::color::wcag(muted, p.spec.select_fill);
-                assert!(quiet >= 3.0, "{} dark={dark}: selected secondary {quiet:.2}", theme.id());
+                assert!(quiet >= 4.5, "{} dark={dark}: selected secondary {quiet:.2}", theme.id());
             }
         }
     }

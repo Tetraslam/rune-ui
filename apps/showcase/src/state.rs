@@ -269,6 +269,15 @@ impl App {
         let all = DirectionTheme::ALL;
         let at = all.iter().position(|&t| t == self.theme).unwrap_or(0) as isize;
         self.set_theme(all[(at + by).rem_euclid(all.len() as isize) as usize]);
+        self.sync_direction_list();
+    }
+
+    /// Keeps the palette's open list of directions ticking the one actually in use.
+    pub fn sync_direction_list(&mut self) {
+        if self.palette.is_open() && self.palette.breadcrumbs().last().is_some_and(|step| step.id == "directions") {
+            self.palette.pop_step();
+            self.palette.push_step(crate::commands::theme_step(self.theme));
+        }
     }
 
     pub fn is_dark(&self) -> bool {
