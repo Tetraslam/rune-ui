@@ -86,7 +86,7 @@ interact() { # theme
   shot hover-nav inbox 1 0.80 '[{"t":0.3,"type":"move","key":"nav-sent"}]'
   shot press-button settings 0 0.60 '[{"t":0.3,"type":"down","key":"change-direction"}]'
   shot focus-ring settings 0 0.90 '[{"t":0.2,"type":"key","name":"Tab"},{"t":0.3,"type":"key","name":"Tab"},{"t":0.4,"type":"key","name":"Tab"},{"t":0.5,"type":"key","name":"Tab"},{"t":0.6,"type":"key","name":"Tab"},{"t":0.7,"type":"key","name":"Tab"},{"t":0.8,"type":"key","name":"Tab"}]'
-  shot tab-midflight inbox 0 0.35 '[{"t":0.3,"type":"click","key":"tab-everything"}]'
+  shot tab-midflight inbox 0 0.40 '[{"t":0.3,"type":"click","key":"tab-everything"}]'
   shot sheet-midflight runs 1 0.36 '[{"t":0.3,"type":"key","name":"c"}]'
   shot reply-midflight inbox 0 0.37 '[{"t":0.3,"type":"key","name":"r"}]'
   shot reply-open inbox 0 1.2 '[{"t":0.3,"type":"key","name":"r"}]'

@@ -372,7 +372,8 @@ impl ListRow {
         } else if self.picked {
             crate::interact::hover_row(r.fill(surface::tint(p, 0.07, 0.045)), p, radius)
         } else {
-            crate::interact::hover_row(r, p, radius)
+            // An unselected row drops its selected inks in the same frame the mark leaves it.
+            crate::interact::hover_row(if ornament::row_glides(p) { r } else { r.motion(rune::Spring::NONE) }, p, radius)
         };
         r = r
             .child(mark)

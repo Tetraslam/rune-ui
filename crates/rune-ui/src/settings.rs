@@ -108,12 +108,13 @@ fn slide(p: Paint, on: bool) -> El {
     let bw = s.border_width.clamp(1.0, 2.0);
     let r = p.m.radii.sm.min(3.0);
     let knob = H - 2.0 * bw - 4.0;
-    let x = if on { W - 2.0 * bw - 2.0 - knob } else { 2.0 };
-    let mut track = p.corner(el().key("slide-track").size(W, H), r).fill(if on { s.ink } else { s.bg_control }).border(bw, s.ink);
+    // The knob is laid out, not placed: centred in the track's height, at one end or the other.
+    let mut track = p.corner(row().key("slide-track").size(W, H).px(bw + 2.0).center_y(), r).fill(if on { s.ink } else { s.bg_control }).border(bw, s.ink);
     if s.surface_style == crate::theme::SurfaceStyle::HardOffset {
         track = track.box_shadow(rune::Shadow { x: 2.0, y: 2.0, blur: 0.0, color: s.shadow_color, ..rune::Shadow::default() });
     }
-    let thumb = p.corner(el().key("slide-knob").size(knob, knob).absolute(x, 2.0), (r - 1.0).max(0.0)).fill(if on { s.bg_control } else { s.ink });
+    let track = if on { track.justify_end() } else { track };
+    let thumb = p.corner(el().key("slide-knob").size(knob, knob), (r - 1.0).max(0.0)).fill(if on { s.bg_control } else { s.ink });
     switch_root(p, track.child(thumb))
 }
 
@@ -383,7 +384,9 @@ impl SettingsRow {
             if is_switch && matches!(switch_look(p), SwitchLook::Check | SwitchLook::Written) {
                 // A check box stands immediately before what it checks, as in every dialog of
                 // the systems that have one.
-                shell.gap(10.0).children(trailing).child(lead)
+                // On the label's own line: the box belongs to the title, not to the middle of
+                // the title and its explanation.
+                shell.gap(10.0).items_start().children(trailing.map(|check| check.mt(if described { 1.0 } else { 0.0 }))).child(lead)
             } else {
                 shell.gaps(8.0, m.row_gap).justify_between().flex_wrap().child(lead).children(trailing)
             }

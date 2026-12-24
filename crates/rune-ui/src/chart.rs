@@ -130,7 +130,13 @@ pub fn sparkline_about(
         let y = scale(&[datum], lo, hi, 2, width, height, sw + 1.0)[0][1].round() + p.hair.max(0.5) / 2.0;
         shape = shape.stroke(vec![[0.0, y], [width, y]], p.hair.max(0.5), p.spec.border_strong);
     }
-    shape = draw_series(shape, style_of(p), &points, sw, color, true);
+    // A word-sized line is a measurement against a rule: it is never roughened, or a run that
+    // equals the baseline would seem to wander from it.
+    let style = match style_of(p) {
+        ChartStyle::Rough => ChartStyle::Line,
+        other => other,
+    };
+    shape = draw_series(shape, style, &points, sw, color, true);
     if let (true, Some(&[x, y])) = (values.len() < total, points.last()) {
         shape = shape.rounded_rect([x - 2.0, y - 2.0, 4.0, 4.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.0 }, color);
     }

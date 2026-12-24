@@ -246,7 +246,7 @@ impl Default for App {
 }
 
 /// The sidebar's width: enough for the longest direction name, no more.
-pub const SIDEBAR_W: f32 = 236.0;
+pub const SIDEBAR_W: f32 = 244.0;
 
 impl App {
     pub fn go(&mut self, view: View) {

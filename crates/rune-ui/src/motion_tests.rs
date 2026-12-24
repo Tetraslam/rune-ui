@@ -90,7 +90,7 @@ fn modal_scrim_and_panel_share_one_spring() {
     assert_eq!(panel.insertion.scale, ENTER_SCALE);
     assert_eq!(panel.insertion.anchor, Vec2::new(0.5, 0.5));
     assert_eq!(panel.insertion.offset, Vec2::new(0.0, MODAL_RISE), "it rises into place");
-    assert_eq!(panel.insertion.opacity, 0.0);
+    assert_eq!(panel.insertion.opacity, 1.0, "a studio sheet is a thing that moves, not light that fades");
     assert_eq!(panel.removal, panel.insertion, "and sinks back the way it came");
     assert!(scrim.insertion.is_opacity_only());
     // The sheet leaves about a third quicker than it arrives.

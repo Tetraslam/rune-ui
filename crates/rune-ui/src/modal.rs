@@ -584,7 +584,9 @@ impl ModalSheet {
             .center()
             .transition(motion::modal_panel(p))
             .child(modal_panel);
-        layer.push(sheet.motion(if p.reduced_motion { Spring::NONE } else { motion::FOLD }));
+        let cut = motion::arrival(p) == motion::Arrival::Cut;
+        let sheet = if cut { sheet.instant_changes() } else { sheet };
+        layer.push(sheet.motion(if p.reduced_motion || cut { Spring::NONE } else { motion::FOLD }));
     }
 }
 

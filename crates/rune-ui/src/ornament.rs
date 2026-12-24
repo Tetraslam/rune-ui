@@ -229,6 +229,12 @@ pub fn glide_spring(p: Paint) -> rune::Spring {
     }
 }
 
+/// Whether a selected row's mark travels between rows: only where the direction moves at all
+/// and the mark is one that can be seen through.
+pub fn row_glides(p: Paint) -> bool {
+    glides(p) && matches!(p.spec.idiom.selection, Selection::Rules | Selection::Cursor)
+}
+
 /// Whether this direction moves its selection or cuts to it.
 pub fn glides(p: Paint) -> bool {
     !p.reduced_motion && p.spec.motion != crate::theme::MotionProfile::Instant
@@ -317,12 +323,16 @@ pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> 
     };
     // Only a mark that can be seen through may travel: a solid block flying down a list blots
     // out every row it crosses, so those cut.
-    let sheer = matches!(s.idiom.selection, Selection::Wash | Selection::Bar | Selection::Rules | Selection::Brackets | Selection::Cursor);
+    let sheer = matches!(s.idiom.selection, Selection::Rules | Selection::Cursor);
     let flying = glide.filter(|_| glides(p) && sheer);
+    // Where the mark cuts, the row's inks cut with it: copy never fades through a block that
+    // has already landed.
+    let row = if flying.is_none() { row.motion(rune::Spring::NONE) } else { row };
     shapes.into_iter().fold(row, |row, (part, shape)| {
         row.child(match flying {
             Some(id) => shape.matched(format!("{id}-{part}")).matched_in_place().matched_motion(glide_spring(p)),
-            None => shape,
+            // A mark that cuts is gone from the old row in the same frame it lands on the new.
+            None => shape.transition(rune::Transition::none()),
         })
     })
 }
