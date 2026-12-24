@@ -174,6 +174,11 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
     let (top, bottom) = level.rim_over(p, over_page(p, fill));
     let style = p.spec.surface_style;
     let bw = if style == SurfaceStyle::BevelClassic { 0.0 } else { p.spec.border_width.max(RIM) };
+    if p.spec.sketch {
+        // Drawn, not ruled: a flat fill inside four pen strokes, and no shadow.
+        let line = if level == SurfaceLevel::Panel { p.spec.border } else { p.spec.border_strong };
+        return el.fill(fill).children(crate::sketch::frame(p, line));
+    }
     let mut el = p.corner(el.fill(fill), radius);
     if bw > 0.0 {
         el = el.border_gradient(bw, top, bottom);
@@ -304,6 +309,10 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
     let fill = control_fill(p, active);
     let (top, bottom) = control_rim_over(p, page(p));
     let style = p.spec.surface_style;
+    if p.spec.sketch {
+        let line = if active { p.spec.accent } else { p.spec.border_strong };
+        return field_print(el.fill(fill).children(crate::sketch::frame(p, line)), p, 0.0);
+    }
     let mut el = p.corner(el, radius).fill(fill);
     if style != SurfaceStyle::BevelClassic {
         el = el.border_gradient(p.spec.border_width.max(RIM), top, bottom);
@@ -335,12 +344,62 @@ pub fn tint(p: Paint, dark: f32, light: f32) -> Color {
     if p.dark() { p.spec.ink.alpha(dark) } else { p.spec.ink.alpha(light) }
 }
 
+/// How a direction draws a key legend beside a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyLook {
+    /// A tinted cap with a hairline rim and a lip under it: a key seen from above.
+    Cap,
+    /// A cap standing off the page on a two-step bevel.
+    Bevelled,
+    /// A lit gel key: a gradient, a glint, a contact shadow.
+    Gel,
+    /// A ruled outline and nothing else.
+    Outlined,
+    /// A white key with a black frame and a hard shadow.
+    Hard,
+    /// A box drawn by hand.
+    Drawn,
+    /// No key at all: the chord as it is typed, `` `ctrl+k` `` or `[CTRL+K]`.
+    Written,
+}
+
+impl KeyLook {
+    pub fn of(p: Paint) -> Self {
+        use crate::theme::{BadgeStyle, LabelStyle};
+        let s = p.spec;
+        if s.sketch {
+            return Self::Drawn;
+        }
+        if s.idiom.label == LabelStyle::Markdown || s.idiom.badge == BadgeStyle::Bracket {
+            return Self::Written;
+        }
+        match s.surface_style {
+            SurfaceStyle::BevelClassic => Self::Bevelled,
+            SurfaceStyle::AquaGloss => Self::Gel,
+            SurfaceStyle::HardOffset => Self::Hard,
+            SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline | SurfaceStyle::PixelStep => Self::Outlined,
+            SurfaceStyle::StudioLit | SurfaceStyle::SoftBloom => Self::Cap,
+        }
+    }
+}
+
+/// The chord as a direction that writes its keys sets it: `` `ctrl+k` `` in markdown,
+/// `[CTRL+K]` on a receipt.
+pub fn written_chord<K: AsRef<str>>(p: Paint, keys: &[K]) -> String {
+    // Letters side by side are alternatives (J or K); anything with a modifier is a chord.
+    let alternatives = keys.len() > 1 && keys.iter().all(|k| k.as_ref().chars().count() == 1);
+    let joined = keys.iter().map(|k| k.as_ref().to_lowercase()).collect::<Vec<_>>().join(if alternatives { "/" } else { "+" });
+    if p.spec.idiom.label == crate::theme::LabelStyle::Markdown { format!("`{joined}`") } else { format!("[{}]", joined.to_uppercase()) }
+}
+
 pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
     let small = h < MINI_CAP_SMALL;
+    let s = p.spec;
+    let look = KeyLook::of(p);
     // A key legend is the mono face, upright, whatever the direction does to its labels.
     let font = TextStyle {
         line_height: 12.0,
-        family: p.spec.type_voice.mono_family,
+        family: s.type_voice.mono_family,
         size: p.k.ty.small.size,
         weight: 500.0,
         italic: false,
@@ -348,23 +407,51 @@ pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
         ..p.k.ty.small_medium
     };
     let font = if small { TextStyle { size: 10.5, ..font } } else { font };
+    if look == KeyLook::Written {
+        return row().key(key.to_owned()).h(h).center_y().a11y_hidden().child(text(written_chord(p, keys)).font(font).color(p.faint()).nowrap());
+    }
     let inset = (h * 0.25).floor();
     let cap_radius = if p.m.radii.sm == 0.0 { 0.0 } else { inset.min(p.m.radii.sm) };
-    let rim = Shadow { spread: 0.5, color: p.spec.border, inset: true, ..Shadow::default() };
+    let edge = |y: f32, blur: f32, color: Color, inset: bool| Shadow { y, blur, color, inset, ..Shadow::default() };
     row().key(key.to_owned()).gap(if small { 2.0 } else { 3.0 }).center_y().a11y_hidden().children(
         keys.iter().enumerate().map(|(at, legend)| {
             let legend = legend.as_ref();
             let shown = if legend.chars().count() == 1 { legend.to_uppercase() } else { legend.to_owned() };
-            let cap = row()
-                .key(format!("cap-{at}"))
-                .min_w(h)
-                .h(h)
-                .px(inset)
-                .center()
-                .fill(tint(p, 0.09, 0.06))
-                .box_shadow(rim)
-                .child(text(shown).font(font).color(p.muted()));
-            p.corner(cap, cap_radius)
+            let cap = row().key(format!("cap-{at}")).min_w(h).h(h).px(inset).center();
+            let (cap, ink) = match look {
+                KeyLook::Cap => (
+                    p.corner(cap, cap_radius)
+                        .fill(if p.dark() { tint(p, 0.09, 0.06) } else { s.bg_control })
+                        .box_shadow(Shadow { spread: 0.5, color: s.border, inset: true, ..Shadow::default() })
+                        // The lip: the key's front face, seen from above.
+                        .box_shadow(edge(1.0, 0.0, s.ink.alpha(if p.dark() { 0.0 } else { 0.10 }), false)),
+                    p.muted(),
+                ),
+                KeyLook::Bevelled => (bevel(cap.fill(s.bg_panel), p, true), p.text()),
+                KeyLook::Gel => {
+                    let base = mix_srgb(s.bg_control, s.ink, if p.dark() { 0.10 } else { 0.04 });
+                    (
+                        p.corner(cap, cap_radius.max(4.0))
+                            .fill(base)
+                            .gradient(mix_srgb(base, Color::WHITE, if p.dark() { 0.14 } else { 0.7 }), mix_srgb(base, Color::BLACK, 0.08))
+                            .box_shadow(Shadow { spread: 0.5, color: s.border_strong, inset: true, ..Shadow::default() })
+                            .box_shadow(edge(0.5, 0.0, Color::WHITE.alpha(if p.dark() { 0.18 } else { 0.9 }), true))
+                            .box_shadow(edge(1.0, 1.5, s.shadow_color.alpha(0.28), false)),
+                        p.text(),
+                    )
+                }
+                KeyLook::Outlined => (p.corner(cap, cap_radius).border(s.border_width.clamp(1.0, 1.5), s.border_strong), p.muted()),
+                KeyLook::Hard => (
+                    p.corner(cap, cap_radius)
+                        .fill(s.bg_control)
+                        .border(1.5, s.border_strong)
+                        .box_shadow(Shadow { x: 1.5, y: 1.5, blur: 0.0, color: s.shadow_color, ..Shadow::default() }),
+                    p.text(),
+                ),
+                KeyLook::Drawn => (cap.children(crate::sketch::frame(p, s.border)), p.muted()),
+                KeyLook::Written => (cap, p.faint()),
+            };
+            cap.child(text(shown).font(font).color(ink))
         }),
     )
 }

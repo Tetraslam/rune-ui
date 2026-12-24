@@ -228,10 +228,10 @@ impl<'a, S: 'static> Picker<'a, S> {
             // The same mold as every field: lit a step while its list is open, and a discrete
             // button that gives under the finger.
             let mold = surface::control_field(sized.child(el().key("spacer").grow(1.0).min_w(0.0)), p, m.radii.md, open)
-                .focus_ring(2.0, 1.0, c.border_focus);
+                .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 1.0), crate::interact::ring(p).2);
             motion::tactile_press(mold, p)
         } else {
-            let pill = visual.rounded_for(p, m.radii.sm).focus_ring(2.0, 2.0, c.border_focus);
+            let pill = visual.rounded_for(p, m.radii.sm).focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 2.0), crate::interact::ring(p).2);
             if open { pill.fill(c.hover) } else { pill }
         };
         visual = p.k.interactive(visual.child(chevron));

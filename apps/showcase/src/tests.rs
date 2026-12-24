@@ -311,7 +311,11 @@ mod geometry {
                 assert!(same(wells[0][0] - left_edge, GUTTER), "{case}: pane edge to well is {}", wells[0][0] - left_edge);
                 assert!(same(wells[1][0] - right(wells[0]), GUTTER), "{case}: well to well is {}", wells[1][0] - right(wells[0]));
                 assert!(same(WINDOW.0 - right(wells[1]), GUTTER), "{case}: well to window is {}", WINDOW.0 - right(wells[1]));
-                assert!(same(WINDOW.1 - bottom(wells[0]), GUTTER), "{case}: under the well is {}", WINDOW.1 - bottom(wells[0]));
+                // Under the wells: a gutter, the status bar, a gutter.
+                let status = rect(&rt, "status-cell");
+                assert!(same(status[1] - bottom(wells[0]), GUTTER), "{case}: well to status bar is {}", status[1] - bottom(wells[0]));
+                assert!(same(WINDOW.1 - bottom(status), GUTTER), "{case}: under the status bar is {}", WINDOW.1 - bottom(status));
+                assert!(same(status[0], wells[0][0]) && same(right(status), right(wells[1])), "{case}: the status bar runs the wells' width");
             }
         }
     }
@@ -327,6 +331,161 @@ mod geometry {
             let (panel, sidebar) = (rect(&rt, "panel"), rect(&rt, "sidebar"));
             let gaps = [panel[0] - right(sidebar), WINDOW.0 - right(panel), panel[1], WINDOW.1 - bottom(panel)];
             assert!(gaps.iter().all(|g| same(*g, GUTTER)), "{}: panel gutters {gaps:?}", theme.id());
+        }
+    }
+}
+
+/// States: the pointer, the press and the keyboard, read off the runtime mid-flight.
+mod interaction {
+    use super::*;
+    use rune::runtime::ElementInfo;
+    use rune_ui::{MotionProfile, Paint, interact};
+
+    fn settled(theme: DirectionTheme, view: View) -> Runtime<App> {
+        let mut rt = runtime(theme, false, view);
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        rt.frame(1.0);
+        rt
+    }
+
+    fn info(rt: &Runtime<App>, key: &str) -> ElementInfo {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no element keyed {key}"))
+    }
+
+    /// The hover shapes drawn under the row keyed `row`.
+    fn hover_shapes(rt: &Runtime<App>, row: &str) -> Vec<ElementInfo> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.path.contains(row) && e.key.as_deref().is_some_and(|k| k.starts_with("hover-")))
+            .collect()
+    }
+
+    fn centre(r: [f32; 4]) -> (f32, f32) {
+        (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+    }
+
+    /// The second row of the inbox: not the selected one.
+    const ROW: &str = "row-rack";
+
+    #[test]
+    fn a_hovered_row_echoes_the_selection_and_still_takes_the_press() {
+        for theme in DirectionTheme::ALL {
+            let mut rt = settled(theme, View::Mail(Mailbox::Inbox));
+            let p = Paint::themed(theme, false, rt.state.density, 2.0);
+            let id = theme.id();
+            if !interact::rows_hover(p) {
+                assert!(hover_shapes(&rt, ROW).is_empty(), "{id}: a list from before hover draws none");
+                continue;
+            }
+            let rest = hover_shapes(&rt, ROW);
+            assert!(!rest.is_empty(), "{id}: an unselected row carries its hover shapes");
+            assert!(rest.iter().all(|e| e.opacity < 0.01), "{id}: at rest they are not seen");
+
+            let (x, y) = centre(info(&rt, ROW).rect);
+            rt.pointer_move(x, y);
+            rt.frame(1.3);
+            rt.frame(1.6);
+            let lit = hover_shapes(&rt, ROW);
+            assert!(lit.iter().all(|e| e.opacity > 0.1), "{id}: under the pointer they show, {:?}", lit.iter().map(|e| e.opacity).collect::<Vec<_>>());
+            // The selected row is not dressed for hover at all.
+            assert!(hover_shapes(&rt, "row-skill").is_empty(), "{id}: the selected row has no hover");
+
+            // The runtime reports where a state is headed; the decay itself is held by
+            // `interact::hover_curves` and looked at in the captured frames (scripts/render.sh).
+            let (_, leave) = interact::hover_curves(p);
+            assert_eq!(leave == rune::Anim::INSTANT, p.spec.motion == MotionProfile::Instant, "{id}: only a direction that cuts drops a hover at once");
+            rt.pointer_move(4.0, 790.0);
+            rt.frame(1.6 + 1.0 / 60.0);
+            rt.frame(3.0);
+            assert!(hover_shapes(&rt, ROW).iter().all(|e| e.opacity < 0.01), "{id}: and gone once it has decayed");
+            // The shapes lie under the row's copy and never take its press.
+            rt.click(ROW);
+            rt.frame(3.1);
+            assert_eq!(rt.state.list.selected, 1, "{id}: a press on a hovered row still selects it");
+        }
+    }
+
+    #[test]
+    fn a_pressed_button_gives_the_way_its_material_gives() {
+        use rune_ui::SurfaceStyle;
+        for theme in DirectionTheme::ALL {
+            let mut rt = settled(theme, View::Settings);
+            let p = Paint::themed(theme, false, rt.state.density, 2.0);
+            let (x, y) = centre(info(&rt, "change-direction").rect);
+            rt.pointer_move(x, y);
+            rt.frame(1.1);
+            rt.pointer_down(x, y);
+            rt.frame(1.1 + 1.0 / 60.0);
+            rt.frame(1.6);
+            let held = info(&rt, "change-direction");
+            let squeezes = !matches!(p.spec.surface_style, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::BevelClassic)
+                && p.spec.motion != MotionProfile::Instant;
+            if squeezes {
+                assert!(held.scale < 0.985, "{}: a studio control squeezes under the press, scale {}", theme.id(), held.scale);
+            } else {
+                assert!((held.scale - 1.0).abs() < 0.001, "{}: a hard control does not squeeze, scale {}", theme.id(), held.scale);
+            }
+            rt.pointer_up(x, y);
+            rt.frame(3.0);
+            assert!((info(&rt, "change-direction").scale - 1.0).abs() < 0.001, "{}: it comes back whole", theme.id());
+        }
+    }
+
+    #[test]
+    fn the_tab_indicator_flies_where_the_direction_moves_and_cuts_where_it_cuts() {
+        for theme in DirectionTheme::ALL {
+            let mut rt = settled(theme, View::Mail(Mailbox::Inbox));
+            let p = Paint::themed(theme, false, rt.state.density, 2.0);
+            rt.click("tab-notices");
+            rt.frame(1.0 + 1.0 / 60.0);
+            rt.frame(1.0 + 3.0 / 60.0);
+            assert_eq!(rt.state.split, Split::Notices, "{}", theme.id());
+            let flying = rt.elements().into_iter().any(|e| e.flying && e.path.contains("splits"));
+            if !rune_ui::ornament::glides(p) {
+                assert!(!flying, "{}: a direction that cuts lands its tab at once", theme.id());
+            }
+            rt.frame(4.0);
+            assert!(!rt.elements().into_iter().any(|e| e.flying), "{}: nothing is still in flight", theme.id());
+        }
+    }
+
+    #[test]
+    fn tab_moves_a_visible_ring_through_the_window() {
+        use rune::{Key, KeyEvent, Mods};
+        for theme in [DirectionTheme::BraunFunctionalism, DirectionTheme::RetroWin95, DirectionTheme::Neobrutalism, DirectionTheme::Fui] {
+            let mut rt = settled(theme, View::Settings);
+            let mut seen = Vec::new();
+            for step in 0..6 {
+                rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+                rt.frame(1.1 + step as f64 * 0.1);
+                let focused: Vec<String> = rt.elements().into_iter().filter(|e| e.focused && e.focus_visible).filter_map(|e| e.key).collect();
+                assert!(!focused.is_empty(), "{}: Tab {step} lands on something with a visible ring", theme.id());
+                seen.push(focused.join("/"));
+            }
+            seen.dedup();
+            assert!(seen.len() >= 5, "{}: each Tab moves on, {seen:?}", theme.id());
+        }
+    }
+
+    #[test]
+    fn a_dialog_arrives_over_time_and_leaves_nothing_behind() {
+        for theme in [DirectionTheme::WarmPaper, DirectionTheme::Lens, DirectionTheme::RawText] {
+            let mut rt = settled(theme, View::Runs);
+            let p = Paint::themed(theme, false, rt.state.density, 2.0);
+            rt.update(|s, _| s.dialog = Some(Dialog::StopRun(0)));
+            rt.frame(1.0 + 1.0 / 60.0);
+            rt.frame(1.0 + 3.0 / 60.0);
+            let arriving = info(&rt, "stop-run-dialog");
+            if p.spec.motion == MotionProfile::Instant {
+                assert!(arriving.layer_opacity > 0.99, "{}: a direction that cuts shows the sheet at once", theme.id());
+            }
+            rt.frame(3.0);
+            assert!(info(&rt, "stop-run-dialog").layer_opacity > 0.99, "{}: it lands whole", theme.id());
+            rt.update(|s, _| s.dialog = None);
+            rt.frame(3.0 + 1.0 / 60.0);
+            rt.frame(6.0);
+            assert!(rt.elements().into_iter().all(|e| e.key.as_deref() != Some("stop-run-dialog")), "{}: and leaves", theme.id());
         }
     }
 }

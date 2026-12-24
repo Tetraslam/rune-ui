@@ -31,6 +31,9 @@ pub fn divider(p: Paint, key: &str) -> El {
 pub fn divider_in(p: Paint, key: &str, color: Color) -> El {
     let hair = p.hair.max(0.5);
     let strong = p.spec.border_strong;
+    if p.spec.sketch {
+        return crate::sketch::rule(p, key, strong, divider_height(p));
+    }
     match p.spec.idiom.divider {
         Divider::Hair => el().key(key.to_owned()).w_full().h(hair).fill(color).a11y_hidden(),
         Divider::Dotted => rule(p, key, Texture::DotRule, strong, 1.5).w_full(),
@@ -47,8 +50,35 @@ pub fn divider_in(p: Paint, key: &str, color: Color) -> El {
     }
 }
 
+/// A dotted leader that takes whatever room its row has left, sitting on the copy's baseline.
+pub fn leader(p: Paint, color: Color) -> El {
+    // It gives way entirely when the copy needs the room: a stub of three dots says nothing.
+    rule(p, "leader", Texture::DotRule, color, 1.5).grow(1.0).shrink().min_w(0.0).mt(7.0)
+}
+
+/// A route bullet: a disc in one of the direction's line colours carrying `title`'s initial.
+/// The colour is the destination's own: it comes from the name, so it never changes with order.
+pub fn route_bullet(p: Paint, title: &str, size: f32) -> El {
+    const LINES: [u32; 6] = [0xee352e, 0x00933c, 0x0039a6, 0xff6319, 0xb933ad, 0x6cbe45];
+    let pick = title.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) % LINES.len();
+    let fill = crate::color::srgb(LINES[pick]);
+    let initial = title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let font = rune::TextStyle::new((size * 0.62).round(), 700.0).family(p.spec.type_voice.body_family).lh(size);
+    row()
+        .key("route-bullet")
+        .size(size, size)
+        .radius(size / 2.0)
+        .center()
+        .fill(fill)
+        .a11y_hidden()
+        .child(text(initial).font(font).color(Color::WHITE))
+}
+
 /// How tall [`divider`] draws, for layouts that reserve its room.
 pub fn divider_height(p: Paint) -> f32 {
+    if p.spec.sketch {
+        return 2.0;
+    }
     match p.spec.idiom.divider {
         Divider::Hair => p.hair.max(0.5),
         Divider::Dotted => 1.5,
@@ -65,6 +95,7 @@ pub fn label_copy(p: Paint, title: &str) -> String {
     match p.spec.idiom.label {
         LabelStyle::Bracket => format!("[ {cased} ]"),
         LabelStyle::Markdown => format!("## {}", title.to_lowercase()),
+        LabelStyle::Rubric => format!("\u{b6} {cased}"),
         _ => cased,
     }
 }
@@ -79,7 +110,7 @@ pub fn section_label(p: Paint, key: &str, title: &str, level: u32) -> El {
     };
     let hair = p.hair.max(0.5);
     match p.spec.idiom.label {
-        LabelStyle::Plain | LabelStyle::Bracket | LabelStyle::Markdown => heading(ink).key(key.to_owned()),
+        LabelStyle::Plain | LabelStyle::Bracket | LabelStyle::Markdown | LabelStyle::Rubric => heading(ink).key(key.to_owned()),
         LabelStyle::Rule => row()
             .key(key.to_owned())
             .gap(10.0)
@@ -171,7 +202,7 @@ pub fn marker(p: Paint, color: Color, live: bool) -> El {
 }
 
 /// A small solid triangle pointing at what is chosen.
-fn pointer(color: Color) -> El {
+pub(crate) fn pointer(color: Color) -> El {
     let shape = rune::Shape::new().fill(vec![[0.0, 0.0], [6.0, 4.5], [0.0, 9.0]], color).view_box(6.0, 9.0);
     canvas(shape).size(6.0, 9.0).a11y_hidden()
 }
@@ -250,6 +281,20 @@ pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> 
                 .a11y_hidden()
                 .child(el().w_full().h_full().radius(3.0).fill(fill).rotate(TILT)),
         )],
+        Selection::Brackets => {
+            // Four corners in the accent over the faintest tint: the row is held, not boxed.
+            let (arm, w) = (7.0, s.border_width.max(1.0));
+            let corner = |key: &'static str, l: Option<f32>, t: Option<f32>, r: Option<f32>, b: Option<f32>, sides: [f32; 4]| {
+                (key, el().key(key).pin(l, t, r, b).size(arm, arm).border_sides(sides, s.accent).inert().a11y_hidden())
+            };
+            vec![
+                ("select-wash", under("select-wash").fill(fill)),
+                corner("select-tl", Some(0.0), Some(0.0), None, None, [w, 0.0, 0.0, w]),
+                corner("select-tr", None, Some(0.0), Some(0.0), None, [w, w, 0.0, 0.0]),
+                corner("select-br", None, None, Some(0.0), Some(0.0), [0.0, w, w, 0.0]),
+                corner("select-bl", Some(0.0), None, None, Some(0.0), [0.0, 0.0, w, w]),
+            ]
+        }
         Selection::Gloss => {
             let top = mix_srgb(fill, Color::WHITE, 0.26);
             let bottom = mix_srgb(fill, Color::BLACK, 0.12);

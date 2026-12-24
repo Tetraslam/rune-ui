@@ -127,7 +127,12 @@ impl ListSectionHeader {
         let mut r = row()
             .key(self.key)
             .w_full()
-            .h(if self.first { 30.0 } else { 40.0 })
+            .h(match (self.first, p.spec.tight) {
+                (true, false) => 30.0,
+                (false, false) => 40.0,
+                (true, true) => 26.0,
+                (false, true) => 32.0,
+            })
             .pl(lead)
             .pr(inset.0 + inset.1)
             .pb(7.0)
@@ -340,8 +345,19 @@ impl ListRow {
         if let Some(sec) = self.secondary {
             let mut sec_el = text(sec).font(p.row_title()).color(subject_color).truncate().min_w(0.0);
             // With a snippet beside it the subject keeps its own width and the snippet gives way.
-            sec_el = if has_snippet { sec_el.shrink_by(0.25) } else { sec_el.grow(1.0).shrink() };
+            let leaders = p.spec.idiom.leaders && !has_snippet;
+            sec_el = if has_snippet {
+                sec_el.shrink_by(0.25)
+            } else if leaders {
+                sec_el.shrink()
+            } else {
+                sec_el.grow(1.0).shrink()
+            };
             mid = mid.child(sec_el);
+            if leaders {
+                // Dotted leaders carry the eye from the item to its figure, as a receipt's do.
+                mid = mid.child(ornament::leader(p, if knocked { on_muted } else { p.spec.border_strong }));
+            }
         }
         if let Some(snip) = self.snippet.filter(|_| has_snippet) {
             mid = mid.child(text(snip).font(p.row_title()).color(faint).truncate().grow(1.0).shrink().min_w(0.0));
@@ -354,9 +370,9 @@ impl ListRow {
         r = if self.selected {
             ornament::selected_gliding(r, p, radius, self.glide.as_deref())
         } else if self.picked {
-            p.corner(r, radius).fill(surface::tint(p, 0.07, 0.045)).hover_fill(p.k.c.hover)
+            crate::interact::hover_row(r.fill(surface::tint(p, 0.07, 0.045)), p, radius)
         } else {
-            p.corner(r, radius).hover_fill(p.k.c.hover)
+            crate::interact::hover_row(r, p, radius)
         };
         r = r
             .child(mark)
@@ -404,6 +420,14 @@ const MARK_W: f32 = 18.0;
 
 /// How tall a list row stands at this density: 34, 38 or 42 points.
 pub fn row_height(p: Paint) -> f32 {
+    if p.spec.tight {
+        // A terminal line, a 1995 list item: the type's own height and a little more.
+        return match p.density {
+            crate::theme::Density::Compact => 26.0,
+            crate::theme::Density::Standard => 28.0,
+            crate::theme::Density::Roomy => 32.0,
+        };
+    }
     match p.density {
         crate::theme::Density::Compact => 34.0,
         crate::theme::Density::Standard => 38.0,

@@ -439,7 +439,7 @@ fn close_button(p: Paint, close: TxHandler) -> El {
             .center()
             .rounded_for(p, p.m.radii.md)
             .focusable(true)
-            .focus_ring(2.0, 0.0, c.border_focus)
+            .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
             .on_press(close)
             .child(icon(k.glyph.close, CLOSE_GLYPH).key("glyph").color(c.icon_muted).a11y_hidden()),
         tint(k, 0.07, 0.05),

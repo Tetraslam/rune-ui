@@ -2,7 +2,7 @@
 
 use rune::{El, ScrollFade, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_ui::{
-    AttachmentChip, Button, ButtonSize, ButtonTone, Composer, KeyHintBar, ListRow, ListSectionHeader, Paint, SearchBar,
+    AttachmentChip, Button, ButtonSize, ButtonTone, Composer, KeyHintBar, ListRow, ListSectionHeader, Paint, Prose, SearchBar,
     SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, ornament, surface, tabs,
 };
 
@@ -225,10 +225,8 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
     who = who
         .child(text(m.from).font(p.strong()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0))
         .child(text(m.when).font(p.tabular(p.meta())).color(p.faint()).nowrap());
-    let mut body = col().key("body").w_full().gap(p.reading().line_height * 0.55);
-    for (i, para) in m.body.split("\n\n").filter(|para| !para.is_empty()).enumerate() {
-        body = body.child(text(para.to_owned()).key(format!("p-{i}")).font(p.reading()).color(p.text()).wrap().w_full().selectable(true));
-    }
+    // The thread opens the way the direction opens a text; later messages begin plainly.
+    let body = Prose::new("body", m.body).lead(index == 0).build(p);
     let mut section = col()
         .key(format!("msg-{index}"))
         .w_full()

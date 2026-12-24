@@ -124,6 +124,9 @@ impl TabBar {
                 (true, TabStyle::Pill) => {
                     tab.child(glide(p.corner(under("tab-pill"), radius).fill(surface::tint(p, 0.11, 0.07)), "pill"))
                 }
+                (true, TabStyle::Underline) if spec.sketch => {
+                    tab.children(crate::sketch::underline(p, "tab-rule", spec.accent).map(|line| glide(line, "rule")))
+                }
                 (true, TabStyle::Underline) => tab.child(glide(
                     el().key("tab-rule").absolute(0.0, h - 2.0).w_full().h(2.0).fill(spec.accent).inert().a11y_hidden(),
                     "rule",

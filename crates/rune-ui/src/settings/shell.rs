@@ -11,7 +11,7 @@
 
 use std::rc::Rc;
 
-use rune::{Anim, El, Live, ScrollFade, ScrollPos, ScrollSpec, Transition, col, el, row, text};
+use rune::{El, Live, ScrollFade, ScrollPos, ScrollSpec, Transition, col, el, row, text};
 
 use super::nav::TAB_GAP;
 use super::shell_style::{self, ISLAND_CLEAR, ISLAND_INSET, ShellStyle};
@@ -62,6 +62,7 @@ pub struct SettingsShell {
     fill_body: bool,
     header: Option<bool>,
     toggle: bool,
+    status: Option<String>,
 }
 
 impl SettingsShell {
@@ -83,6 +84,7 @@ impl SettingsShell {
             fill_body: false,
             header: Some(true),
             toggle: true,
+            status: None,
         }
     }
 
@@ -105,6 +107,14 @@ impl SettingsShell {
     /// the sidebar.
     pub fn header_idiomatic(mut self) -> Self {
         self.header = None;
+        self
+    }
+
+    /// What the window holds, in a line ("23 messages, 3 unread"). It is drawn only where the
+    /// direction's windows have a place for it: the sunken status bar at the foot of a 1995
+    /// window, the info line under a System 7 title. Everywhere else the content says it.
+    pub fn status(mut self, line: impl Into<String>) -> Self {
+        self.status = Some(line.into());
         self
     }
 
@@ -283,7 +293,7 @@ impl SettingsShell {
             .key("window")
             .role("window")
             .fill(style.ground(p))
-            .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
+            .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
             .children(atmosphere(p, style))
             .child(bar)
             .child(pane)
@@ -386,10 +396,14 @@ impl SettingsShell {
             pane_body(p, "body", self.body, Some(rule.clone()))
         };
         let clearance = if self.toggle { clearance } else { 0.0 };
+        let status = self.status.filter(|_| is_caption(p) && shows_header(p, self.header));
+        let striped = p.spec.idiom.header == HeaderStyle::Striped;
         let pane = pane
             .motion(SIDEBAR_SPRING)
             .children(shows_header(p, self.header).then(|| header(p, &self.title, self.actions, clearance, &rule, self.fill_body)))
-            .child(body_el);
+            .children(status.clone().filter(|_| striped).map(|line| info_line(p, &line)))
+            .child(body_el)
+            .children(status.filter(|_| !striped).map(|line| status_bar(p, &line)));
         let toggle = self.toggle;
         let controls = self.controls.map(|controls| controls(p, style, toggle)).unwrap_or_default();
         row()
@@ -398,7 +412,7 @@ impl SettingsShell {
             .fill(style.ground(p))
             .w_full()
             .h_full()
-            .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
+            .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
             .children(atmosphere(p, style))
             .child(sidebar)
             .child(pane)
@@ -406,6 +420,35 @@ impl SettingsShell {
             .child(el().key("drag-inset").absolute(0.0, 0.0).w_full().h(PANEL_INSET).window_drag())
             .children(controls)
     }
+}
+
+/// The info line under a System 7 title: what the window holds, centred, over a rule.
+fn info_line(p: Paint, line: &str) -> El {
+    row()
+        .key("info-line")
+        .w_full()
+        .h(20.0)
+        .center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.spec.border_strong)
+        .child(text(line.to_owned()).key("info").font(p.meta()).color(p.text()).truncate())
+}
+
+/// The status bar at the foot of a 1995 window: one sunken cell that runs the window's width.
+fn status_bar(p: Paint, line: &str) -> El {
+    let cell = row().key("status-cell").grow(1.0).h(20.0).px(6.0).center_y();
+    let cell = if p.spec.surface_style == SurfaceStyle::BevelClassic {
+        let edge = |d: f32, color| rune::Shadow { x: d, y: d, blur: 0.0, color, inset: true, ..rune::Shadow::default() };
+        cell.box_shadow(edge(1.0, p.spec.bevel_dark)).box_shadow(edge(-1.0, p.spec.bevel_light))
+    } else {
+        cell.border_sides([1.0, 0.0, 0.0, 0.0], p.spec.border_strong)
+    };
+    row()
+        .key("status-bar")
+        .w_full()
+        // On the wells' own rails: a gutter in from each side and up from the window's foot.
+        .px(PANEL_INSET)
+        .pb(PANEL_INSET)
+        .child(cell.child(text(line.to_owned()).key("status").font(p.meta()).color(p.text()).truncate()))
 }
 
 /// Whether the pane header is drawn: as asked, or (left to the direction) only where the

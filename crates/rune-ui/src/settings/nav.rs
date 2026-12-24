@@ -22,6 +22,7 @@ pub struct NavItem {
     trailing: Option<El>,
     press: Option<TxHandler>,
     shell: ShellStyle,
+    utility: bool,
 }
 
 impl NavItem {
@@ -34,6 +35,7 @@ impl NavItem {
             trailing: None,
             press: None,
             shell: ShellStyle::default(),
+            utility: false,
         }
     }
 
@@ -47,6 +49,13 @@ impl NavItem {
     /// default.
     pub fn shell(mut self, style: ShellStyle) -> Self {
         self.shell = style;
+        self
+    }
+
+    /// Marks the item as a tool, not a place (a command palette, settings): it keeps its icon
+    /// where the direction gives places a mark of their own, such as a route bullet.
+    pub fn utility(mut self, utility: bool) -> Self {
+        self.utility = utility;
         self
     }
 
@@ -103,25 +112,19 @@ impl NavItem {
         }
         // The selection goes on first, so its shapes lie under the item's content.
         pill = match (on, p.spec.idiom.selection) {
-            (false, _) => p.corner(pill, look.radius),
+            (false, _) => crate::interact::hover_echo(pill, p, look.radius),
             // A wash is tinted over whatever ground the sidebar actually stands on.
             (true, Selection::Wash) => p.corner(pill, look.radius).fill(look.selected_fill),
             (true, _) => ornament::selected(pill, p, look.radius),
         };
         let mut pill = pill
-            .child(
-                p.corner(
-                    el().key("hover")
-                        .absolute(0.0, 0.0)
-                        .w_full()
-                        .h_full()
-                        .fill(c.hover)
-                        .group_opacity(0.0, if on { 0.0 } else { 1.0 })
-                        .a11y_hidden(),
-                    look.radius,
-                ),
-            )
-            .child(icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden())
+            .children(match if compact { crate::theme::NavMark::Icon } else { p.spec.idiom.nav } {
+                crate::theme::NavMark::Icon => Some(icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden()),
+                crate::theme::NavMark::Text => None,
+                crate::theme::NavMark::Bullet if self.utility => Some(icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden()),
+                crate::theme::NavMark::Bullet => Some(ornament::route_bullet(p, &self.title, look.icon + 2.0)),
+                crate::theme::NavMark::Dash => Some(text("-").key("dash").font(p.row_title()).color(glyph).a11y_hidden()),
+            })
             .child(title)
             .children(self.trailing);
         if !compact {
@@ -155,7 +158,7 @@ impl NavItem {
         item.focusable(true)
             .keyboard_focus_only()
             .focus_selected(on)
-            .focus_ring(2.0, -(half + 2.0), c.border_focus)
+            .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, -(half + 2.0)), crate::interact::ring(p).2)
     }
 }
 

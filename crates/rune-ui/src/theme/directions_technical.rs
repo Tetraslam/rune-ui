@@ -8,7 +8,7 @@ use crate::material::Texture;
 use crate::settings::ShellStyle;
 use crate::theme::directions::DirectionTheme;
 use crate::theme::spec::{
-    BadgeStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, MotionProfile, RADII_CRISP, RADII_SQUARE,
+    BadgeStyle, ChartStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, NavMark, MotionProfile, RADII_CRISP, RADII_SQUARE,
     Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 use crate::theme::{Density, Radii};
@@ -56,7 +56,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().chart(ChartStyle::Cells)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .badge(BadgeStyle::Outline)
@@ -96,7 +96,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
         .voice(MONO.label_upper())
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Dash)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Bracket)
                 .label(LabelStyle::Markdown, LabelInk::Ink)
@@ -105,6 +105,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Glyph("*"))
                 .header(HeaderStyle::Markdown),
         )
+        .tight()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
         // Ghostty: the interface is made of terminal cells. A real window on a desk, an ANSI
@@ -141,6 +142,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .badge(BadgeStyle::Solid)
                 .marker(Marker::Glyph("\u{258d}")),
         )
+        .tight()
         .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
 
         // A drawing sheet: white line on Prussian blue (blue line on white by day), a drafting
@@ -166,7 +168,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label_scale(0.88),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().chart(ChartStyle::Drafting)
                 .selection(Selection::Outline)
                 .tab(TabStyle::Boxed)
                 .label(LabelStyle::Plain, LabelInk::Ink)
@@ -201,7 +203,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().chart(ChartStyle::Drafting)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Boxed)
                 .label(LabelStyle::Bullet, LabelInk::Ink)
@@ -243,8 +245,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.14),
         )
         .idiom(
-            Idiom::new()
-                .selection(Selection::Outline)
+            Idiom::new().chart(ChartStyle::Reticle)
+                .selection(Selection::Brackets)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Rule, LabelInk::Muted)
                 .badge(BadgeStyle::Outline)
@@ -311,7 +313,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .build_of(SurfaceStyle::StudioLit, 0.5, RADII_SQUARE, false)
         .voice(MONO.display(Family::Mono, 500.0, 1.6).display_upper().display_scale(1.12).label_upper())
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Text).leaders()
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Leaders, LabelInk::Ink)
@@ -322,6 +324,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .panel(Texture::Grain, 0.06)
         .field(Texture::Dither, 0.10)
+        .tight()
         .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
 
         // Müller-Brockmann: a flat white field, one grotesque in two weights, shared axes, and
@@ -341,7 +344,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 660.0, 0.0),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Text)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Plain, LabelInk::Ink)
@@ -386,7 +389,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 700.0, 0.0),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Bullet)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Ink)

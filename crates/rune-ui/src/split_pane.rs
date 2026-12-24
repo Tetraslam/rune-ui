@@ -196,6 +196,12 @@ impl SplitPane {
         root = root.child(primary);
         if show_detail {
             root = root.child(match seam {
+                Seam::Rule(w) if p.spec.sketch => el()
+                    .key("split-rule")
+                    .w(w)
+                    .h_full()
+                    .a11y_hidden()
+                    .children(crate::sketch::upright(p, "stroke", p.spec.border_strong, w)),
                 Seam::Rule(w) => el()
                     .key("split-rule")
                     .w(w)

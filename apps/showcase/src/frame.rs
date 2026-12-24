@@ -27,6 +27,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // a header only where the direction's header is a structure of its own.
     let shell = if settings { shell.header(true) } else { shell.header_idiomatic() };
     let window = shell
+        .status(status(s))
         .head(switcher(s, p))
         .head(compose(p))
         .nav(nav(s, p))
@@ -45,6 +46,18 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .on_action(|s: &mut App, _id, action, tx: &mut Tx| s.toast_action(action, tx))
         .mount(p, cx, &mut layer);
     rune_kit::root(window, layer)
+}
+
+/// What the open view holds, for windows that have a status line.
+fn status(s: &App) -> String {
+    match s.view {
+        View::Mail(m) => {
+            let (n, unread) = (s.visible().len(), s.unread_in(m));
+            if unread > 0 { format!("{n} messages, {unread} unread") } else { format!("{n} messages") }
+        }
+        View::Runs => format!("{} runs, 1 running", s.visible_runs().len()),
+        View::Settings => String::new(),
+    }
 }
 
 /// Where the sidebar's content starts: level with the panel's first line of content.
@@ -162,6 +175,7 @@ fn foot(s: &App, p: Paint) -> El {
         .w_full()
         .child(
             NavItem::new("nav-commands", &icons::SEARCH, "Commands")
+                .utility(true)
                 .shell(s.shell)
                 .trailing(keys("commands-keys", &[PRIMARY, "K"]))
                 .on_press_tx(|s: &mut App, tx: &mut Tx| {
@@ -172,6 +186,7 @@ fn foot(s: &App, p: Paint) -> El {
         )
         .child(
             NavItem::new("nav-settings", &icons::SETTINGS, "Settings")
+                .utility(true)
                 .selected(on)
                 .shell(s.shell)
                 .trailing_opt((!on).then(|| keys("settings-keys", &[","])))

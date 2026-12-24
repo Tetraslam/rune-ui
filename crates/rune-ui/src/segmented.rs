@@ -384,7 +384,7 @@ impl Segmented {
                 .center()
                 .rounded_for(p, inner_r)
                 .keyboard_focus_only()
-                .focus_ring(2.0, 0.0, c.border_focus);
+                .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2);
             // An off segment doesn't light under the pointer, as a native disabled item doesn't.
             if live {
                 seg = seg.hover_group().hover_motion(Anim::INSTANT, Curve::tween(HOVER_OUT, Easing::EASE_OUT));

@@ -211,7 +211,7 @@ impl<S: 'static> CopyButton<S> {
         let btn = btn
             .focusable(true)
             .keyboard_focus_only()
-            .focus_ring(2.0, 0.0, c.border_focus)
+            .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 tx.copy(payload.clone());
                 access(s).trigger_tx(duration, tx);

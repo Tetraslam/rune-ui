@@ -200,7 +200,7 @@ pub(crate) fn toggle<S: 'static>(p: Paint, state: SidebarState, style: ShellStyl
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .motion(SIDEBAR_SPRING)
         .focusable(true)
-        .focus_ring(2.0, 0.0, c.border_focus)
+        .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
         .on_press(move |s: &mut S| access(s).toggle())
         .child(glyph("open-glyph", &icons::LAYOUT_LEFT, open))
         .child(glyph("closed-glyph", &icons::LAYOUT_LEFT, !open))

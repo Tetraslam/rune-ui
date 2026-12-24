@@ -221,7 +221,7 @@ impl SettingsDisclosure {
                 .child(lead)
                 .child(trailing),
         )
-        .focus_ring(2.0, -2.0, c.border_focus);
+        .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, -2.0), crate::interact::ring(p).2);
 
         let rows = self.rows;
         let mut disclosure = Disclosure::new(self.key.clone(), self.open)

@@ -18,7 +18,7 @@ use crate::surface::{self, SurfaceLevel};
 pub use directions::{DirectionTheme, THEME_COUNT};
 pub use profiles::{COMPACT, ROOMY, STANDARD};
 pub use spec::{
-    BadgeStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, Material, MotionProfile,
+    BadgeStyle, ChartStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, Material, MotionProfile, NavMark,
     Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 

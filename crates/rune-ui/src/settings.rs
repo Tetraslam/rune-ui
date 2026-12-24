@@ -64,7 +64,7 @@ fn check_box(p: Paint, on: bool) -> El {
     } else {
         field.border(s.border_width.max(1.0), s.border_strong)
     };
-    row().key("check-root").h(22.0).center_y().focus_ring(2.0, 1.0, p.k.c.border_focus).child(
+    row().key("check-root").h(22.0).center_y().focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 1.0), crate::interact::ring(p).2).child(
         field.children(on.then(|| icon(&crate::icons::CHECK, 11.0).key("check").color(s.ink).a11y_hidden())).a11y_hidden(),
     )
 }
@@ -347,7 +347,7 @@ impl SettingsRow {
                 } else {
                     built = p.k.interactive(built)
                         .focusable(true)
-                        .focus_ring(2.0, -2.0, p.k.c.border_focus)
+                        .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, -2.0), crate::interact::ring(p).2)
                         .on_press(handler);
                 }
                 if let Some(said) = said {

@@ -425,7 +425,7 @@ fn build_card<S: 'static>(
             .border_gradient(surface::RIM, rim_top, rim_bottom)
             .focusable(true)
             .keyboard_focus_only()
-            .focus_ring(2.0, 1.0, k.c.border_focus)
+            .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 1.0), crate::interact::ring(p).2)
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 if let Some(ref cb) = handler {
                     cb(s, id, &action_id, tx);
@@ -451,7 +451,7 @@ fn build_card<S: 'static>(
             .hover(tint(k, 0.08, 0.06))
             .focusable(true)
             .keyboard_focus_only()
-            .focus_ring(2.0, 0.0, k.c.border_focus)
+            .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
             .on_press(move |s: &mut S, tx: &mut Tx| acc(s).dismiss(Some(id), tx))
             .child(icon(k.glyph.close, CLOSE_GLYPH).color(k.c.icon_faint).a11y_hidden());
         motion::tactile_press(close, p)

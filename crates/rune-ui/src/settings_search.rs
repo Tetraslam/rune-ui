@@ -360,7 +360,7 @@ impl<S: 'static> SettingsSearch<S> {
                     .focusable(true)
                     // A click opens the palette, which takes focus itself; no ring flashes here.
                     .keyboard_focus_only()
-                    .focus_ring(2.0, 0.0, c.border_focus)
+                    .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
                     .on_press(open)
                     .child(surface::mini_caps(p, "keys", &keys, CAP_H)),
                 surface::tint(p, 0.06, 0.04),

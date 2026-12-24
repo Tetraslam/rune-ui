@@ -218,6 +218,12 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
     let solid = !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted);
     let bevelled = style == SurfaceStyle::BevelClassic && solid;
     let bw = p.spec.border_width.max(RIM);
+    if p.spec.sketch {
+        // A drawn box; the primary action is the one that is filled in.
+        let el = el.fill(m.fill);
+        let el = if solid { el.children(crate::sketch::frame(p, p.spec.border_strong)) } else { el };
+        return if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el };
+    }
     let mut el = p.corner(el, radius).fill(m.fill);
 
     if style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
@@ -254,7 +260,7 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
         }
     }
 
-    if live { p.k.interactive_with(el, m.hover, m.pressed) } else { el }
+    if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el }
 }
 
 pub(crate) fn retune_kit(k: &mut rune_kit::Kit, spec: &ThemeSpec) {
@@ -456,7 +462,7 @@ impl Button {
             return el.disabled(true).layer_opacity(DISABLED_ALPHA);
         }
         let mut el = if self.focusable {
-            el.focusable(true).keyboard_focus_only().focus_ring(2.0, 0.0, p.k.c.border_focus)
+            el.focusable(true).keyboard_focus_only().focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
         } else {
             el.focusable(false)
         };

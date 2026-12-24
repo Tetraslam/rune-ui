@@ -4,7 +4,7 @@
 
 use rune::{Color, El, Shape, canvas, col, el, row, text};
 
-use crate::theme::Paint;
+use crate::theme::{ChartStyle, Paint};
 
 /// The stroke a direction draws data in: pixel directions take a whole device step, hairline
 /// ones a fine line, everything else a point and a quarter.
@@ -26,6 +26,83 @@ fn scale(values: &[f32], lo: f32, hi: f32, total: usize, w: f32, h: f32, pad: f3
         .enumerate()
         .map(|(i, v)| [i as f32 * step, pad + (1.0 - ((v - lo) / span).clamp(0.0, 1.0)) * (h - 2.0 * pad)])
         .collect()
+}
+
+/// The way this direction draws data: drawn by hand where it sketches, on the pixel grid where
+/// it is made of pixels, and otherwise as its idiom says.
+pub fn style_of(p: Paint) -> ChartStyle {
+    use crate::theme::SurfaceStyle;
+    if p.spec.sketch {
+        ChartStyle::Rough
+    } else if p.spec.surface_style == SurfaceStyle::PixelStep {
+        ChartStyle::Stepped
+    } else {
+        p.spec.idiom.chart
+    }
+}
+
+fn jitter(i: usize, seed: u32) -> f32 {
+    let mut h = (i as u32).wrapping_mul(0x9e37_79b9) ^ seed.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 13;
+    (h & 0xffff) as f32 / 65_535.0 - 0.5
+}
+
+/// Draws one series into `shape` the way `style` draws a line.
+fn draw_series(shape: Shape, style: ChartStyle, points: &[[f32; 2]], width: f32, color: Color, lead: bool) -> Shape {
+    if points.len() < 2 {
+        return shape;
+    }
+    match style {
+        ChartStyle::Stepped => {
+            // Hold each reading until the next, on whole two-point steps.
+            let snap = |v: f32| (v / 2.0).round() * 2.0;
+            let mut stairs = Vec::with_capacity(points.len() * 2);
+            for pair in points.windows(2) {
+                stairs.push([snap(pair[0][0]), snap(pair[0][1])]);
+                stairs.push([snap(pair[1][0]), snap(pair[0][1])]);
+            }
+            if let Some(last) = points.last() {
+                stairs.push([snap(last[0]), snap(last[1])]);
+            }
+            shape.stroke(stairs, width, color)
+        }
+        ChartStyle::Cells => {
+            // One lit cell per column, on a five-point pitch; the lead series is solid.
+            let pitch = 5.0;
+            let mut shape = shape;
+            let mut column = f32::MIN;
+            for &[x, y] in points {
+                let cx = (x / pitch).floor() * pitch;
+                if cx <= column {
+                    continue;
+                }
+                column = cx;
+                let cy = (y / pitch).round() * pitch - pitch / 2.0;
+                let cell = [cx + 0.5, cy + 0.5, pitch - 1.0, pitch - 1.0];
+                shape = if lead { shape.rect(cell, color) } else { shape.rect(cell, color.alpha(0.55)) };
+            }
+            shape
+        }
+        ChartStyle::Rough => {
+            // Two passes that wander apart, as a pen does when a line is gone over.
+            let pass = |seed: u32, reach: f32| points.iter().enumerate().map(|(i, &[x, y])| [x, y + jitter(i / 3, seed) * reach]).collect::<Vec<_>>();
+            shape.stroke(pass(3, 1.6), width, color).stroke(pass(11, 2.2), (width - 0.4).max(0.8), color.alpha(0.7))
+        }
+        _ => shape.stroke(points.to_vec(), width, color),
+    }
+}
+
+/// A row of dots from `a` to `b`, `gap` points apart.
+fn dotted(mut shape: Shape, a: [f32; 2], b: [f32; 2], gap: f32, size: f32, color: Color) -> Shape {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let steps = ((dx * dx + dy * dy).sqrt() / gap).floor().max(1.0) as usize;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        shape = shape.rect([a[0] + dx * t - size / 2.0, a[1] + dy * t - size / 2.0, size, size], color);
+    }
+    shape
 }
 
 /// A word-sized line of `values` across `width` by `height` points, scaled between `lo` and
@@ -53,9 +130,7 @@ pub fn sparkline_about(
         let y = scale(&[datum], lo, hi, 2, width, height, sw + 1.0)[0][1].round() + p.hair.max(0.5) / 2.0;
         shape = shape.stroke(vec![[0.0, y], [width, y]], p.hair.max(0.5), p.spec.border_strong);
     }
-    if points.len() >= 2 {
-        shape = shape.stroke(points.clone(), sw, color);
-    }
+    shape = draw_series(shape, style_of(p), &points, sw, color, true);
     if let (true, Some(&[x, y])) = (values.len() < total, points.last()) {
         shape = shape.rounded_rect([x - 2.0, y - 2.0, 4.0, 4.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.0 }, color);
     }
@@ -155,17 +230,34 @@ impl LineChart {
         let figure = p.tabular(p.meta());
         // The right margin holds the longest series name, set at the lines' ends.
         let longest = self.series.iter().map(|s| s.label.chars().count()).max().unwrap_or(0) as f32;
-        let margin_r = (longest * figure.size * 0.6 + 14.0).max(MARGIN_R);
+        let room = if style_of(p) == ChartStyle::RangeFrame { 6.0 } else { 0.0 };
+        let margin_r = ((longest + room) * figure.size * 0.6 + 14.0).max(MARGIN_R);
         let plot_w = (self.width - MARGIN_L - margin_r).max(40.0);
         let plot_h = self.height;
         let pad = 4.0;
         let y_of = |v: f32| pad + (1.0 - ((v - lo) / (hi - lo).max(f32::EPSILON)).clamp(0.0, 1.0)) * (plot_h - 2.0 * pad);
         let hair = p.hair.max(0.5);
 
+        let style = style_of(p);
+        let grid = p.spec.border;
         let mut shape = Shape::new();
         for &tick in &self.y_ticks {
             let y = y_of(tick).round() + hair / 2.0;
-            shape = shape.stroke(vec![[0.0, y], [plot_w, y]], hair, p.spec.border);
+            shape = match style {
+                // No rule across the data: a tick where the figure is.
+                ChartStyle::RangeFrame => shape.stroke(vec![[0.0, y], [5.0, y]], hair.max(1.0), p.spec.border_strong),
+                ChartStyle::Reticle | ChartStyle::Cells => dotted(shape, [0.0, y], [plot_w, y], 6.0, 1.0, p.spec.border_strong),
+                ChartStyle::Drafting => dotted(shape, [0.0, y], [plot_w, y], 4.0, 1.0, grid),
+                _ => shape.stroke(vec![[0.0, y], [plot_w, y]], hair, grid),
+            };
+        }
+        if matches!(style, ChartStyle::Reticle | ChartStyle::Drafting) {
+            // The grid closes: an upright at every labelled step.
+            let n = self.x_labels.len().max(2) - 1;
+            for i in 0..=n {
+                let x = (plot_w * i as f32 / n as f32).round().min(plot_w - 0.5);
+                shape = dotted(shape, [x, pad], [x, plot_h - pad], if style == ChartStyle::Reticle { 6.0 } else { 4.0 }, 1.0, p.spec.border_strong);
+            }
         }
         let sw = stroke_width(p);
         // The lead series is drawn last, over the ones it is compared with.
@@ -174,15 +266,38 @@ impl LineChart {
         let mut ends = Vec::new();
         for s in order {
             let points = scale(&s.values, lo, hi, self.total, plot_w, plot_h, pad);
-            if points.len() >= 2 {
-                shape = shape.stroke(points.clone(), if s.lead { sw } else { (sw - 0.5).max(1.0) }, s.color);
-            }
+            shape = draw_series(shape, style, &points, if s.lead { sw } else { (sw - 0.5).max(1.0) }, s.color, s.lead);
             if let Some(&[x, y]) = points.last() {
                 if s.values.len() < self.total {
                     shape = shape.rounded_rect([x - 2.5, y - 2.5, 5.0, 5.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.5 }, s.color);
                 }
                 ends.push((x, y, s));
             }
+        }
+        let lead_end = ends.iter().find(|(_, _, s)| s.lead).map(|&(x, y, _)| [x, y]);
+        let other_end = ends.iter().find(|(_, _, s)| !s.lead).map(|&(x, y, _)| [x, y]);
+        match (style, lead_end) {
+            (ChartStyle::Reticle, Some([x, y])) => {
+                // A crosshair held on the latest reading, and a box round it.
+                let line = p.spec.accent.alpha(0.55);
+                shape = shape
+                    .stroke(vec![[0.0, y], [x - 7.0, y]], hair.max(1.0), line)
+                    .stroke(vec![[x, pad], [x, y - 7.0]], hair.max(1.0), line)
+                    .stroke(vec![[x, y + 7.0], [x, plot_h - pad]], hair.max(1.0), line)
+                    .stroke(vec![[x - 5.0, y - 5.0], [x + 5.0, y - 5.0], [x + 5.0, y + 5.0], [x - 5.0, y + 5.0], [x - 5.0, y - 5.0]], 1.0, p.spec.accent);
+            }
+            (ChartStyle::Drafting, Some([x, y])) => {
+                if let Some([_, other]) = other_end.filter(|o| (o[1] - y).abs() >= 4.0) {
+                    // The gap between the two latest readings, dimensioned as a drawing would.
+                    let dx = (x - 10.0).max(0.0);
+                    let ink = p.spec.ink;
+                    shape = shape
+                        .stroke(vec![[dx, y], [dx, other]], 1.0, ink)
+                        .stroke(vec![[dx - 3.0, y], [dx + 3.0, y]], 1.0, ink)
+                        .stroke(vec![[dx - 3.0, other], [dx + 3.0, other]], 1.0, ink);
+                }
+            }
+            _ => {}
         }
 
         // Names sit at the ends of their lines; two that would collide are nudged apart.
@@ -199,8 +314,12 @@ impl LineChart {
         );
         for (i, (x, top, s)) in placed.into_iter().enumerate() {
             plot = plot.child(
-                text(s.label.clone())
-                    .key(format!("name-{i}"))
+                text(match (style, s.values.last()) {
+                    // Each line carries its own last figure; no legend, no rule to read it off.
+                    (ChartStyle::RangeFrame, Some(last)) => format!("{}  {last:.1}", s.label),
+                    _ => s.label.clone(),
+                })
+                .key(format!("name-{i}"))
                     .absolute(x + 8.0, top)
                     .font(figure)
                     .color(if s.lead { p.text() } else { p.faint() })

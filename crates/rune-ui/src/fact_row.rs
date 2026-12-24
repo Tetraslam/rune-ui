@@ -378,7 +378,7 @@ fn reveal_button(p: Paint, label: &str, revealed: bool, handler: TxHandler) -> E
         .child(slot)
         .focusable(true)
         .keyboard_focus_only()
-        .focus_ring(2.0, 0.0, k.c.border_focus)
+        .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
         .on_press(handler);
     k.interactive(motion::tactile_press(button, p))
 }

@@ -175,7 +175,7 @@ fn run_row(s: &App, p: Paint, index: usize) -> El {
     r = if on {
         ornament::selected_gliding(r, p, radius, Some("run-cursor"))
     } else {
-        p.corner(r, radius).hover_fill(p.k.c.hover)
+        rune_ui::interact::hover_row(r, p, radius)
     };
     let name_font = if run.id == BASELINE || on { p.strong() } else { p.row_title() };
     r = r

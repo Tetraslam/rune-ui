@@ -479,7 +479,7 @@ fn inline_face(p: Paint, phase: &RecorderPhase, size: KeySize) -> El {
         .gap(8.0)
         .center_y()
         .rounded_for(p, size.button_radius())
-        .focus_ring(2.0, 0.0, c.border_focus);
+        .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2);
     if marked.is_some() {
         face = face.pl(lead(p, size) + KEYS.focus_pad);
     }
@@ -541,7 +541,7 @@ fn field_face(p: Paint, phase: &RecorderPhase, size: KeySize, width: f32) -> El 
         .key("face")
         .w(width)
         .rounded_for(p, radius)
-        .focus_ring(2.0, 1.0, k.c.border_focus)
+        .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 1.0), crate::interact::ring(p).2)
         .box_shadow(line)
         .box_shadow(halo)
         .child(well)

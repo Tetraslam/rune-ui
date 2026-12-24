@@ -368,7 +368,7 @@ impl DecisionCard {
                 Some(wire) => {
                     let slot = Slot { ids: Rc::clone(&ids), index, card: self.key.clone() };
                     let live = p.k.interactive(row).focusable(true).focus_on_press();
-                    wire(live.focus_ring(2.0, 0.0, p.k.c.border_focus), slot)
+                    wire(live.focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2), slot)
                 }
                 None => row,
             });

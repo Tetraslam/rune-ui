@@ -147,11 +147,13 @@ impl AttachmentChip {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let mut chip = p
-            .corner(row().key(self.key).h(26.0).pl(8.0).pr(8.0).gap(6.0).center_y(), p.m.radii.sm)
-            .fill(p.spec.bg_control)
-            .border(p.spec.border_width.max(0.5), p.spec.border)
-            .hover_fill(p.k.c.hover)
+        let shell = row().key(self.key).h(26.0).pl(8.0).pr(8.0).gap(6.0).center_y();
+        let shell = if p.spec.sketch {
+            shell.fill(p.spec.bg_control).children(crate::sketch::frame(p, p.spec.border_strong))
+        } else {
+            p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(p.spec.border_width.max(0.5), p.spec.border)
+        };
+        let mut chip = crate::interact::control(shell, p, p.k.c.hover, p.k.c.pressed)
             .child(icon(&icons::PAPERCLIP, 12.5).color(p.muted()).a11y_hidden())
             // A filename is content, not a label: it keeps the body face and its own case.
             .child(text(self.filename).font(p.k.ty.small_medium).color(p.text()).nowrap());

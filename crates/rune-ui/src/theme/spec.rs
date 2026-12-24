@@ -326,6 +326,8 @@ pub enum Selection {
     Marker,
     /// A lit gel: a glossy vertical gradient of the selection colour.
     Gloss,
+    /// Four corner brackets framing the row, as a targeting reticle holds its subject.
+    Brackets,
 }
 
 /// How the active tab in a strip shows itself.
@@ -374,6 +376,8 @@ pub enum LabelStyle {
     Overline,
     /// A small filled square before the label.
     Bullet,
+    /// A rubric: a pilcrow and the label, both in the red a scribe keeps for what begins.
+    Rubric,
 }
 
 /// Which ink a section label takes.
@@ -458,6 +462,53 @@ pub enum HeaderStyle {
     TitleBlock,
 }
 
+/// How the first paragraph of a piece of prose begins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Lead {
+    /// As every other paragraph does.
+    #[default]
+    Plain,
+    /// A large initial in the display face, standing three lines tall beside the opening.
+    Initial,
+    /// An illuminated initial: the letter in the rubric's red on a gilt ground, ruled round.
+    Illuminated,
+}
+
+/// How a direction draws a line of data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ChartStyle {
+    /// A line over hairline rules at the ticks.
+    #[default]
+    Line,
+    /// A staircase on the pixel grid.
+    Stepped,
+    /// Tufte's range frame: no rules, ticks only where there is a figure, each line labelled
+    /// with its last value.
+    RangeFrame,
+    /// A dotted grid with a crosshair held on the latest reading.
+    Reticle,
+    /// A matrix of lit cells, as an indicator panel shows a level.
+    Cells,
+    /// A dashed drafting grid, with the gap between the two latest readings dimensioned.
+    Drafting,
+    /// Two passes of a pen.
+    Rough,
+}
+
+/// What stands before a navigation item's name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NavMark {
+    /// A line icon.
+    #[default]
+    Icon,
+    /// Nothing: the name alone, as a contents page lists its sections.
+    Text,
+    /// A route bullet: a disc in the destination's own colour carrying its initial.
+    Bullet,
+    /// `- name`, as a list is written.
+    Dash,
+}
+
 /// The structural vocabulary of a direction: the shapes its states, labels and rules take.
 /// Where [`SurfaceStyle`] says what things are made of, this says how they are drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -470,6 +521,12 @@ pub struct Idiom {
     pub divider: Divider,
     pub marker: Marker,
     pub header: HeaderStyle,
+    pub lead: Lead,
+    pub nav: NavMark,
+    pub chart: ChartStyle,
+    /// Dotted leaders run from a row's copy to its trailing figure, as on a receipt or a
+    /// contents page.
+    pub leaders: bool,
 }
 
 impl Idiom {
@@ -483,6 +540,10 @@ impl Idiom {
             divider: Divider::Hair,
             marker: Marker::Dot,
             header: HeaderStyle::Plain,
+            lead: Lead::Plain,
+            nav: NavMark::Icon,
+            chart: ChartStyle::Line,
+            leaders: false,
         }
     }
 
@@ -506,6 +567,18 @@ impl Idiom {
     }
     pub const fn header(self, header: HeaderStyle) -> Self {
         Self { header, ..self }
+    }
+    pub const fn lead(self, lead: Lead) -> Self {
+        Self { lead, ..self }
+    }
+    pub const fn nav(self, nav: NavMark) -> Self {
+        Self { nav, ..self }
+    }
+    pub const fn chart(self, chart: ChartStyle) -> Self {
+        Self { chart, ..self }
+    }
+    pub const fn leaders(self) -> Self {
+        Self { leaders: true, ..self }
     }
 }
 
@@ -579,6 +652,10 @@ pub struct ThemeSpec {
     pub lift: f32,
     /// Panes stand apart as separate tiles instead of sharing one sheet (Bento).
     pub tiled_panes: bool,
+    /// Boxes and rules are drawn by hand ([`crate::sketch`]) instead of ruled.
+    pub sketch: bool,
+    /// Rows stand close, as a terminal's lines or a 1995 list's do: no modern air.
+    pub tight: bool,
     pub type_voice: TypeVoice,
     pub idiom: Idiom,
     pub material: Material,
@@ -629,6 +706,8 @@ pub struct ThemeDraft {
     pub button_radius: Option<f32>,
     pub lift: f32,
     pub tiled_panes: bool,
+    pub sketch: bool,
+    pub tight: bool,
     pub type_voice: TypeVoice,
     pub idiom: Idiom,
     /// `(texture, strength)` printed on the window ground, on panels, and on input surfaces.
@@ -679,6 +758,8 @@ impl ThemeDraft {
             button_radius: None,
             lift: 1.0,
             tiled_panes: false,
+            sketch: false,
+            tight: false,
             type_voice: TypeVoice::new(),
             idiom: Idiom::new(),
             ground: (Texture::None, 0.0),
@@ -764,6 +845,16 @@ impl ThemeDraft {
     /// Split panes stand apart as separate tiles.
     pub const fn tiled(self) -> Self {
         Self { tiled_panes: true, ..self }
+    }
+
+    /// Rows stand close together.
+    pub const fn tight(self) -> Self {
+        Self { tight: true, ..self }
+    }
+
+    /// Boxes and rules are drawn by hand.
+    pub const fn sketched(self) -> Self {
+        Self { sketch: true, ..self }
     }
 
     pub const fn voice(self, voice: TypeVoice) -> Self {
@@ -901,6 +992,7 @@ impl ThemeDraft {
                     let (tint, amount) = match (self.idiom.selection, self.accent_selection) {
                         (Selection::Marker, _) => (accent, if dark { 0.34 } else { 0.30 }),
                         (Selection::Rules | Selection::Cursor, _) => (ink, 0.0),
+                        (Selection::Brackets, _) => (accent, if dark { 0.10 } else { 0.07 }),
                         (_, true) => (accent, if dark { 0.18 } else { 0.12 }),
                         (_, false) => (ink, if dark { 0.11 } else { 0.075 }),
                     };
@@ -976,6 +1068,8 @@ impl ThemeDraft {
             button_radius: self.button_radius,
             lift: self.lift,
             tiled_panes: self.tiled_panes,
+            sketch: self.sketch,
+            tight: self.tight,
             type_voice: self.type_voice,
             idiom: self.idiom,
             material,
@@ -1020,5 +1114,4 @@ fn calibrate_status(base: StatusPalette, card: Color, panel: Color, _dark: bool)
 pub const RADII_SQUARE: Radii = Radii { xs: 0.0, sm: 0.0, md: 0.0, lg: 0.0, xl: 0.0 };
 pub const RADII_CRISP: Radii = Radii { xs: 1.0, sm: 2.0, md: 3.0, lg: 4.0, xl: 6.0 };
 pub const RADII_STUDIO: Radii = Radii { xs: 2.0, sm: 4.0, md: 6.0, lg: 9.0, xl: 12.0 };
-pub const RADII_SOFT: Radii = Radii { xs: 3.0, sm: 6.0, md: 9.0, lg: 13.0, xl: 16.0 };
 pub const RADII_LUSH: Radii = Radii { xs: 4.0, sm: 8.0, md: 12.0, lg: 16.0, xl: 20.0 };

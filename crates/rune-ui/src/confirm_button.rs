@@ -197,7 +197,7 @@ impl<S: 'static> ConfirmButton<S> {
         let mut button = button::dress(base, p, tone, radius, true)
             .focusable(true)
             .keyboard_focus_only()
-            .focus_ring(2.0, 0.0, k.c.border_focus);
+            .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2);
         if armed {
             button = button.description("Press again to confirm.");
         }

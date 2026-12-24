@@ -10,7 +10,7 @@ use crate::material::Texture;
 use crate::settings::ShellStyle;
 use crate::theme::directions::DirectionTheme;
 use crate::theme::spec::{
-    BadgeStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, MotionProfile, RADII_CRISP, RADII_LUSH,
+    BadgeStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, NavMark, MotionProfile, RADII_CRISP, RADII_LUSH,
     RADII_SQUARE, RADII_STUDIO, Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 use crate::theme::{Density, Radii};
@@ -62,7 +62,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(Family::Sans, 14.5, 23.0),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Text)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Ink)
@@ -461,7 +461,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 15.5, 25.0),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Text).leaders()
                 .selection(Selection::Rules)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Rule, LabelInk::Accent)
@@ -584,6 +584,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .ground(Texture::Checker, if dark { 0.16 } else { 0.14 })
         .sidebar_fade(0.55)
+        .tight()
         .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
 
         // Windows 95: grey control surfaces, white where you edit, raised for what you press
@@ -625,6 +626,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Square)
                 .header(HeaderStyle::TitleBar),
         )
+        .tight()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
         // Aero: sky and water behind glass. Gloss is kept for what you can press.
@@ -713,7 +715,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .build_of(SurfaceStyle::PixelStep, 2.0, RADII_SQUARE, false)
         .voice(PIXELS)
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Text)
                 .selection(Selection::Cursor)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Ink)
@@ -724,6 +726,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .ground(Texture::Lcd, if dark { 0.18 } else { 0.10 })
         .panel(Texture::Lcd, if dark { 0.16 } else { 0.08 })
         .sidebar_fade(1.0)
+        .tight()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
         // PICO-8: sixteen fixed colours and nothing mixed between them, a red caption bar, flat
@@ -761,7 +764,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .lift(0.5)
         .voice(PIXELS)
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Text)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Muted)
@@ -770,6 +773,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Square)
                 .header(HeaderStyle::TitleBar),
         )
+        .tight()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
         _ => d,

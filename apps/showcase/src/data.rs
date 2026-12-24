@@ -574,6 +574,13 @@ impl Run {
                 };
                 decay + wander + fault
             })
+            .enumerate()
+            // A finished run ends on the figure the table gives for it, exactly.
+            .map(|(i, v)| match (self.outcome, self.rmse) {
+                (Outcome::Finished, Some(rmse)) if i + 1 == n => rmse,
+                (Outcome::Finished, Some(rmse)) if i + 4 >= n => rmse + (v - floor) * 0.5,
+                _ => v,
+            })
             .collect()
     }
 }

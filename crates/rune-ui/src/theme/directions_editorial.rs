@@ -2,12 +2,12 @@
 
 use rune::tok::Family;
 
-use crate::fonts::{DIDONE, ET_BOOK, GARAMOND, MARKER, MINCHO, SCRIPT, SERIF, SYNE_FAMILY};
+use crate::fonts::{DIDONE, ET_BOOK, GARAMOND, MINCHO, SCRIPT, SERIF, SYNE_FAMILY};
 use crate::material::Texture;
 use crate::settings::ShellStyle;
 use crate::theme::directions::DirectionTheme;
 use crate::theme::spec::{
-    BadgeStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, MotionProfile, RADII_CRISP, RADII_SOFT,
+    BadgeStyle, ChartStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, NavMark, MotionProfile, RADII_CRISP,
     RADII_SQUARE, RADII_STUDIO, Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 use crate::theme::{Density, Radii};
@@ -63,7 +63,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.04),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().lead(Lead::Initial)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .badge(BadgeStyle::Plain)
@@ -96,7 +96,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.04),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().lead(Lead::Initial).nav(NavMark::Text)
                 .selection(Selection::Rules)
                 .tab(TabStyle::Plain)
                 .label(LabelStyle::Rule, LabelInk::Muted)
@@ -124,7 +124,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 16.0, 25.0),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().lead(Lead::Initial).nav(NavMark::Text)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Overline, LabelInk::Accent)
@@ -159,7 +159,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.12),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().chart(ChartStyle::RangeFrame).nav(NavMark::Text)
                 .selection(Selection::Rules)
                 .tab(TabStyle::Plain)
                 .label(LabelStyle::Plain, LabelInk::Ink)
@@ -190,7 +190,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.14),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().nav(NavMark::Text)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Plain, LabelInk::Muted)
@@ -229,10 +229,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.16),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().lead(Lead::Illuminated).nav(NavMark::Text)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
-                .label(LabelStyle::Plain, LabelInk::Accent)
+                .label(LabelStyle::Rubric, LabelInk::Accent)
                 .badge(BadgeStyle::Plain)
                 .divider(Divider::Double)
                 .marker(Marker::Diamond)
@@ -361,19 +361,23 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // A whiteboard by day, a chalkboard by night: a marker hand, hachure where you write,
         // and chrome that keeps its geometry.
         DirectionTheme::HandDrawnSketch => (if dark {
-            d.surfaces(0x18201c, 0x1b2420, 0x202a25, 0x27322d, 0x303c36).inks(0xecece4, 0xffd43b)
+            d.surfaces(0x18201c, 0x18201c, 0x1c2520, 0x1c2520, 0x222c27).inks(0xecece4, 0xffd43b)
         } else {
-            d.surfaces(0xecebe5, 0xf0efea, 0xffffff, 0xffffff, 0xffffff).inks(0x1e1e1e, 0x1864ab)
+            d.surfaces(0xf4f3ee, 0xf4f3ee, 0xfdfdfb, 0xfdfdfb, 0xffffff).inks(0x1e1e1e, 0x1864ab)
         })
-        .border_strong(if dark { 0xecece4 } else { 0x1e1e1e })
+        .borders(if dark { 0xecece4 } else { 0x1e1e1e }, if dark { 0x8d968f } else { 0x8a8a86 })
         .shadow(if dark { 0x0c100e } else { 0x1e1e1e })
-        .build_of(SurfaceStyle::PrintOutline, 1.5, RADII_SOFT, false)
+        .build_of(SurfaceStyle::PrintOutline, 1.5, RADII_SQUARE, false)
+        .lift(0.0)
+        .sketched()
+        // The hand is in the lines, not the letters: plain grotesque type, as a diagram is
+        // labelled. A handwriting face here would be the comic costume the direction avoids.
         .voice(
             TypeVoice::new()
-                .display(MARKER, 700.0, 0.0)
-                .display_scale(1.08)
+                .display(Family::Sans, 680.0, -0.3)
+                .display_scale(1.06)
                 .body(Family::Sans, 450.0, 620.0)
-                .label(MARKER, 650.0, 0.1)
+                .label(Family::Sans, 620.0, 0.1)
                 .reading(Family::Sans, 14.5, 23.0),
         )
         .idiom(
@@ -382,12 +386,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Plain, LabelInk::Ink)
                 .badge(BadgeStyle::Outline)
-                .divider(Divider::Dashed)
                 .marker(Marker::Ring),
         )
-        .ground(Texture::Dots, if dark { 0.22 } else { 0.26 })
-        .field(Texture::Hatch, if dark { 0.14 } else { 0.12 })
-        .sidebar_fade(0.6)
+        .ground(Texture::Dots, if dark { 0.16 } else { 0.18 })
+        .field(Texture::Hatch, if dark { 0.10 } else { 0.08 })
+        .sidebar_fade(1.0)
         .feel(MotionProfile::Lively, ShellStyle::FloatingPanel, Density::Standard),
 
         _ => d,

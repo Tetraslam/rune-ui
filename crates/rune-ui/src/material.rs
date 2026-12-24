@@ -59,6 +59,15 @@ pub enum Texture {
     DotRule,
     /// A dashed rule, likewise.
     DashRule,
+    /// A pen line drawn twice by hand along the top of the tile: lay it on an element six
+    /// points tall. The two passes wander apart and cross, as a marker's do.
+    Scribble,
+    /// [`Self::Scribble`] by another hand, so two parallel edges do not wobble in step.
+    ScribbleAlt,
+    /// [`Self::Scribble`] turned upright, down the tile's leading edge.
+    ScribbleV,
+    /// [`Self::ScribbleAlt`] turned upright.
+    ScribbleVAlt,
 }
 
 impl Texture {
@@ -76,6 +85,7 @@ impl Texture {
             Self::Laid => 48.0,
             Self::Linen => 64.0,
             Self::Grain | Self::Stipple => 96.0,
+            Self::Scribble | Self::ScribbleAlt | Self::ScribbleV | Self::ScribbleVAlt => 192.0,
             Self::Dither | Self::Terrazzo => 128.0,
             Self::Fiber | Self::Brushed => 160.0,
             Self::Blotch | Self::Woodgrain => 256.0,
@@ -86,6 +96,24 @@ impl Texture {
     const fn pixel_exact(self) -> bool {
         matches!(self, Self::Checker | Self::Pinstripe | Self::Scanline | Self::Lcd | Self::Dither)
     }
+}
+
+/// The band a scribbled line is drawn in, across its run.
+pub const SCRIBBLE_BAND: f32 = 6.0;
+
+/// Two passes of a pen along `along`, each wandering a point or so about the band's middle on
+/// its own slow noise, pressed a little harder in places. `across` is the distance into the band.
+fn scribble(along: f32, across: f32, tile: f32, seed: i32, aa: f32) -> f32 {
+    if across > SCRIBBLE_BAND {
+        return 0.0;
+    }
+    let mid = SCRIBBLE_BAND / 2.0;
+    let pass = |seed: i32, reach: f32, weight: f32| {
+        let wander = (fbm(along, 0.0, tile, 3, seed) - 0.5) * 2.0 * reach;
+        let press = 0.75 + 0.5 * fbm(along + 40.0, 0.0, tile, 6, seed + 1);
+        edge(weight * press * 0.5 - (across - mid - wander).abs(), aa)
+    };
+    pass(seed, 1.3, 1.25).max(0.8 * pass(seed + 7, 1.6, 0.9))
 }
 
 fn hash2(x: i32, y: i32) -> f32 {
@@ -244,6 +272,10 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
             let pores = 0.25 * hash2(px.div_euclid(5), py);
             (rings * 0.8 + pores).min(1.0)
         }
+        Texture::Scribble => scribble(x, y, tile, 3, aa),
+        Texture::ScribbleAlt => scribble(x, y, tile, 11, aa),
+        Texture::ScribbleV => scribble(y, x, tile, 5, aa),
+        Texture::ScribbleVAlt => scribble(y, x, tile, 17, aa),
         Texture::DotRule => edge(0.75 - (x.rem_euclid(4.0) - 1.0).abs(), aa),
         Texture::DashRule => edge(1.75 - (x.rem_euclid(6.0) - 2.0).abs(), aa),
         Texture::Hazard => edge(tile * R2 * 0.25 - (((x + y) * R2).rem_euclid(tile * R2) - tile * R2 * 0.5).abs(), aa),
@@ -389,7 +421,11 @@ pub fn printed(el: El, print: Print, hair: f32, radius: f32) -> El {
 mod tests {
     use super::*;
 
-    const ALL: [Texture; 21] = [
+    const ALL: [Texture; 25] = [
+        Texture::Scribble,
+        Texture::ScribbleAlt,
+        Texture::ScribbleV,
+        Texture::ScribbleVAlt,
         Texture::DotRule,
         Texture::DashRule,
         Texture::Grain,
