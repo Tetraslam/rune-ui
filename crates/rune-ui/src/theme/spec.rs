@@ -656,6 +656,8 @@ pub struct ThemeSpec {
     pub sketch: bool,
     /// Rows stand close, as a terminal's lines or a 1995 list's do: no modern air.
     pub tight: bool,
+    /// Forms are ruled sections on the open page, not boxes.
+    pub open_forms: bool,
     pub type_voice: TypeVoice,
     pub idiom: Idiom,
     pub material: Material,
@@ -708,6 +710,8 @@ pub struct ThemeDraft {
     pub tiled_panes: bool,
     pub sketch: bool,
     pub tight: bool,
+    /// Forms are ruled sections on the open page, not boxes.
+    pub open_forms: bool,
     pub type_voice: TypeVoice,
     pub idiom: Idiom,
     /// `(texture, strength)` printed on the window ground, on panels, and on input surfaces.
@@ -760,6 +764,7 @@ impl ThemeDraft {
             tiled_panes: false,
             sketch: false,
             tight: false,
+            open_forms: false,
             type_voice: TypeVoice::new(),
             idiom: Idiom::new(),
             ground: (Texture::None, 0.0),
@@ -845,6 +850,11 @@ impl ThemeDraft {
     /// Split panes stand apart as separate tiles.
     pub const fn tiled(self) -> Self {
         Self { tiled_panes: true, ..self }
+    }
+
+    /// Forms are ruled off on the open page: no card is drawn round a group of settings.
+    pub const fn open_forms(self) -> Self {
+        Self { open_forms: true, ..self }
     }
 
     /// Rows stand close together.
@@ -1070,6 +1080,7 @@ impl ThemeDraft {
             tiled_panes: self.tiled_panes,
             sketch: self.sketch,
             tight: self.tight,
+            open_forms: self.open_forms,
             type_voice: self.type_voice,
             idiom: self.idiom,
             material,

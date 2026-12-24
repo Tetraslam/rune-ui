@@ -229,7 +229,7 @@ impl Default for App {
             threads: data::threads(),
             split: Split::default(),
             list: ListState::new(),
-            reader: SplitState::new(520.0, 380.0, 680.0),
+            reader: SplitState::new(500.0, 380.0, 680.0),
             search: SearchBarState::new(),
             reply_open: false,
             composer: ComposerState::new(""),
@@ -246,7 +246,7 @@ impl Default for App {
 }
 
 /// The sidebar's width: enough for the longest direction name, no more.
-pub const SIDEBAR_W: f32 = 248.0;
+pub const SIDEBAR_W: f32 = 216.0;
 
 impl App {
     pub fn go(&mut self, view: View) {

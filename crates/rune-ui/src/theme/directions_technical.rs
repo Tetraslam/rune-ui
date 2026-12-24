@@ -106,6 +106,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .header(HeaderStyle::Markdown),
         )
         .tight()
+        .open_forms()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
         // Ghostty: the interface is made of terminal cells. A real window on a desk, an ANSI
@@ -325,6 +326,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .panel(Texture::Grain, 0.06)
         .field(Texture::Dither, 0.10)
         .tight()
+        .open_forms()
         .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
 
         // Müller-Brockmann: a flat white field, one grotesque in two weights, shared axes, and
@@ -352,6 +354,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Square)
                 .header(HeaderStyle::Overline),
         )
+        .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),
 
         // Vignelli's sign bands: black bands with white lettering, and colour reserved for
@@ -397,6 +400,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .divider(Divider::Thick)
                 .header(HeaderStyle::Band),
         )
+        .open_forms()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Standard),
 
         // Tiles: a pale ground, white tiles on generous corners, each a self-contained idea.

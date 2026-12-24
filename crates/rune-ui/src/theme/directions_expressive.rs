@@ -70,6 +70,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .divider(Divider::Thick)
                 .marker(Marker::Square),
         )
+        .open_forms()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Roomy),
 
         // Persona 5: a red ground, black shapes, white for what you read and what you choose.
@@ -216,6 +217,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .ground(Texture::Grain, 0.12)
         .panel(Texture::Grain, 0.07)
+        .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),
 
         // Memphis: a stable silhouette in laminate colours, with the dense pattern confined to
@@ -301,6 +303,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .ground(Texture::Stipple, if dark { 0.34 } else { 0.14 })
         .sidebar_fade(0.5)
+        .open_forms()
         .feel(MotionProfile::Lively, ShellStyle::FloatingPanel, Density::Standard),
 
         // Dark and grainy, with an ordered-dither field on the one surface that takes
@@ -392,6 +395,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .idiom(Idiom::new().tab(TabStyle::Underline).badge(BadgeStyle::Outline))
         .ground(Texture::Blotch, if dark { 0.55 } else { 0.42 })
         .sidebar_fade(0.85)
+        .open_forms()
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Standard),
 
         // Sky and stone: an open ground, slabs of pale marble, inscriptional capitals over a
@@ -473,6 +477,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .ground(Texture::Linen, if dark { 0.14 } else { 0.16 })
         .panel(Texture::Grain, 0.04)
         .sidebar_fade(0.5)
+        .open_forms()
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Roomy),
 
         // Morning on a working farm: sage linen, leaf green for what grows, the sun as the

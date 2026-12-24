@@ -390,6 +390,19 @@ impl SettingsCard {
     pub fn build(self, p: Paint) -> El {
         let radius = p.m.radii.lg;
         let last = self.rows.len().saturating_sub(1);
+        if p.spec.open_forms {
+            // Ruled off on the open page: a firm rule above the group, hairlines between its
+            // rows, and the paper itself for a ground.
+            let hair = p.hair.max(0.5);
+            let mut group = col().key(self.key).border_sides([p.spec.border_width.max(1.0), 0.0, hair, 0.0], p.spec.border_strong);
+            for (index, row) in self.rows.into_iter().enumerate() {
+                if index > 0 {
+                    group = group.child(card_divider(p, format!("sep{index}")));
+                }
+                group = group.child(row);
+            }
+            return group;
+        }
         let mut card = surface::apply(col().key(self.key), p, SurfaceLevel::Card, radius);
         for (index, row) in self.rows.into_iter().enumerate() {
             if index > 0 {

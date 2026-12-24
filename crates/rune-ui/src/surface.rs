@@ -170,6 +170,19 @@ pub fn bevel(el: El, p: Paint, raised: bool) -> El {
         .box_shadow(edge(-1.0, outer_br))
 }
 
+/// How a scrolling page meets its edges. Where the direction is print or glass, copy dissolves
+/// over a short distance, never deep enough to grey a whole readable line; where it is made of
+/// pixels, bevels or hard shadows, or cuts, it is simply clipped, as those screens clip.
+pub fn edge_fade(p: Paint) -> rune::ScrollFade {
+    use crate::theme::MotionProfile;
+    let hard = p.spec.motion == MotionProfile::Instant
+        || matches!(p.spec.surface_style, SurfaceStyle::PixelStep | SurfaceStyle::BevelClassic | SurfaceStyle::HardOffset);
+    if hard {
+        return rune::ScrollFade::strength(0.0);
+    }
+    rune::ScrollFade::strength(10.0).linear().with_end(rune::ScrollFade::strength(14.0).linear())
+}
+
 pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Color) -> El {
     let (top, bottom) = level.rim_over(p, over_page(p, fill));
     let style = p.spec.surface_style;

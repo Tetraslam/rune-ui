@@ -377,7 +377,16 @@ impl ListRow {
         r = r
             .child(mark)
             .child(
-                row().w(lead_w).pr(12.0).shrink().child(text(self.primary).font(primary_font).color(primary_color).truncate()),
+                // How many messages a thread holds is said beside who it is with, where it cannot
+                // be taken for a count of files.
+                row()
+                    .w(lead_w)
+                    .pr(12.0)
+                    .gap(6.0)
+                    .items_baseline()
+                    .shrink()
+                    .child(text(self.primary).font(primary_font).color(primary_color).truncate().shrink().min_w(0.0))
+                    .children(self.count.filter(|&n| n > 1).map(|n| text(n.to_string()).key("row-count").font(p.tabular(p.meta())).color(faint).nowrap())),
             )
             .child(mid);
 
@@ -392,9 +401,6 @@ impl ListRow {
         }
         if self.attachment {
             meta = meta.child(icon(&icons::PAPERCLIP, 13.0).key("row-file").color(faint).a11y_hidden());
-        }
-        if let Some(n) = self.count.filter(|&n| n > 1) {
-            meta = meta.child(text(n.to_string()).key("row-count").font(p.tabular(p.meta())).color(faint).nowrap());
         }
         r = r.child(meta);
         if let Some(trail) = self.trailing {

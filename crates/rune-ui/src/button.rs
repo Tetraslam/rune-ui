@@ -235,6 +235,25 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
 
     if bevelled {
         el = crate::surface::bevel(el, p, true);
+        if live {
+            // Held, the bevel reverses: shadow along the top and left, light along the foot.
+            let edge = |key: &'static str, sides: [f32; 4], lit: Color| {
+                rune::el()
+                    .key(key)
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .border_sides(sides, Color::TRANSPARENT)
+                    .group_press()
+                    .press_border(lit)
+                    .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+                    .a11y_hidden()
+            };
+            el = el
+                .press_group()
+                .child(edge("held-shade", [2.0, 0.0, 0.0, 2.0], p.spec.bevel_dark))
+                .child(edge("held-light", [0.0, 2.0, 2.0, 0.0], p.spec.bevel_light));
+        }
         if tone == ButtonTone::Primary {
             // The default button: one more black line round the bevel.
             el = el.box_shadow(Shadow { spread: 1.0, color: p.spec.border_strong, ..Shadow::default() });
@@ -245,8 +264,27 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
 
     match style {
         SurfaceStyle::HardOffset | SurfaceStyle::PixelStep if solid => {
-            let d = if style == SurfaceStyle::HardOffset { 2.5 } else { 2.0 } * p.spec.lift;
-            el = el.box_shadow(Shadow { x: d, y: d, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
+            let d = crate::motion::hard_sink(p);
+            if live {
+                // The shadow is two strips of its own, so that a press can take it away: the
+                // face travels the shadow's depth and lands where the shadow was.
+                let strip = |key: &'static str| {
+                    rune::el()
+                        .key(key)
+                        .fill(p.spec.shadow_color)
+                        .group_press()
+                        .press_fill(Color::TRANSPARENT)
+                        .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+                        .a11y_hidden()
+                };
+                let r = p.round(radius);
+                el = el
+                    .press_group()
+                    .child(strip("shadow-side").pin(None, Some(d), Some(-d), Some(-d)).w(d).corners([0.0, r, r, 0.0]))
+                    .child(strip("shadow-foot").pin(Some(d), None, Some(0.0), Some(-d)).h(d).corners([0.0, 0.0, 0.0, r]));
+            } else {
+                el = el.box_shadow(Shadow { x: d, y: d, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
+            }
         }
         SurfaceStyle::BevelClassic | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {}
         SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => {}

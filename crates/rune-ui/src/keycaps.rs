@@ -210,7 +210,26 @@ pub fn keycap(p: Paint, key: impl Into<String>, label: &str, size: KeySize, down
     cap(p, key.into(), label, size, down, false)
 }
 
+/// Whether this direction's keys are flat legends, not sculpted caps: print, pixels, bevels,
+/// drawings and plain text have no moulded plastic in them.
+fn flat(p: Paint) -> bool {
+    use crate::surface::KeyLook;
+    !matches!(KeyLook::of(p), KeyLook::Cap | KeyLook::Gel)
+}
+
 fn cap(p: Paint, key: String, label: &str, size: KeySize, down: bool, rolls: bool) -> El {
+    if flat(p) {
+        // The same legend the direction sets beside a command, at this key's height. Held, it
+        // sits a point lower; there is no skirt to sink into.
+        let h = (size.height() - 6.0).max(16.0);
+        return col()
+            .key(key)
+            .label(label.to_owned())
+            .h(size.height())
+            .center()
+            .pt(if down { 1.0 } else { 0.0 })
+            .child(crate::surface::mini_caps(p, "flat", &[label], h));
+    }
     let k = p.k;
     let m = Material::new(k);
     let pressed = if down { 1.0 } else { 0.0 };
@@ -264,6 +283,10 @@ fn cap(p: Paint, key: String, label: &str, size: KeySize, down: bool, rolls: boo
 /// The recess's paint on any row: a well lit from above, its top lip in shadow and its bottom
 /// lip catching the light. A recorder's field is one long well.
 pub fn well(p: Paint, el: El, radius: f32) -> El {
+    if flat(p) {
+        // Flat legends lie on the page: no recess is cut for them.
+        return p.corner(el, radius);
+    }
     let k = p.k;
     let c = &k.c;
     let (top, bottom, lip_top, lip_bottom, depth) = if k.dark {

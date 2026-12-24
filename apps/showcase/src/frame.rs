@@ -26,8 +26,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Settings is a page with a title. The working views lead with their own toolbar, and keep
     // a header only where the direction's header is a structure of its own.
     let shell = if settings { shell.header(true) } else { shell.header_idiomatic() };
+    let line = status(s);
+    // A window with nothing to count has no status line at all.
+    let shell = if line.is_empty() { shell } else { shell.status(line) };
     let window = shell
-        .status(status(s))
         .head(switcher(s, p))
         .head(compose(p))
         .nav(nav(s, p))

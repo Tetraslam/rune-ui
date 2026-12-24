@@ -1,6 +1,6 @@
 //! Correspondence: a list of threads beside the one being read, with the reply at its foot.
 
-use rune::{El, ScrollFade, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_ui::{
     AttachmentChip, Button, ButtonSize, ButtonTone, Composer, KeyHintBar, ListRow, ListSectionHeader, Paint, Prose, SearchBar,
     SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, ornament, surface, tabs,
@@ -187,7 +187,7 @@ fn reader(s: &App, p: Paint) -> El {
             page.key("reader-scroll")
                 .scroll(ScrollSpec::default())
                 // Prose dissolves under the head and above the reply; it is never cut mid-line.
-                .scroll_fade(ScrollFade::strength(20.0).linear().with_end(ScrollFade::strength(36.0).linear())),
+                .scroll_fade(surface::edge_fade(p)),
             p,
         ).grow(1.0).min_h(0.0))
         .child(reply(s, t, &people, p))

@@ -239,7 +239,13 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     k.c.layer_01 = spec.bg_card;
     k.c.layer_02 = spec.bg_control;
     k.c.layer_03 = mix_srgb(spec.bg_control, spec.ink, 0.06);
-    k.c.layer_04 = mix_srgb(spec.bg_control, spec.ink, 0.12);
+    // The off track of a switch is drawn in this layer. It has to be seen as a track against
+    // the card it sits on in every direction, so it goes toward the ink until it is.
+    k.c.layer_04 = [0.12, 0.18, 0.24, 0.30, 0.38]
+        .into_iter()
+        .map(|t| mix_srgb(spec.bg_control, spec.ink, t))
+        .find(|&c| crate::color::wcag(c, spec.bg_card) >= 1.55)
+        .unwrap_or_else(|| mix_srgb(spec.bg_control, spec.ink, 0.38));
     k.c.bg_button_neutral = spec.bg_control;
     k.c.bg_contrast = spec.primary_fill;
     k.c.bg_inverse = spec.primary_fill;

@@ -1,6 +1,6 @@
 //! Training runs: a table of figures beside the report on the one selected.
 
-use rune::{Color, El, ScrollFade, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 use rune_ui::{
     Button, ButtonSize, ButtonTone, CopyButton, LineChart, Paint, Series, SplitPane, TabBar, TabItem, Toast, list,
     ornament, sparkline_about, surface, tabs,
@@ -86,8 +86,10 @@ fn head(s: &App, p: Paint) -> El {
         .child(row().w(COL_RUN).child(label("Run")))
         .child(row().grow(1.0).shrink().min_w(0.0).child(label("What changed")))
         // Each header sits over its own column and is short enough for the widest face.
-        .child(row().w(COL_FIG + COL_DELTA).pl(8.0).justify_end().child(label("RMSE, cm")))
-        .child(row().w(COL_CURVE + CURVE_GAP).pl(CURVE_GAP).child(label("Gap")));
+        // Every figure under its own heading: the error, how far it moved, and its history.
+        .child(row().w(COL_FIG).justify_end().child(label("RMSE")))
+        .child(row().w(COL_DELTA).justify_end().child(label("\u{394} base")))
+        .child(row().w(COL_CURVE + CURVE_GAP).justify_end().child(label("Trend")));
     if !s.report.open {
         head = head.child(row().w(COL_WHEN).justify_end().child(label("Started")));
     }
@@ -134,7 +136,8 @@ fn run_row(s: &App, p: Paint, index: usize) -> El {
 
     let figures = match outcome {
         Outcome::Running { step } => row().w(COL_FIG + COL_DELTA).justify_end().child(
-            text(format!("{:.0}%", 100.0 * step as f32 / run.steps as f32)).font(figure).color(muted).nowrap(),
+            // Not a measurement: where the run has got to, said as that.
+            text(format!("at {:.0}%", 100.0 * step as f32 / run.steps as f32)).font(p.row_title()).color(muted).nowrap(),
         ),
         Outcome::Diverged { .. } => row()
             .w(COL_FIG + COL_DELTA)
@@ -221,7 +224,7 @@ fn report(s: &App, p: Paint) -> El {
         .child(surface::well(
             page.key("report-scroll")
                 .scroll(ScrollSpec::default())
-                .scroll_fade(ScrollFade::strength(20.0).linear().with_end(ScrollFade::strength(36.0).linear())),
+                .scroll_fade(surface::edge_fade(p)),
             p,
         ).grow(1.0).min_h(0.0))
 }
@@ -255,7 +258,8 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
                 .gap(12.0)
                 .items_start()
                 .child(
-                    text(p.format_title(run.id))
+                    // An identifier is case-sensitive: it is set as written, whatever the display face does.
+                    text(run.id)
                         .key("run-title")
                         .role("heading")
                         .level(1)
@@ -275,12 +279,20 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
 
 /// The run in three figures, each over what it is.
 fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
+    let supporting = {
+        let mut f = p.tabular(p.display());
+        f.size = (f.size * 0.64).round();
+        f.line_height = (f.line_height * 0.64).round();
+        f
+    };
+    // The first figure is the finding; the others support it and are set smaller.
     let figure = |key: &str, value: String, unit: &str, caption: String, ink: Color| {
-        let mut value_row = row().gap(4.0).items_baseline().child(text(value).font(p.tabular(p.display())).color(ink).nowrap());
+        let lead = matches!(key, "f-delta" | "f-progress" | "f-state");
+        let mut value_row = row().gap(4.0).items_baseline().child(text(value).font(if lead { p.tabular(p.display()) } else { supporting }).color(ink).nowrap());
         if !unit.is_empty() {
             value_row = value_row.child(text(unit.to_owned()).font(p.description()).color(p.muted()).nowrap());
         }
-        col().key(key.to_owned()).grow(1.0).min_w(0.0).gap(2.0).child(value_row).child(text(caption).font(p.meta()).color(p.faint()).truncate())
+        col().key(key.to_owned()).grow(1.0).min_w(0.0).gap(2.0).justify_end().child(value_row).child(text(caption).font(p.meta()).color(p.faint()).truncate())
     };
     let cells = match outcome {
         Outcome::Running { step } => [
@@ -294,9 +306,13 @@ fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
             figure("f-last", "8.6".to_owned(), "cm", "last good validation".to_owned(), p.text()),
         ],
         Outcome::Finished => [
-            figure("f-rmse", run.rmse.map_or_else(|| "–".to_owned(), |r| format!("{r:.1}")), "cm", "72-hour RMSE".to_owned(), p.text()),
             figure("f-delta", signed(run.delta()), if run.delta().is_some() { "cm" } else { "" }, format!("against {BASELINE}"), p.text()),
-            figure("f-steps", thousands(run.steps), "", "steps".to_owned(), p.text()),
+            figure("f-rmse", run.rmse.map_or_else(|| "–".to_owned(), |r| format!("{r:.1}")), "cm", "72-hour RMSE".to_owned(), p.text()),
+            // Where the change is: the station group that moved furthest.
+            match data::station_groups(run).and_then(|g| g[..2].iter().copied().max_by(|a, b| (a.3 - a.2).abs().total_cmp(&(b.3 - b.2).abs()))) {
+                Some((name, _, base, this)) => figure("f-where", signed(Some(this - base)), "cm", format!("at {} gauges", name.to_lowercase()), p.text()),
+                None => figure("f-steps", thousands(run.steps), "", "steps".to_owned(), p.text()),
+            },
         ],
     };
     row()
@@ -350,9 +366,9 @@ fn group_table(p: Paint, run: &Run, groups: &[(&'static str, u32, f32, f32); 3])
             .center_y()
             .child(row().grow(1.0).min_w(0.0).child(head("Group")))
             .child(cell(60.0, head("Gauges")))
-            .child(cell(72.0, head(BASELINE)))
-            .child(cell(72.0, head("This run")))
-            .child(cell(60.0, head("Change"))),
+            .child(cell(72.0, head("Base")))
+            .child(cell(72.0, head("Run")))
+            .child(cell(60.0, head("\u{394}"))),
     );
     for (i, (name, gauges, base, this)) in groups.iter().enumerate() {
         let total = i == groups.len() - 1;

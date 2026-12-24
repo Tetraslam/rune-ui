@@ -687,7 +687,7 @@ fn pane_body(p: Paint, key: &str, content: El, rule: Option<Live<f32>>) -> El {
         // Panes swap; they never dissolve into each other.
         .transition(Transition::none())
         .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(ScrollFade::strength(top).linear().with_end(ScrollFade::strength(bottom).linear()))
+        .scroll_fade(if crate::surface::edge_fade(p) == ScrollFade::strength(0.0) { ScrollFade::strength(0.0) } else { ScrollFade::strength(top).linear().with_end(ScrollFade::strength(bottom.min(16.0)).linear()) })
         // A row brought into view stops clear of the fade under the header.
         .scroll_margin(top)
         .child(column(p, "inset").px(p.m.card_edge()).pt(REST_TOP).pb(bottom).child(content));

@@ -103,6 +103,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .badge(BadgeStyle::Plain)
                 .header(HeaderStyle::Masthead),
         )
+        .open_forms()
         .feel(MotionProfile::Studio, ShellStyle::FlushHairline, Density::Roomy),
 
         // A magazine: a hard grid, heavy serif headlines, condensed kickers in one section colour.
@@ -133,6 +134,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Square)
                 .header(HeaderStyle::Overline),
         )
+        .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),
 
         // Tufte: ET Book on its own near-white, rules instead of boxes, nothing that is not data.
@@ -165,6 +167,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(LabelStyle::Plain, LabelInk::Ink)
                 .badge(BadgeStyle::Plain),
         )
+        .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Compact),
 
         // A museum record: laid paper, a serif object title, catalogue facts in ruled field labels.
@@ -200,6 +203,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .accent_selection()
         .ground(Texture::Linen, if dark { 0.10 } else { 0.07 })
         .panel(Texture::Laid, if dark { 0.05 } else { 0.045 })
+        .open_forms()
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 
         // Vellum, iron-gall ink, rubrication for what begins something, gold leaf for the frame.
@@ -241,6 +245,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .accent_selection()
         .ground(Texture::Fiber, if dark { 0.12 } else { 0.09 })
         .panel(Texture::Grain, 0.06)
+        .open_forms()
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Roomy),
 
         // A woodblock print: flat pigment planes, a sumi key line, a bokashi across the sky, and

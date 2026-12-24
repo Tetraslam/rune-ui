@@ -21,20 +21,20 @@ use crate::theme::{MotionProfile, Paint, Selection, SurfaceStyle};
 pub fn ring(p: Paint) -> (f32, f32, Color) {
     let s = p.spec;
     match s.surface_style {
-        SurfaceStyle::StudioLit | SurfaceStyle::SoftBloom => (2.0, 1.0, s.focus),
+        SurfaceStyle::StudioLit | SurfaceStyle::SoftBloom => (2.0, 2.0, s.focus),
         // A soft halo the width of the gel's own glow.
         SurfaceStyle::AquaGloss => (3.0, 0.0, s.focus.alpha(0.78)),
         // A second black frame, standing clear of the first.
         // (On a dark ground the black frame cannot be seen, so the second one is the ink's.)
         SurfaceStyle::HardOffset => {
             let seen = crate::color::wcag(s.border_strong, s.bg_panel) >= 2.4;
-            (2.0, 2.0, if seen { s.border_strong } else { s.ink })
+            (2.0, 3.0, if seen { s.border_strong } else { s.ink })
         }
         // The inner focus rectangle of a 1995 push button.
         SurfaceStyle::BevelClassic => (1.0, -4.0, s.ink),
-        SurfaceStyle::PixelStep => (2.0, 2.0, s.ink),
-        SurfaceStyle::TechnicalHairline => (1.0, 2.0, s.focus),
-        SurfaceStyle::PrintOutline => (1.5, 1.5, s.focus),
+        SurfaceStyle::PixelStep => (2.0, 3.0, s.ink),
+        SurfaceStyle::TechnicalHairline => (1.0, 3.0, s.focus),
+        SurfaceStyle::PrintOutline => (1.5, 2.5, s.focus),
     }
 }
 
@@ -96,58 +96,65 @@ pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
     }
     let s = p.spec;
     let (arrive, leave) = hover_curves(p);
-    let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().a11y_hidden();
+    // Hover is never the selection again at half strength: it is a mark of its own, and it
+    // stands a point clear of its neighbours so a hovered row never joins a selected one.
+    let under = |key: &str| el().key(key.to_owned()).pin(Some(0.0), Some(CLEAR), Some(0.0), Some(CLEAR)).a11y_hidden();
     let lit = |shape: El, strength: f32| shape.group_opacity(0.0, strength).group_motion(arrive, leave);
-    let hair = p.hair.max(0.5);
+    let tint = s.ink.alpha(if p.dark() { 0.07 } else { 0.045 });
+    // A locator in the margin: a short upright stroke at the row's leading edge.
+    let tick = |color: Color, w: f32| el().key("hover-tick").pin(Some(0.0), Some(6.0), None, Some(6.0)).w(w).fill(color).a11y_hidden();
     // The group's own track carries the curve; the shapes follow it.
     let row = p.corner(row, radius).hover_motion(arrive, leave);
     match s.idiom.selection {
-        // A wash arrives as a lighter wash.
+        // Selection is a wash of the accent; hover is the paper going a shade toward the ink.
         Selection::Wash => row.child(lit(p.corner(under("hover-wash"), radius).fill(p.k.c.hover), 1.0)),
-        // A solid block is announced by its own outline: the copy keeps its ink until you choose.
-        Selection::Invert => {
-            row.child(lit(under("hover-frame").border(s.border_width.max(1.0), s.select_fill), 1.0))
-        }
-        Selection::Bar => row
-            .child(lit(under("hover-wash").fill(s.select_fill), 0.6))
-            .child(lit(el().key("hover-bar").absolute(0.0, 0.0).w(3.0).h_full().fill(s.accent).a11y_hidden(), 0.35)),
-        // The key line, not yet inked in: dashed.
+        // Selection reverses the row; hover only points at it from the margin.
+        Selection::Invert => row.child(lit(tick(s.ink, s.border_width.max(2.0)), 1.0)),
+        // Selection owns the bar; hover is the neutral tint alone.
+        Selection::Bar => row.child(lit(under("hover-wash").fill(tint), 1.0)),
+        // Selection is the key line; hover is a flat tint inside where the line would be.
         Selection::Outline => {
-            let bw = s.border_width.max(1.0);
-            row.child(lit(p.corner(under("hover-outline"), radius).border(bw, s.border_strong).border_dash(4.0 * bw, 3.0 * bw), 1.0))
+            let inset = s.border_width.max(1.0) + 1.0;
+            row.child(lit(p.corner(el().key("hover-tint").pin(Some(inset), Some(inset), Some(inset), Some(inset)).a11y_hidden(), (radius - inset).max(0.0)).fill(tint), 1.6))
         }
         Selection::Slab => row.child(lit(under("hover-slab").fill(s.shadow_color).slant(ornament::LEAN), 0.16)),
-        Selection::Rules => row.child(lit(under("hover-rules").border_sides([hair, 0.0, hair, 0.0], s.border), 1.0)),
+        // Selection is ruled off; hover is the paper shifting between where the rules would be.
+        Selection::Rules => row.child(lit(under("hover-shift").fill(tint), 1.0)),
         // The cursor, hollow: where it would land.
         Selection::Cursor => row.child(lit(
             el().key("hover-cursor").absolute(2.0, 0.0).h_full().center().a11y_hidden().child(ornament::pointer(s.ink)),
             0.4,
         )),
+        // Selection is a stroke of the marker across the row; hover is a short underline of it.
         Selection::Marker => row.child(lit(
             el().key("hover-stroke")
-                .absolute(2.0, 0.0)
-                .w_full()
-                .h_full()
-                .py(4.0)
-                .pr(4.0)
-                .a11y_hidden()
-                .child(el().w_full().h_full().radius(3.0).fill(s.select_fill).rotate(ornament::TILT)),
-            0.4,
+                .pin(Some(10.0), None, None, Some(4.0))
+                .w(44.0)
+                .h(3.0)
+                .radius(1.5)
+                .fill(s.accent)
+                .rotate(ornament::TILT)
+                .a11y_hidden(),
+            0.7,
         )),
-        // The reticle closing in: the two leading corners only.
+        // The reticle closing in: the two leading corners only, inside the row.
         Selection::Brackets => {
             let w = s.border_width.max(1.0);
-            row.child(lit(el().key("hover-tl").pin(Some(0.0), Some(0.0), None, None).size(7.0, 7.0).border_sides([w, 0.0, 0.0, w], s.border_strong).a11y_hidden(), 1.0))
-                .child(lit(el().key("hover-bl").pin(Some(0.0), None, None, Some(0.0)).size(7.0, 7.0).border_sides([0.0, 0.0, w, w], s.border_strong).a11y_hidden(), 1.0))
+            row.child(lit(el().key("hover-tl").pin(Some(3.0), Some(3.0), None, None).size(6.0, 6.0).border_sides([w, 0.0, 0.0, w], s.ink).a11y_hidden(), 0.7))
+                .child(lit(el().key("hover-bl").pin(Some(3.0), None, None, Some(3.0)).size(6.0, 6.0).border_sides([0.0, 0.0, w, w], s.ink).a11y_hidden(), 0.7))
         }
-        Selection::Gloss => row.child(lit(
-            p.corner(under("hover-gel"), radius)
-                .fill(s.select_fill)
-                .gradient(crate::color::mix_srgb(s.select_fill, Color::WHITE, 0.5), s.select_fill),
-            0.16,
-        )),
+        // Selection is a lit gel; hover is a catchlight along the top edge of clear glass.
+        Selection::Gloss => row
+            .child(lit(p.corner(under("hover-glass"), radius).fill(Color::WHITE.alpha(if p.dark() { 0.05 } else { 0.30 })), 1.0))
+            .child(lit(
+                el().key("hover-glint").pin(Some(radius.max(4.0)), Some(CLEAR), Some(radius.max(4.0)), None).h(1.0).fill(Color::WHITE.alpha(if p.dark() { 0.35 } else { 0.9 })).a11y_hidden(),
+                1.0,
+            )),
     }
 }
+
+/// How far a hover mark stands clear of the row above and below.
+const CLEAR: f32 = 1.0;
 
 /// Gives a pressable control `el` the direction's hover and press over its own fill: an ink
 /// overlay in studio directions, a change of line in drawn ones, a change of light in glossy
@@ -158,13 +165,22 @@ pub fn control(el: El, p: Paint, hover: Color, pressed: Color) -> El {
     let el = match s.surface_style {
         // 1995: a button does not know the pointer is there until it is pressed.
         SurfaceStyle::BevelClassic => return el,
-        SurfaceStyle::PixelStep => el.hover(hover).press(pressed),
+        SurfaceStyle::PixelStep => return invert(el.hover(hover), p),
         SurfaceStyle::AquaGloss | SurfaceStyle::SoftBloom => el.hover_brightness(1.06).press_brightness(0.93),
-        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => el.hover(hover).hover_border(s.ink).press(pressed),
+        // Print and instruments have two states of ink: held, the control reverses.
+        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => {
+            return invert(el.hover(hover).hover_border(s.ink).hover_motion(arrive, leave), p);
+        }
         SurfaceStyle::HardOffset => el.hover(hover).press(pressed),
         SurfaceStyle::StudioLit => el.hover(hover).press(pressed),
     };
     el.hover_motion(arrive, leave)
+}
+
+/// A held control reverses, ink for paper, in the frame it is pressed.
+fn invert(el: El, p: Paint) -> El {
+    let s = p.spec;
+    el.press_fill(s.ink).press_color(s.bg_panel).press_border(s.ink).press_motion(Anim::INSTANT, Anim::INSTANT)
 }
 
 #[cfg(test)]

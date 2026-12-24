@@ -70,7 +70,7 @@ pub fn tactile_press(el: El, p: Paint) -> El {
     // Hard-edged directions do not squeeze: the control sinks into its shadow or its bevel, at
     // once. That is a change of state, so it holds under reduced motion too.
     let sink = match p.spec.surface_style {
-        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => 2.0 * p.spec.lift.max(0.5),
+        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => hard_sink(p),
         SurfaceStyle::BevelClassic => 1.0,
         _ => 0.0,
     };
@@ -82,6 +82,12 @@ pub fn tactile_press(el: El, p: Paint) -> El {
         return el;
     }
     el.press_scale(scale).press_motion(POP_PRESS.enter, POP_PRESS.exit)
+}
+
+/// How deep a hard-shadowed control's shadow is, which is how far a press carries its face.
+pub fn hard_sink(p: Paint) -> f32 {
+    use crate::theme::SurfaceStyle;
+    (if p.spec.surface_style == SurfaceStyle::HardOffset { 2.5 } else { 2.0 }) * p.spec.lift.max(0.5)
 }
 
 fn reduced() -> Transition {
