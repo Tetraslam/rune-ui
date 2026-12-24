@@ -556,6 +556,11 @@ impl ModalSheet {
         );
 
         let mut modal_panel = panel.shrink().min_h(0.0);
+        if motion::arrival(p) == motion::Arrival::Cut {
+            // A direction that cuts shows the whole sheet in one frame, fields and all: nothing
+            // inside it fades up through what lies behind.
+            modal_panel = modal_panel.instant_changes();
+        }
         modal_panel = match (self.close_disabled, self.close) {
             (false, Some(close)) => modal_panel.modal_handler(self.click_outside, close),
             _ => modal_panel.modal_trap(),

@@ -53,10 +53,10 @@ const INITIAL_LINES: f32 = 2.0;
 /// How wide a capital sets, in ems of a display face: enough to clear it, no more.
 fn advance(c: char) -> f32 {
     match c {
-        'I' | 'J' => 0.44,
-        'M' | 'W' => 0.96,
-        'A' | 'O' | 'Q' | 'G' | 'D' | 'H' | 'N' | 'U' | 'V' | 'K' | 'X' => 0.78,
-        _ => 0.68,
+        'I' | 'J' => 0.40,
+        'M' | 'W' => 0.92,
+        'A' | 'O' | 'Q' | 'G' | 'D' | 'H' | 'N' | 'U' | 'V' | 'K' | 'X' => 0.72,
+        _ => 0.62,
     }
 }
 
@@ -90,10 +90,10 @@ fn opening(p: Paint, style: Lead, first: &str, para: impl Fn(String, String) -> 
                     .border(1.0, s.border_strong)
                     .outline(p.hair.max(0.5), 2.0, s.border_strong)
                     .child(letter.color(s.accent_ink)),
-                side + 7.0,
+                side + 5.0,
             )
         }
-        _ => (row().key("initial-cell").items_baseline().child(letter.color(p.text())), wide + 2.0),
+        _ => (row().key("initial-cell").items_baseline().child(letter.color(p.text())), wide),
     };
     // The cell takes no width of its own: it hangs into the room the first line leaves it.
     // The whole paragraph is still read out as one; the initial is decoration over its letter.

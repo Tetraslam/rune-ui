@@ -277,7 +277,11 @@ fn reply(s: &App, t: &Thread, people: &[&str], p: Paint) -> El {
                 }
             })
     } else {
-        surface::control_field(row().key("reply-bar").w_full().h(36.0).px(11.0).gap(9.0).center_y(), p, p.m.radii.md, false)
+        let bar = surface::control_field(row().key("reply-bar").w_full().h(36.0).px(11.0).gap(9.0).center_y(), p, p.m.radii.md, false);
+        // Where a direction prints one input only, it is this one: the line the composer
+        // (which carries the same print, alive) grows out of.
+        let bar = if p.spec.one_live_field { surface::field_print(bar, p, p.m.radii.md) } else { bar };
+        bar
             .role("button")
             .label(format!("Reply to {to}"))
             .on_press(|s: &mut App, tx: &mut Tx| s.open_reply(tx))

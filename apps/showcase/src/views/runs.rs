@@ -88,8 +88,8 @@ fn head(s: &App, p: Paint) -> El {
         // Each header sits over its own column and is short enough for the widest face.
         // Every figure under its own heading: the error, how far it moved, and its history.
         .child(row().w(COL_FIG).justify_end().child(label("RMSE")))
-        .child(row().w(COL_DELTA).justify_end().child(label("\u{394} base")))
-        .child(row().w(COL_CURVE + CURVE_GAP).justify_end().child(label("Trend")));
+        .child(row().w(COL_DELTA).justify_end().child(label("\u{394}")))
+        .child(row().w(COL_CURVE + CURVE_GAP).justify_end().child(label("vs base")));
     if !s.report.open {
         head = head.child(row().w(COL_WHEN).justify_end().child(label("Started")));
     }
@@ -310,7 +310,7 @@ fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
             figure("f-rmse", run.rmse.map_or_else(|| "–".to_owned(), |r| format!("{r:.1}")), "cm", "72-hour RMSE".to_owned(), p.text()),
             // Where the change is: the station group that moved furthest.
             match data::station_groups(run).and_then(|g| g[..2].iter().copied().max_by(|a, b| (a.3 - a.2).abs().total_cmp(&(b.3 - b.2).abs()))) {
-                Some((name, _, base, this)) => figure("f-where", signed(Some(this - base)), "cm", format!("at {} gauges", name.to_lowercase()), p.text()),
+                Some((name, _, base, this)) => figure("f-where", signed(Some(this - base)), "cm", name.to_owned(), p.text()),
                 None => figure("f-steps", thousands(run.steps), "", "steps".to_owned(), p.text()),
             },
         ],

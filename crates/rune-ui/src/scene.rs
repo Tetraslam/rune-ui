@@ -264,9 +264,13 @@ fn planes(p: Paint) -> Shape {
     let dark = p.dark();
     let (red, yellow, blue) = (srgb(0xd4332b), srgb(0xf2c230), srgb(0x1f4fa3));
     let ink = if dark { srgb(0xf2efe6) } else { s.ink };
-    let mut shape = Shape::new().rect([24.0, 30.0, 62.0, 62.0], if dark { blue } else { red });
-    shape = disc(shape, 118.0, 62.0, 36.0, if dark { red } else { blue }.alpha(0.92));
-    shape = shape.fill(vec![[120.0, 108.0], [156.0, 44.0], [192.0, 108.0]], yellow);
+    // Each form keeps its colour unless the ground already is that colour; then it is set in
+    // paper, so all three are always there to be read.
+    let paper = srgb(0xf4efe2);
+    let clear = |c: Color| if crate::color::wcag(c, s.bg_sidebar) < 1.35 { paper } else { c };
+    let mut shape = Shape::new().rect([24.0, 30.0, 62.0, 62.0], clear(red));
+    shape = disc(shape, 118.0, 62.0, 36.0, clear(blue).alpha(0.94));
+    shape = shape.fill(vec![[120.0, 108.0], [156.0, 44.0], [192.0, 108.0]], clear(yellow));
     shape = shape.rect([10.0, 108.0, 180.0, 3.0], ink).rect([24.0, 16.0, 3.0, 92.0], ink);
     shape.rect([34.0, 116.0, 60.0, 1.5], ink)
 }
@@ -274,7 +278,7 @@ fn planes(p: Paint) -> Shape {
 /// Painterly: washes laid over each other while wet, each with the darker edge pigment
 /// leaves where it dries, and a few strokes of a loaded brush.
 fn wash(p: Paint) -> Shape {
-    let s = p.spec;
+    let _ = p.spec;
     let dark = p.dark();
     let a = if dark { srgb(0x3f6fa8) } else { srgb(0xe58a4e) };
     let b = if dark { srgb(0x8a5fb0) } else { srgb(0x4f86a8) };
@@ -292,19 +296,21 @@ fn wash(p: Paint) -> Shape {
         // The edge, where pigment gathers; then the body of the wash inside it.
         let mut edge = ring(1.0);
         edge.push(edge[0]);
-        shape.fill(ring(1.0), color.alpha(0.30)).fill(ring(0.72), color.alpha(0.18)).stroke(edge, 0.9, color.alpha(0.55))
+        // Pigment pools toward the rim: four passes, each a little smaller and paler, and the
+        // faintest line where the wash stopped.
+        shape
+            .fill(ring(1.0), color.alpha(0.20))
+            .fill(ring(0.93), color.alpha(0.10))
+            .fill(ring(0.80), color.alpha(0.10))
+            .fill(ring(0.55), color.alpha(0.08))
+            .stroke(edge, 0.5, color.alpha(0.28))
     };
-    let mut shape = blot(Shape::new(), 70.0, 56.0, 40.0, 0.4, a);
-    shape = blot(shape, 128.0, 72.0, 36.0, 2.1, b);
-    shape = blot(shape, 96.0, 94.0, 24.0, 4.0, c);
-    // Dry brush: three strokes that break as the bristles empty.
-    for (y, from, to) in [(22.0_f32, 96.0_f32, 180.0_f32), (27.0, 110.0, 172.0), (32.0, 128.0, 186.0)] {
-        let mut x = from;
-        while x < to {
-            let len: f32 = 9.0 + 7.0 * ((x * 0.37 + y).sin() + 1.0);
-            shape = shape.rounded_rect([x, y, len.min(to - x), 1.6], 0.8, s.ink.alpha(0.5));
-            x += len + 3.0 + 2.0 * (x * 0.9).cos().abs();
-        }
+    let mut shape = blot(Shape::new(), 66.0, 58.0, 44.0, 0.4, a);
+    shape = blot(shape, 132.0, 70.0, 40.0, 2.1, b);
+    shape = blot(shape, 98.0, 92.0, 26.0, 4.0, c);
+    // A spatter thrown off the brush.
+    for (x, y, r) in [(170.0, 26.0, 2.2), (178.0, 34.0, 1.2), (164.0, 18.0, 1.0), (30.0, 104.0, 1.6), (22.0, 96.0, 0.9)] {
+        shape = disc(shape, x, y, r, c.alpha(0.5));
     }
     shape
 }

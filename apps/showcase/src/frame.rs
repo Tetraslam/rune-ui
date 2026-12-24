@@ -118,13 +118,11 @@ pub fn swatch(p: Paint, size: f32) -> El {
 fn compose(p: Paint) -> El {
     use rune_ui::theme::SurfaceStyle;
     let shell = row().key("compose").w_full().h(32.0).px(10.0).gap(8.0).center_y();
-    // The window's one leading action. In 1995 it is a raised push button, never a sunk field;
-    // where a direction keeps its field print for one input, this is the one.
+    // The window's one leading action. In 1995 it is a raised push button, never a sunk field.
     let field = if p.spec.surface_style == SurfaceStyle::BevelClassic {
         rune_ui::button::dress(shell, p, ButtonTone::Neutral, 0.0, true).press_offset(1.0, 1.0)
     } else {
-        let field = surface::control_field(shell, p, p.m.radii.md, false);
-        if p.spec.one_live_field { surface::field_print(field, p, p.m.radii.md) } else { field }
+        surface::control_field(shell, p, p.m.radii.md, false)
     };
     let field = rune_ui::interact::focus_ring(field.role("button").label("New message").focusable(true), p, 0.0)
         .on_press(|s: &mut App, tx: &mut Tx| s.start_compose(tx))

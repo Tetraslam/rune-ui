@@ -620,7 +620,9 @@ fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f
         slot.child(header_title(p, title)).child(spacer("title-air")).children(actions)
     };
     let header_bar = row().window_drag().key("pane-header").w_full().h(header_height(p)).children(dressing);
-    let header_bar = if full_width {
+    // A caption bar titles the window, so its title stands at the window's edge whatever the
+    // page under it does.
+    let header_bar = if full_width || is_caption(p) {
         header_bar.child(line(
             row()
                 .key("title-row")

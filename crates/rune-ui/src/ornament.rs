@@ -202,6 +202,12 @@ pub fn marker(p: Paint, color: Color, live: bool) -> El {
     slot.child(mark)
 }
 
+/// The same triangle in outline: where the pointer would land.
+pub(crate) fn pointer_hollow(color: Color) -> El {
+    let shape = rune::Shape::new().stroke(vec![[0.6, 0.8], [5.2, 4.5], [0.6, 8.2], [0.6, 0.8]], 1.0, color).view_box(6.0, 9.0);
+    canvas(shape).size(6.0, 9.0).a11y_hidden()
+}
+
 /// A small solid triangle pointing at what is chosen.
 pub(crate) fn pointer(color: Color) -> El {
     let shape = rune::Shape::new().fill(vec![[0.0, 0.0], [6.0, 4.5], [0.0, 9.0]], color).view_box(6.0, 9.0);
@@ -309,7 +315,10 @@ pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> 
             )]
         }
     };
-    let flying = glide.filter(|_| glides(p));
+    // Only a mark that can be seen through may travel: a solid block flying down a list blots
+    // out every row it crosses, so those cut.
+    let sheer = matches!(s.idiom.selection, Selection::Wash | Selection::Bar | Selection::Rules | Selection::Brackets | Selection::Cursor);
+    let flying = glide.filter(|_| glides(p) && sheer);
     shapes.into_iter().fold(row, |row, (part, shape)| {
         row.child(match flying {
             Some(id) => shape.matched(format!("{id}-{part}")).matched_in_place().matched_motion(glide_spring(p)),

@@ -48,25 +48,79 @@ enum RowKind {
     Press { role: &'static str, chevron: bool, handler: TxHandler },
 }
 
-/// Whether this direction draws a switch as a check box: the bevelled and pixel operating
-/// systems, which have no switch.
-fn check_boxes(p: Paint) -> bool {
-    matches!(p.spec.surface_style, crate::theme::SurfaceStyle::BevelClassic | crate::theme::SurfaceStyle::PixelStep)
+/// How a direction says on and off. A pill switch is a studio idiom; the other traditions have
+/// their own control for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SwitchLook {
+    /// The kit's pill switch: studio, bloom and gel directions.
+    Pill,
+    /// A square check box, standing before what it checks: the bevelled and pixel operating
+    /// systems, and a direction that is drawn by hand.
+    Check,
+    /// A square slide in a ruled track, ink when on: print, instruments, hard shadows.
+    Slide,
+    /// `[x]` and `[ ]`, typed: directions that write their controls.
+    Written,
 }
 
-/// A square check box in the direction's own field: sunk into a bevel, or ruled in pixels.
+fn switch_look(p: Paint) -> SwitchLook {
+    use crate::theme::SurfaceStyle;
+    if surface::KeyLook::of(p) == surface::KeyLook::Written {
+        return SwitchLook::Written;
+    }
+    if p.spec.sketch {
+        return SwitchLook::Check;
+    }
+    match p.spec.surface_style {
+        SurfaceStyle::BevelClassic | SurfaceStyle::PixelStep => SwitchLook::Check,
+        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline | SurfaceStyle::HardOffset => SwitchLook::Slide,
+        SurfaceStyle::StudioLit | SurfaceStyle::SoftBloom | SurfaceStyle::AquaGloss => SwitchLook::Pill,
+    }
+}
+
+/// The frame every drawn switch stands in: a hit row with the direction's keyboard ring.
+fn switch_root(p: Paint, face: El) -> El {
+    let (width, _, color) = crate::interact::ring(p);
+    row().key("check-root").h(22.0).center_y().focus_ring(width, crate::interact::ring_offset(p, 1.0), color).child(face.a11y_hidden())
+}
+
+/// A square check box in the direction's own field: sunk into a bevel, ruled in pixels, or
+/// drawn by hand.
 fn check_box(p: Paint, on: bool) -> El {
     const SIDE: f32 = 15.0;
     let s = p.spec;
     let field = el().key("check-box").size(SIDE, SIDE).center().fill(s.bg_well.unwrap_or(s.bg_control));
-    let field = if s.surface_style == crate::theme::SurfaceStyle::BevelClassic {
+    let field = if s.sketch {
+        field.children(crate::sketch::frame(p, s.border_strong))
+    } else if s.surface_style == crate::theme::SurfaceStyle::BevelClassic {
         surface::bevel(field, p, false)
     } else {
         field.border(s.border_width.max(1.0), s.border_strong)
     };
-    row().key("check-root").h(22.0).center_y().focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 1.0), crate::interact::ring(p).2).child(
-        field.children(on.then(|| icon(&crate::icons::CHECK, 11.0).key("check").color(s.ink).a11y_hidden())).a11y_hidden(),
-    )
+    switch_root(p, field.children(on.then(|| icon(&crate::icons::CHECK, 11.0).key("check").color(s.ink).a11y_hidden())))
+}
+
+/// A slide: a ruled track with a square knob, paper when off and ink when on.
+fn slide(p: Paint, on: bool) -> El {
+    const W: f32 = 34.0;
+    const H: f32 = 18.0;
+    let s = p.spec;
+    let bw = s.border_width.clamp(1.0, 2.0);
+    let r = p.m.radii.sm.min(3.0);
+    let knob = H - 2.0 * bw - 4.0;
+    let x = if on { W - 2.0 * bw - 2.0 - knob } else { 2.0 };
+    let mut track = p.corner(el().key("slide-track").size(W, H), r).fill(if on { s.ink } else { s.bg_control }).border(bw, s.ink);
+    if s.surface_style == crate::theme::SurfaceStyle::HardOffset {
+        track = track.box_shadow(rune::Shadow { x: 2.0, y: 2.0, blur: 0.0, color: s.shadow_color, ..rune::Shadow::default() });
+    }
+    let thumb = p.corner(el().key("slide-knob").size(knob, knob).absolute(x, 2.0), (r - 1.0).max(0.0)).fill(if on { s.bg_control } else { s.ink });
+    switch_root(p, track.child(thumb))
+}
+
+/// `[x]` or `[ ]`, as a plain-text document writes a choice.
+fn written_box(p: Paint, on: bool) -> El {
+    let font = rune::TextStyle { family: p.spec.type_voice.mono_family, ..p.row_title() };
+    switch_root(p, text(if on { "[x]" } else { "[ ]" }).key("written-box").font(font).color(if on { p.text() } else { p.muted() }).nowrap())
 }
 
 /// One setting row inside a [`SettingsCard`].
@@ -263,9 +317,15 @@ impl SettingsRow {
         let mut controls = self.controls;
         let kind = match self.kind {
             RowKind::Switch { on, attach, acts } => {
-                let mut switch = if check_boxes(p) {
-                    // An operating system from before the switch says on and off with a check box.
-                    rune_headless::Switch::new(on, check_box(p, on))
+                let look = switch_look(p);
+                let mut switch = if look != SwitchLook::Pill {
+                    // Not every tradition has a pill switch: each says on and off its own way.
+                    let face = match look {
+                        SwitchLook::Slide => slide(p, on),
+                        SwitchLook::Written => written_box(p, on),
+                        _ => check_box(p, on),
+                    };
+                    rune_headless::Switch::new(on, face)
                         .disabled(self.disabled)
                         .with_acts(if self.disabled { rune_headless::Acts::new() } else { acts() })
                         .label(self.title.clone())
@@ -313,18 +373,20 @@ impl SettingsRow {
                 .child(lead)
                 .children(trailing.map(|ctrl| row().key("stacked-controls").pl(indent).w_full().child(ctrl)))
         } else {
-            row()
+            let shell = row()
                 .key(self.key)
                 .w_full()
                 .min_h(if described { m.row_h_described } else { m.row_h })
                 .px(m.row_px)
                 .py(m.row_py)
-                .gaps(8.0, m.row_gap)
-                .center_y()
-                .justify_between()
-                .flex_wrap()
-                .child(lead)
-                .children(trailing)
+                .center_y();
+            if is_switch && matches!(switch_look(p), SwitchLook::Check | SwitchLook::Written) {
+                // A check box stands immediately before what it checks, as in every dialog of
+                // the systems that have one.
+                shell.gap(10.0).children(trailing).child(lead)
+            } else {
+                shell.gaps(8.0, m.row_gap).justify_between().flex_wrap().child(lead).children(trailing)
+            }
         };
 
         if self.highlighted {

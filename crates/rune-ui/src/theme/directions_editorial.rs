@@ -288,6 +288,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .ground(Texture::Woodgrain, if dark { 0.10 } else { 0.07 })
         .panel(Texture::Fiber, if dark { 0.035 } else { 0.05 })
         .sidebar_fade(0.8)
+        .open_forms()
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 
         // Two spot inks on uncoated stock: medium blue and fluorescent pink, the second printed a
@@ -331,6 +332,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .panel(Texture::Grain, 0.08)
         .field(Texture::Halftone, 0.16)
         .sidebar_fade(0.6)
+        .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
 
         // An album page: a quiet kraft backing, white clippings lying on it, captions in a quick

@@ -125,8 +125,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             d.surfaces(0xf1ebdb, 0xf5f0e2, 0xfffdf5, 0xffffff, 0xffffff).inks(0x000000, 0x000000).primary(0xffd43b)
         })
         .select(if dark { 0x8a3d78 } else { 0xffd43b })
-        .borders(0x000000, 0x000000)
-        .shadow(0x000000)
+        // On charcoal a black frame and a black shadow are nothing at all: by night the frame
+        // is paper-white and the shadow is the pink.
+        .borders(if dark { 0xf4f4f5 } else { 0x000000 }, if dark { 0xf4f4f5 } else { 0x000000 })
+        .shadow(if dark { 0xff90e8 } else { 0x000000 })
         .build_of(SurfaceStyle::HardOffset, 2.0, Radii { xs: 3.0, sm: 5.0, md: 5.0, lg: 6.0, xl: 8.0 }, false)
         .voice(
             TypeVoice::new()
@@ -183,6 +185,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .divider(Divider::Thick)
                 .header(HeaderStyle::Band),
         )
+        .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),
 
         // A poster on stock: soot black, one red that is the active force, condensed capitals,
@@ -333,7 +336,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Square),
         )
         .ground(Texture::Grain, if dark { 0.08 } else { 0.045 })
-        .field(Texture::Dither, if dark { 0.42 } else { 0.36 })
+        .field(Texture::Dither, if dark { 0.36 } else { 0.28 })
         .one_live_field()
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 

@@ -107,7 +107,11 @@ pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
     let row = p.corner(row, radius).hover_motion(arrive, leave);
     match s.idiom.selection {
         // Selection is a wash of the accent; hover is the paper going a shade toward the ink.
-        Selection::Wash => row.child(lit(p.corner(under("hover-wash"), radius).fill(p.k.c.hover), 1.0)),
+        // (A hairline ring, so it is a boundary and not a second, paler selection.)
+        Selection::Wash => row.child(lit(
+            p.corner(under("hover-ring"), radius).fill(s.ink.alpha(if p.dark() { 0.03 } else { 0.015 })).border(1.0, s.ink.alpha(if p.dark() { 0.22 } else { 0.16 })),
+            1.0,
+        )),
         // Selection reverses the row; hover only points at it from the margin.
         Selection::Invert => row.child(lit(tick(s.ink, s.border_width.max(2.0)), 1.0)),
         // Selection owns the bar; hover is the neutral tint alone.
@@ -122,20 +126,14 @@ pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
         Selection::Rules => row.child(lit(under("hover-shift").fill(tint), 1.0)),
         // The cursor, hollow: where it would land.
         Selection::Cursor => row.child(lit(
-            el().key("hover-cursor").absolute(2.0, 0.0).h_full().center().a11y_hidden().child(ornament::pointer(s.ink)),
-            0.4,
+            el().key("hover-cursor").absolute(2.0, 0.0).h_full().center().a11y_hidden().child(ornament::pointer_hollow(s.ink)),
+            1.0,
         )),
-        // Selection is a stroke of the marker across the row; hover is a short underline of it.
+        // Selection is a stroke of the marker across the row; hover is a tick of it.
         Selection::Marker => row.child(lit(
-            el().key("hover-stroke")
-                .pin(Some(10.0), None, None, Some(4.0))
-                .w(44.0)
-                .h(3.0)
-                .radius(1.5)
-                .fill(s.accent)
-                .rotate(ornament::TILT)
-                .a11y_hidden(),
-            0.7,
+            // A dab of the marker in the margin, where a hand would tick the line.
+            el().key("hover-dab").pin(Some(3.0), Some(7.0), None, Some(7.0)).w(4.0).radius(2.0).fill(s.accent).rotate(ornament::TILT * 4.0).a11y_hidden(),
+            0.8,
         )),
         // The reticle closing in: the two leading corners only, inside the row.
         Selection::Brackets => {
