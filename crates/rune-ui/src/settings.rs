@@ -558,7 +558,9 @@ impl SettingsSection {
 pub fn section_header(p: Paint, title: &str, accessory: Option<El>) -> El {
     row()
         .key("header")
-        .min_h(SECTION_LABEL_LINE)
+        // One height whether or not the label carries an accessory, so groups standing side
+        // by side begin on the same line.
+        .h(SECTION_LABEL_LINE.max(30.0))
         .mx(p.m.row_px)
         .gap(8.0)
         .center_y()

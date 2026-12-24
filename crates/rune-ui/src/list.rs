@@ -150,7 +150,7 @@ impl ListSectionHeader {
 /// bars, rules and solid blocks run the full width.
 fn row_inset(p: Paint) -> (f32, f32) {
     let flush = p.m.radii.md == 0.0
-        || matches!(p.spec.idiom.selection, Selection::Bar | Selection::Rules | Selection::Slab | Selection::Cursor);
+        || matches!(p.spec.idiom.selection, Selection::Bar | Selection::Rules | Selection::Cursor);
     // Either way the row's content starts on the pane's text rail, under its title.
     let rail = p.m.row_px;
     if flush { (0.0, rail) } else { (6.0, (rail - 6.0).max(4.0)) }

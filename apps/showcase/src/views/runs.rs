@@ -67,7 +67,7 @@ fn insets(p: Paint) -> (f32, f32) {
     let flush = p.m.radii.md == 0.0
         || matches!(
             p.spec.idiom.selection,
-            rune_ui::Selection::Bar | rune_ui::Selection::Rules | rune_ui::Selection::Slab | rune_ui::Selection::Cursor
+            rune_ui::Selection::Bar | rune_ui::Selection::Rules | rune_ui::Selection::Cursor
         );
     let mx = if flush { 0.0 } else { 6.0 };
     (mx, rail - mx)
