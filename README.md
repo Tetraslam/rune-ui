@@ -105,7 +105,7 @@ Write a brief and pick a direction before any UI code (see `tetrastack/brief.md`
 | Material | `Material`, `Texture` | What the window ground, panels and input surfaces are printed with; a backdrop gradient and a light. |
 | Physics | `SurfaceStyle`, `Radii`, `lift` | Studio light, hard offset, two-step bevel, gel, hairline, pixel step, print outline, bloom. |
 | Motion | `MotionProfile` | Overlay and disclosure springs, press travel, hover decay, whether selections glide or cut, and how a surface arrives (`motion::arrival`). |
-| Form | `open_forms`, `tight`, `sketch`, `one_live_field` | Ruled forms with no cards, close rows, hand-drawn strokes, one printed input. |
+| Form | `open_forms`, `tight`, `sketch`, `one_live_field`, `reading_sheet` | Ruled forms with no cards, close rows, hand-drawn strokes, one printed input, the reader as one sheet on an open ground. |
 | Fit | `recommended_shell()`, `recommended_density()` | The shell and density the direction was drawn for. |
 
 ### Idioms
@@ -135,7 +135,7 @@ Labels, tabs, badges, dividers, row marks and the pane header have the same kind
 | Press | The material giving (`button::dress`, `motion::tactile_press`). | Print, instruments and pixels reverse ink for paper; a hard-shadowed face travels the depth of its shadow and the shadow goes; a 1995 bevel reverses; gels darken; studio controls squeeze. |
 | Focus | The direction's own line, standing off the control (`interact::ring`). | Accent halo, second black frame, the dotted inner rectangle of 1995. |
 | Arrival | `motion::arrival(p)`: `Cut` or `Travel { scale, rise, springs }`, used by sheets, popovers, menus and toasts. | Studio surfaces grow and rise, paper is laid down without growing, instruments slide a short way, hard slabs overshoot, glass takes its time, old machines cut. |
-| Selection | A filled mark cuts to the new row with its inks; only ruled and cursor marks, and underline tab indicators, travel. | A block that flew down a list would blot out every row it crossed. |
+| Selection | Every mark cuts to the new row or tab with its inks, in one frame; only the pointing cursor of a pixel list travels. | A block that flew down a list would blot out every row it crossed. |
 | Switch | Each tradition's own control (`settings.rs`). | Pill in studio, gel and bloom; a square slide in print, instruments and hard shadows; a check box before its label in bevels, pixels and drawings; `[x]` where controls are written. |
 
 Reduce Motion lands every state at once. Mid-flight frames are captured by `scripts/render.sh OUT interact`.
@@ -148,6 +148,12 @@ Reduce Motion lands every state at once. Mid-flight frames are captured by `scri
 | `surface::mini_caps`, `KeyLook` | `surface.rs` | A key legend as the direction draws one: cap, bevel, gel, outline, hard, hand-drawn, or written (`[CTRL+K]`). |
 | `chart::style_of` | `chart.rs` | Line, stepped pixels, Tufte's range frame, a reticle, lit cells, a drafting grid, two passes of a pen. |
 | `sketch` | `sketch.rs` | Pen-stroke frames and rules for a direction that is drawn. |
+| `Headline` | `prose.rs` | The leading title of a page: the headline face wrapped, or composed where the direction composes its titles: a title card (reversed, squeezed, three unequal lines each scaled to the measure), a station sign band, or a rising diagonal over two bars. |
+| `surface::block`, `Block` | `surface.rs` | How one piece of content is set apart from the next: a rule on a continuous page, a tile of its own span, or a taped paper clipping on its own stock. Settings pages follow (a grid of tiles, taped slips). |
+| `atmosphere::layer`, `Atmosphere` | `atmosphere.rs` | What lies behind the whole window: watercolour washes with tide lines, blooms and granulation, or daylight through a four-pane window. With `reading_sheet` the list lies on the ground and the reader is the one crisp sheet over it. |
+| `segmented::SegLook` | `segmented.rs`, `picker.rs` | Choices and dropdowns in the tradition's own anatomy: a groove with a sliding pill, a bank of moulded or bevelled keys, outlined blocks on hard shadows, marks standing on the page (rule, key line, reticle, marker), or `(*) a ( ) b`; a combo field with its arrow button, a ruled value, `[value v]`. |
+| `ornament::register` | `ornament.rs` | A ruled register of labelled fields for directions that catalogue. |
+| `leaf_corners`, `block_caret` | `theme/spec.rs` | Mismatched leaf-form corners on every piece; a block cursor the width of a character cell. |
 | `SplitPane`, `Seam`, `GUTTER` | `split_pane.rs` | One gutter everywhere; the seam takes only its own width and the reader gives way before the list. |
 
 ## Drawing with `Paint`
@@ -307,6 +313,7 @@ crates/rune-ui/src/
   surface.rs               Surface levels, rims, bevels, control fields
   motion.rs                Springs, popover origins, tactile press, arrival per direction
   interact.rs              Hover, press and focus in each direction's material
+  atmosphere.rs            Washes and window light behind the whole window
   prose.rs                 Reading copy and its opening
   sketch.rs                Hand-drawn strokes
   settings/                Shell, sidebar, navigation, settings rows
