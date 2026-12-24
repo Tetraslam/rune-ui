@@ -106,10 +106,130 @@ fn opening(p: Paint, style: Lead, first: &str, para: impl Fn(String, String) -> 
         .child(para("p-0".to_owned(), rest).text_indent(room).grow(1.0).shrink().min_w(0.0).a11y_hidden())
 }
 
+/// How far a title card squeezes its lettering sideways.
+const SQUEEZE: f32 = 0.74;
+
+/// The leading title of a page. In most directions it is the headline face, wrapped. Where
+/// the direction composes its titles ([`crate::theme::Idiom::stacked_titles`]) it is a title
+/// card: a reversed block, the lettering heavy and squeezed, broken into lines of unequal
+/// length and each line scaled until it fills the measure, so short lines stand huge over
+/// long ones. `kicker` is the small line a card carries in its corner (an episode number, a
+/// count).
+pub struct Headline {
+    key: String,
+    title: String,
+    kicker: Option<String>,
+    measure: f32,
+}
+
+impl Headline {
+    pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { key: key.into(), title: title.into(), kicker: None, measure: 480.0 }
+    }
+
+    pub fn kicker(mut self, kicker: impl Into<String>) -> Self {
+        self.kicker = Some(kicker.into());
+        self
+    }
+
+    /// The width the title has to fill, in points.
+    pub fn measure(mut self, width: f32) -> Self {
+        self.measure = width.max(160.0);
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
+        let s = p.spec;
+        if !s.idiom.stacked_titles {
+            return text(p.format_title(&self.title))
+                .key(self.key)
+                .role("heading")
+                .level(1)
+                .font(p.headline())
+                .color(p.text())
+                .wrap()
+                .w_full()
+                .selectable(true);
+        }
+        const PAD: f32 = 16.0;
+        let room = self.measure - 2.0 * PAD;
+        let words: Vec<String> = self.title.to_uppercase().split_whitespace().map(str::to_owned).collect();
+        let lines = stack(&words);
+        let probe = rune::TextStyle::new(100.0, s.type_voice.display_weight).family(s.type_voice.display_family).lh(100.0);
+        let mut card = col().key(self.key).role("heading").level(1).label(self.title.clone()).w_full().padding(PAD).gap(2.0).fill(s.ink);
+        if let Some(kicker) = self.kicker {
+            card = card.child(
+                text(p.format_label(&kicker)).key("kicker").font(p.label()).color(s.bg_panel.alpha(0.72)).nowrap().a11y_hidden(),
+            );
+        }
+        for (i, line) in lines.iter().enumerate() {
+            // Sized so the squeezed line is exactly the measure wide, within what still reads.
+            let natural = rune::text::measure(line, &[], probe, None).0.max(1.0) / 100.0;
+            let size = (room / (natural * SQUEEZE)).clamp(20.0, 76.0).floor();
+            let face = rune::TextStyle::new(size, s.type_voice.display_weight).family(s.type_voice.display_family).lh((size * 0.96).round());
+            let drawn = natural * size;
+            card = card.child(
+                // The box is as wide as the squeezed line; the lettering is drawn at its own
+                // width and squeezed about its left edge into it.
+                rune::el().key(format!("line-{i}")).w((drawn * SQUEEZE).ceil()).h((size * 0.96).round()).a11y_hidden().child(
+                    text(line.clone()).font(face).color(s.bg_panel).nowrap().w(drawn.ceil() + 2.0).origin(0.0, 0.5).scale_xy(SQUEEZE, 1.0),
+                ),
+            );
+        }
+        card
+    }
+}
+
+/// Breaks a title into the lines of a card: one for a few words, two or three for more, the
+/// break placed so the lines are deliberately unequal (a short line is set huge).
+fn stack(words: &[String]) -> Vec<String> {
+    let total: usize = words.iter().map(|w| w.chars().count() + 1).sum();
+    let lines = match total {
+        0..=13 => 1,
+        14..=30 => 2,
+        _ => 3,
+    };
+    if lines == 1 || words.len() < lines {
+        return vec![words.join(" ")];
+    }
+    // The first line takes about a quarter of the letters, the last the largest share.
+    let shares: &[f32] = if lines == 2 { &[0.38, 1.0] } else { &[0.24, 0.58, 1.0] };
+    let mut out = vec![String::new(); lines];
+    let (mut seen, mut at) = (0usize, 0usize);
+    for (i, word) in words.iter().enumerate() {
+        let left = words.len() - i;
+        // Move on once this line has its share, while every later line can still have a word.
+        if !out[at].is_empty() && at + 1 < lines && (seen as f32 / total as f32 >= shares[at] || left <= lines - 1 - at) {
+            at += 1;
+        }
+        if !out[at].is_empty() {
+            out[at].push(' ');
+        }
+        out[at].push_str(word);
+        seen += word.chars().count() + 1;
+    }
+    out.retain(|line| !line.is_empty());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::theme::{Density, DirectionTheme};
+
+    #[test]
+    fn a_title_card_breaks_into_unequal_lines_and_keeps_every_word() {
+        let words: Vec<String> = "72-HOUR SKILL DROPPED AFTER THE BATHYMETRY UPDATE".split(' ').map(str::to_owned).collect();
+        let lines = stack(&words);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(lines.join(" "), words.join(" "));
+        assert!(lines[0].len() < lines[2].len(), "the first line is the short one: {lines:?}");
+        assert_eq!(stack(&["RUNS".to_owned()]), vec!["RUNS".to_owned()]);
+        for theme in DirectionTheme::ALL {
+            let p = Paint::themed(theme, false, Density::Standard, 2.0);
+            let _ = Headline::new("h", "A title of several words to set").kicker("3 messages").measure(420.0).build(p);
+        }
+    }
 
     #[test]
     fn prose_builds_with_and_without_a_lead_in_every_direction() {

@@ -49,6 +49,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         } else {
             d.surfaces(0xffffff, 0xffffff, 0xffffff, 0xf3f3f3, 0xffffff).inks(0x000000, 0x000000)
         })
+        // Nothing is coloured: a failure is said in the same ink, by weight and reversal.
+        .status(if dark { shades(0xffffff, 0xffffff) } else { shades(0x000000, 0x000000) })
         .borders(if dark { 0xffffff } else { 0x000000 }, if dark { 0x3a3a3a } else { 0xc4c4c4 })
         .build_of(SurfaceStyle::TechnicalHairline, 1.5, RADII_SQUARE, false)
         .voice(
@@ -62,7 +64,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(Family::Sans, 14.5, 23.0),
         )
         .idiom(
-            Idiom::new().nav(NavMark::Text)
+            Idiom::new().stacked_titles().nav(NavMark::Text)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Ink)
@@ -737,6 +739,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .panel(Texture::Lcd, if dark { 0.16 } else { 0.08 })
         .sidebar_fade(1.0)
         .tight()
+        .block_caret()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
         // PICO-8: sixteen fixed colours and nothing mixed between them, a red caption bar, flat
@@ -784,6 +787,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .header(HeaderStyle::TitleBar),
         )
         .tight()
+        .block_caret()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
         _ => d,

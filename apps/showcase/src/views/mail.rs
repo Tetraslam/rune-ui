@@ -2,7 +2,7 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_ui::{
-    AttachmentChip, Button, ButtonSize, ButtonTone, Composer, KeyHintBar, ListRow, ListSectionHeader, Paint, Prose, SearchBar,
+    AttachmentChip, Button, ButtonSize, ButtonTone, Composer, Headline, KeyHintBar, ListRow, ListSectionHeader, Paint, Prose, SearchBar,
     SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, ornament, surface, tabs,
 };
 
@@ -171,7 +171,7 @@ fn reader(s: &App, p: Paint) -> El {
     };
     let people = t.people();
     let mut page = col().key("reader-page").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(26.0).pb(44.0);
-    page = page.child(head(t, &people, p));
+    page = page.child(head(t, &people, p, (s.reader.width - 2.0 * READER_PX).min(MEASURE)));
     for (i, m) in t.messages.iter().enumerate() {
         page = page.child(message(i, m, p));
     }
@@ -195,7 +195,7 @@ fn reader(s: &App, p: Paint) -> El {
         .child(reply(s, t, &people, p))
 }
 
-fn head(t: &Thread, people: &[&str], p: Paint) -> El {
+fn head(t: &Thread, people: &[&str], p: Paint, measure: f32) -> El {
     let n = t.messages.len();
     let mut meta = match n {
         1 => t.sender.to_owned(),
@@ -209,17 +209,7 @@ fn head(t: &Thread, people: &[&str], p: Paint) -> El {
         .w_full()
         .gap(8.0)
         .pb(18.0)
-        .child(
-            text(p.format_title(t.subject))
-                .key("subject")
-                .role("heading")
-                .level(1)
-                .font(p.headline())
-                .color(p.text())
-                .wrap()
-                .w_full()
-                .selectable(true),
-        )
+        .child(Headline::new("subject", t.subject).kicker(format!("Thread \u{b7} {}", t.time)).measure(measure).build(p))
         .child(text(meta).key("thread-meta").font(p.description()).color(p.muted()).truncate())
 }
 
@@ -233,15 +223,12 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
         .child(text(m.when).font(p.tabular(p.meta())).color(p.faint()).nowrap());
     // The thread opens the way the direction opens a text; later messages begin plainly.
     let body = Prose::new("body", m.body).lead(index == 0).build(p);
-    let mut section = col()
-        .key(format!("msg-{index}"))
-        .w_full()
-        .gap(8.0)
-        .pt(18.0)
-        .pb(8.0)
-        .border_sides([p.hair.max(0.5), 0.0, 0.0, 0.0], p.spec.border)
-        .child(who)
-        .child(body);
+    let blocks = surface::blocks(p);
+    let mut section = col().key(format!("msg-{index}")).w_full().gap(8.0).child(who).child(body);
+    // On a continuous page a rule parts one message from the next; set as blocks, each is its own.
+    if !blocks {
+        section = section.pt(18.0).pb(8.0).border_sides([p.hair.max(0.5), 0.0, 0.0, 0.0], p.spec.border);
+    }
     if !m.files.is_empty() {
         let mut files = row().key("files").pt(6.0).gap(6.0).flex_wrap();
         for (i, f) in m.files.iter().enumerate() {
@@ -255,7 +242,7 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
         }
         section = section.child(files);
     }
-    section.pb(18.0)
+    if blocks { surface::block(section, p, index).mt(14.0) } else { section.pb(18.0) }
 }
 
 /// The reply: one quiet line until it is wanted, then the composer in its place.

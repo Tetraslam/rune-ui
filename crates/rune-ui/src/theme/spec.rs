@@ -378,6 +378,9 @@ pub enum LabelStyle {
     Bullet,
     /// A rubric: a pilcrow and the label, both in the red a scribe keeps for what begins.
     Rubric,
+    /// `── label ──────`: a box-drawing rule with the label set into it, as a terminal
+    /// program titles a region.
+    BoxRule,
 }
 
 /// Which ink a section label takes.
@@ -495,6 +498,19 @@ pub enum ChartStyle {
     Rough,
 }
 
+/// How a direction sets a self-contained piece of content (one message of a thread, one
+/// section of a report, one group of settings) apart from the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Block {
+    /// A rule between one and the next; the page is continuous.
+    #[default]
+    Plain,
+    /// Each is a tile of its own, and tiles of different weight take different spans.
+    Tile,
+    /// Each is a piece of paper mounted on the page: its own stock, a slight tilt, tape.
+    Clipping,
+}
+
 /// What stands before a navigation item's name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NavMark {
@@ -524,6 +540,10 @@ pub struct Idiom {
     pub lead: Lead,
     pub nav: NavMark,
     pub chart: ChartStyle,
+    pub block: Block,
+    /// The leading title of a page is a composed block: reversed, compressed, each line
+    /// scaled to fill the measure, as a title card is set.
+    pub stacked_titles: bool,
     /// Unread marks are set in the ink, leaving the accent for the one thing it means here.
     pub quiet_marks: bool,
     /// Dotted leaders run from a row's copy to its trailing figure, as on a receipt or a
@@ -545,6 +565,8 @@ impl Idiom {
             lead: Lead::Plain,
             nav: NavMark::Icon,
             chart: ChartStyle::Line,
+            block: Block::Plain,
+            stacked_titles: false,
             quiet_marks: false,
             leaders: false,
         }
@@ -576,6 +598,12 @@ impl Idiom {
     }
     pub const fn nav(self, nav: NavMark) -> Self {
         Self { nav, ..self }
+    }
+    pub const fn block(self, block: Block) -> Self {
+        Self { block, ..self }
+    }
+    pub const fn stacked_titles(self) -> Self {
+        Self { stacked_titles: true, ..self }
     }
     pub const fn chart(self, chart: ChartStyle) -> Self {
         Self { chart, ..self }
@@ -664,6 +692,8 @@ pub struct ThemeSpec {
     pub tight: bool,
     /// Forms are ruled sections on the open page, not boxes.
     pub open_forms: bool,
+    /// The insertion point is a block the width of a character cell.
+    pub block_caret: bool,
     /// The field print belongs to the one input that leads the window; every other field is plain.
     pub one_live_field: bool,
     pub type_voice: TypeVoice,
@@ -720,6 +750,8 @@ pub struct ThemeDraft {
     pub tight: bool,
     /// Forms are ruled sections on the open page, not boxes.
     pub open_forms: bool,
+    /// The insertion point is a block the width of a character cell.
+    pub block_caret: bool,
     /// The field print belongs to the one input that leads the window; every other field is plain.
     pub one_live_field: bool,
     pub type_voice: TypeVoice,
@@ -775,6 +807,7 @@ impl ThemeDraft {
             sketch: false,
             tight: false,
             open_forms: false,
+            block_caret: false,
             one_live_field: false,
             type_voice: TypeVoice::new(),
             idiom: Idiom::new(),
@@ -871,6 +904,11 @@ impl ThemeDraft {
     /// The field print is kept for the one input that leads the window.
     pub const fn one_live_field(self) -> Self {
         Self { one_live_field: true, ..self }
+    }
+
+    /// The insertion point is a block cursor, as a terminal's is.
+    pub const fn block_caret(self) -> Self {
+        Self { block_caret: true, ..self }
     }
 
     /// Rows stand close together.
@@ -1097,6 +1135,7 @@ impl ThemeDraft {
             sketch: self.sketch,
             tight: self.tight,
             open_forms: self.open_forms,
+            block_caret: self.block_caret,
             one_live_field: self.one_live_field,
             type_voice: self.type_voice,
             idiom: self.idiom,

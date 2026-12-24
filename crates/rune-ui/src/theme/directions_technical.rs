@@ -109,6 +109,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .tight()
         .open_forms()
+        .block_caret()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
         // Ghostty: the interface is made of terminal cells. A real window on a desk, an ANSI
@@ -135,17 +136,22 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 })
         })
         .shadow(0x06080d)
-        .build_of(SurfaceStyle::TechnicalHairline, 1.0, Radii { xs: 1.0, sm: 2.0, md: 3.0, lg: 5.0, xl: 8.0 }, false)
+        // A character grid has no curves: every corner is a cell's corner.
+        .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
         .voice(MONO.display(Family::Mono, 500.0, 0.0))
         .idiom(
             Idiom::new()
                 .selection(Selection::Invert)
-                .tab(TabStyle::Invert)
-                .label(LabelStyle::Plain, LabelInk::Accent)
-                .badge(BadgeStyle::Solid)
+                .tab(TabStyle::Bracket)
+                .nav(NavMark::Dash)
+                .chart(ChartStyle::Stepped)
+                .label(LabelStyle::BoxRule, LabelInk::Accent)
+                .badge(BadgeStyle::Bracket)
                 .marker(Marker::Glyph("\u{258d}")),
         )
         .tight()
+        .block_caret()
+        .open_forms()
         .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
 
         // A drawing sheet: white line on Prussian blue (blue line on white by day), a drafting
@@ -419,7 +425,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body(Family::Sans, 430.0, 590.0)
                 .label(Family::Sans, 590.0, -0.05),
         )
-        .idiom(Idiom::new().divider(Divider::None))
+        .idiom(Idiom::new().block(crate::theme::Block::Tile).divider(Divider::None))
         .tiled()
         .feel(MotionProfile::Studio, ShellStyle::FloatingSidebar, Density::Roomy),
 

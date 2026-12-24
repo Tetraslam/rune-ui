@@ -202,7 +202,8 @@ fn report(s: &App, p: Paint) -> El {
     let index = s.run.min(RUNS.len() - 1);
     let run = &RUNS[index];
     let outcome = outcome_of(s, index);
-    let inner = s.report.width - 2.0 * REPORT_PX;
+    // A block pads what it holds, so a chart inside one is that much narrower.
+    let inner = s.report.width - 2.0 * REPORT_PX - if surface::blocks(p) { 30.0 } else { 0.0 };
 
     let mut page = col().key("report-page").w_full().px(REPORT_PX).pt(26.0).pb(30.0);
     page = page.child(report_head(s, p, index, run, outcome));
@@ -315,6 +316,18 @@ fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
             },
         ],
     };
+    if surface::blocks(p) {
+        // Three blocks of unequal span: the finding takes the room, the two that support it share the rest.
+        let [lead, a, b] = cells;
+        return row()
+            .key("figures")
+            .w_full()
+            .gap(10.0)
+            .mt(16.0)
+            .items_stretch()
+            .child(surface::block(lead, p, 0).grow(1.7))
+            .child(col().grow(1.0).min_w(0.0).gap(10.0).child(surface::block(a, p, 1)).child(surface::block(b, p, 2)));
+    }
     row()
         .key("figures")
         .w_full()
@@ -326,13 +339,14 @@ fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
 }
 
 fn section(p: Paint, key: &str, title: &str, content: El) -> El {
-    col()
+    let body = col()
         .key(key.to_owned())
         .w_full()
-        .pt(24.0)
         .gap(12.0)
         .child(row().w_full().child(ornament::section_label(p, "section-label", title, 2).grow(1.0).shrink().min_w(0.0)))
-        .child(content)
+        .child(content);
+    // Each section is a block of its own where the direction sets blocks.
+    if surface::blocks(p) { surface::block(body, p, key.len()).mt(14.0) } else { body.pt(24.0) }
 }
 
 fn chart(p: Paint, run: &Run, width: f32) -> El {

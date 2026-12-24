@@ -72,7 +72,7 @@ impl<S: 'static> TextField<S> {
     pub fn build(self, p: Paint) -> El {
         let access = Rc::clone(&self.access);
         let on_submit = self.on_submit.clone();
-        let mut input = text_input(&self.value, p.row_title())
+        let mut input = crate::surface::caret(text_input(&self.value, p.row_title()), p, p.row_title())
             .key(format!("{}-input", self.key))
             .single_line()
             .label(self.label.clone().unwrap_or_else(|| self.placeholder.clone()))
@@ -226,7 +226,7 @@ impl<S: 'static> Composer<S> {
         let on_submit_key = self.on_submit.clone();
         let on_submit_btn = self.on_submit.clone();
 
-        let editor = text_input(&self.state.body, p.reading())
+        let editor = crate::surface::caret(text_input(&self.state.body, p.reading()), p, p.reading())
             .key(input_key.clone())
             .label(self.placeholder.clone())
             .wrap()

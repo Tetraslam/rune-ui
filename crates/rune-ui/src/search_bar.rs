@@ -128,7 +128,7 @@ impl<S: 'static> SearchBar<S> {
             )
             .child(icon(&icons::SEARCH, 14.0).color(p.muted()).a11y_hidden())
             .child(
-                text_input(&self.state.edit, p.row_title())
+                crate::surface::caret(text_input(&self.state.edit, p.row_title()), p, p.row_title())
                     .key(input_key)
                     .single_line()
                     .label(self.placeholder.clone())

@@ -170,6 +170,60 @@ pub fn bevel(el: El, p: Paint, raised: bool) -> El {
         .box_shadow(edge(-1.0, outer_br))
 }
 
+/// Gives a text field the direction's insertion point: a block the width of a character cell
+/// where the direction is a terminal, the thin bar everywhere else.
+pub fn caret(input: El, p: Paint, font: TextStyle) -> El {
+    if !p.spec.block_caret {
+        return input;
+    }
+    input
+        .caret_style(rune::CaretStyle { width: (font.size * 0.6).round(), inset: 0.0, radius: 0.0, pulse: None })
+        .caret_color(p.spec.ink.alpha(0.55))
+}
+
+/// Whether this direction sets content in blocks of their own ([`block`]) and not on one
+/// continuous page.
+pub fn blocks(p: Paint) -> bool {
+    p.spec.idiom.block != crate::theme::Block::Plain
+}
+
+/// Sets `el` (a piece of content, not yet padded) as the direction sets a block: left as it
+/// is on a continuous page, a tile in a grid of tiles, or a clipping mounted on the page.
+/// `seed` picks which stock and which tilt a clipping gets, so neighbours differ and a block
+/// keeps its own from frame to frame.
+pub fn block(el: El, p: Paint, seed: usize) -> El {
+    use crate::theme::Block;
+    let s = p.spec;
+    match s.idiom.block {
+        Block::Plain => el,
+        Block::Tile => {
+            // A tile within a tile: a step down from the pane it sits in, with its own edge.
+            let fill = mix_srgb(s.bg_card, s.ink, if p.dark() { 0.07 } else { 0.035 });
+            p.corner(el.padding(14.0), p.m.radii.lg).fill(fill).border(p.hair.max(0.5), s.border)
+        }
+        Block::Clipping => {
+            // Three stocks (writing paper, a ruled index card's cream, kraft) and four tilts.
+            let stocks = if p.dark() { [0x2f2a24, 0x353026, 0x3a3127] } else { [0xfffdf7, 0xfbf3dc, 0xeadcc2] };
+            let tilt = [-0.006, 0.004, -0.003, 0.007][seed % 4];
+            let tape = crate::color::srgb(if p.dark() { 0x8a7f5a } else { 0xe6d9a8 }).alpha(0.72);
+            el.padding(16.0)
+                .fill(crate::color::srgb(stocks[seed % 3]))
+                .rotate(tilt)
+                .box_shadow(Shadow { y: 1.0, blur: 3.0, color: s.shadow_color.alpha(if p.dark() { 0.5 } else { 0.18 }), ..Shadow::default() })
+                .box_shadow(Shadow { y: 0.5, blur: 0.0, color: s.shadow_color.alpha(0.10), ..Shadow::default() })
+                .child(
+                    rune::el()
+                        .key("tape")
+                        .absolute(if seed % 2 == 0 { 28.0 } else { 120.0 }, -7.0)
+                        .size(58.0, 15.0)
+                        .fill(tape)
+                        .rotate(-tilt * 7.0)
+                        .a11y_hidden(),
+                )
+        }
+    }
+}
+
 /// How a scrolling page meets its edges. Copy dissolves over the height of a line at the foot,
 /// so a line the viewport cannot hold whole goes quietly instead of being sliced through its
 /// letters. Only a page inside a sunken well is clipped hard: there the well's own edge is the

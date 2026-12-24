@@ -97,6 +97,7 @@ pub fn label_copy(p: Paint, title: &str) -> String {
     match p.spec.idiom.label {
         LabelStyle::Bracket => format!("[ {cased} ]"),
         LabelStyle::Markdown => format!("## {}", title.to_lowercase()),
+        LabelStyle::BoxRule => title.to_lowercase(),
         LabelStyle::Rubric => format!("\u{b6} {cased}"),
         _ => cased,
     }
@@ -120,6 +121,15 @@ pub fn section_label(p: Paint, key: &str, title: &str, level: u32) -> El {
             .min_w(0.0)
             .child(heading(ink))
             .child(el().key("rule").grow(1.0).min_w(8.0).h(hair).fill(p.spec.border_strong).a11y_hidden()),
+        // Drawn with rules, not typed: a string of box characters would break at any width.
+        LabelStyle::BoxRule => row()
+            .key(key.to_owned())
+            .gap(8.0)
+            .center_y()
+            .min_w(0.0)
+            .child(el().key("lead-rule").w(14.0).h(1.0).fill(p.spec.border_strong).a11y_hidden())
+            .child(heading(ink))
+            .child(el().key("rule").grow(1.0).min_w(8.0).h(1.0).fill(p.spec.border_strong).a11y_hidden()),
         LabelStyle::Band => row()
             .key(key.to_owned())
             .h(20.0)

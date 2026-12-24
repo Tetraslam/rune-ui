@@ -562,7 +562,24 @@ pub fn caption(p: Paint, copy: impl Into<String>) -> El {
 /// A settings page: its sections, `section_gap` apart. Picking another pane swaps the page on the
 /// next frame: the old one never lingers, fading, over the new one's words.
 pub fn page(p: Paint, key: impl Into<String>, sections: impl IntoIterator<Item = El>) -> El {
-    col().key(key.into()).gap(p.m.section_gap).transition(Transition::none()).children(sections)
+    let sections: Vec<El> = sections.into_iter().collect();
+    let page = col().key(key.into()).gap(p.m.section_gap).transition(Transition::none());
+    if p.spec.idiom.block != crate::theme::Block::Tile || p.layout.stacked_rows || sections.len() < 3 {
+        return page.children(sections);
+    }
+    // A grid of tiles: the first group runs the full width, the rest stand two abreast, so the
+    // page is composed of different spans instead of one stack of equal slabs.
+    let mut sections = sections.into_iter();
+    let mut page = page.children(sections.next());
+    let mut pair = 0;
+    while let Some(left) = sections.next() {
+        let cell = |section: El| col().grow(1.0).shrink().min_w(0.0).w(0.0).child(section);
+        let mut line = row().key(format!("pair-{pair}")).w_full().gap(p.m.section_gap).items_start().child(cell(left));
+        line = line.children(sections.next().map(cell));
+        page = page.child(line);
+        pair += 1;
+    }
+    page
 }
 
 #[cfg(test)]

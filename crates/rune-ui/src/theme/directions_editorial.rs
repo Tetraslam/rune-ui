@@ -353,7 +353,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 15.5, 25.0),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().block(crate::theme::Block::Clipping)
                 .selection(Selection::Marker)
                 .tab(TabStyle::Folder)
                 .label(LabelStyle::Plain, LabelInk::Ink)
