@@ -221,6 +221,15 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
     who = who
         .child(text(m.from).font(p.strong()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0))
         .child(text(m.when).font(p.tabular(p.meta())).color(p.faint()).nowrap());
+    if p.spec.idiom.catalogue {
+        // A catalogue records a letter as it records an object: numbered, attributed, dated.
+        let files = match m.files.len() {
+            0 => "none".to_owned(),
+            1 => m.files[0].name.to_owned(),
+            n => format!("{n} files"),
+        };
+        who = ornament::register(p, "who", &[("No.", format!("{:02}", index + 1)), ("From", m.from.to_owned()), ("Received", m.when.to_owned()), ("Enclosed", files)]);
+    }
     // The thread opens the way the direction opens a text; later messages begin plainly.
     let body = Prose::new("body", m.body).lead(index == 0).build(p);
     let blocks = surface::blocks(p);

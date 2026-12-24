@@ -274,7 +274,11 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
                 )
                 .child(action),
         )
-        .child(text(format!("Started {}. {state}.", run.started)).key("run-state").font(p.description()).color(p.muted()).wrap().w_full())
+        .child(if p.spec.idiom.catalogue {
+            ornament::register(p, "run-state", &[("Started", run.started.to_owned()), ("Steps", thousands(run.steps)), ("Duration", run.wall.to_owned()), ("Against", BASELINE.to_owned())])
+        } else {
+            text(format!("Started {}. {state}.", run.started)).key("run-state").font(p.description()).color(p.muted()).wrap().w_full()
+        })
         .child(text(data::note(run)).key("run-note").font(p.reading()).color(p.text()).wrap().w_full().pt(8.0).selectable(true))
 }
 

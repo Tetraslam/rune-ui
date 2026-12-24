@@ -556,6 +556,12 @@ pub struct Idiom {
     /// The leading title of a page is a composed block: reversed, compressed, each line
     /// scaled to fill the measure, as a title card is set.
     pub stacked_titles: bool,
+    /// The leading title of a page is a sign: a band of the ink with a stripe along its top,
+    /// the destination's bullet, and the title in white.
+    pub band_titles: bool,
+    /// Facts about a thing (who, when, which) are set as a ruled register of labelled
+    /// fields, as a catalogue card sets them, not as a line of prose.
+    pub catalogue: bool,
     /// The leading title of a page is set on a rising diagonal over a bar.
     pub slanted_titles: bool,
     /// Unread marks are set in the ink, leaving the accent for the one thing it means here.
@@ -581,6 +587,8 @@ impl Idiom {
             chart: ChartStyle::Line,
             block: Block::Plain,
             stacked_titles: false,
+            band_titles: false,
+            catalogue: false,
             slanted_titles: false,
             quiet_marks: false,
             leaders: false,
@@ -619,6 +627,12 @@ impl Idiom {
     }
     pub const fn slanted_titles(self) -> Self {
         Self { slanted_titles: true, ..self }
+    }
+    pub const fn catalogue(self) -> Self {
+        Self { catalogue: true, ..self }
+    }
+    pub const fn band_titles(self) -> Self {
+        Self { band_titles: true, ..self }
     }
     pub const fn stacked_titles(self) -> Self {
         Self { stacked_titles: true, ..self }

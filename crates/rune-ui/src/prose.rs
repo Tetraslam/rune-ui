@@ -125,6 +125,36 @@ impl Headline {
 
     pub fn build(self, p: Paint) -> El {
         let s = p.spec;
+        if s.idiom.band_titles {
+            // A station sign: the band, the thin stripe a hand's breadth from its top, the line's
+            // bullet, then where you are.
+            let kicker = self.kicker.clone().unwrap_or_default();
+            return col()
+                .key(self.key)
+                .w_full()
+                .fill(s.ink)
+                .child(rune::el().key("stripe").w_full().h(2.0).mt(7.0).fill(s.bg_panel).a11y_hidden())
+                .child(
+                    row()
+                        .key("sign")
+                        .w_full()
+                        .px(14.0)
+                        .pt(12.0)
+                        .pb(14.0)
+                        .gap(12.0)
+                        .items_start()
+                        .child(crate::ornament::route_bullet(p, &self.title, 30.0).mt(2.0))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .min_w(0.0)
+                                .gap(4.0)
+                                .child(text(p.format_title(&self.title)).role("heading").level(1).font(p.headline()).color(s.bg_panel).wrap().w_full().selectable(true))
+                                .children((!kicker.is_empty()).then(|| text(kicker).key("kicker").font(p.meta()).color(s.bg_panel.alpha(0.72)).nowrap())),
+                        ),
+                );
+        }
         if s.idiom.slanted_titles {
             // The poster's axis: the title rises to the right over a bar of the accent, and the
             // page under it stays level.

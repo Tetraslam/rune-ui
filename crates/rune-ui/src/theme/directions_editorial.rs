@@ -196,7 +196,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.14),
         )
         .idiom(
-            Idiom::new().quiet_marks().nav(NavMark::Text)
+            Idiom::new().quiet_marks().nav(NavMark::Text).catalogue()
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Plain, LabelInk::Muted)

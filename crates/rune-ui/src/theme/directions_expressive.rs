@@ -236,11 +236,13 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         } else {
             d.surfaces(0xf6d3d6, 0xf6d3d6, 0xfffaf0, 0xffffff, 0xffffff)
                 .inks(0x111111, 0x00a6a6)
-                .select(0x9fe3dc)
+                .select(0xffd23f)
                 .print_ink(0x111111)
                 .borders(0x111111, 0x111111)
         })
-        .shadow(if dark { 0x000000 } else { 0x111111 })
+        // The shadow is a second piece of laminate, never black: teal under pink by day, pink
+        // under charcoal by night.
+        .shadow(if dark { 0xff6fa8 } else { 0x00a6a6 })
         .build_of(SurfaceStyle::HardOffset, 2.0, RADII_LUSH, false)
         .voice(
             TypeVoice::new()
@@ -260,9 +262,13 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .divider(Divider::Thick)
                 .marker(Marker::Diamond),
         )
-        .ground(Texture::Terrazzo, if dark { 0.40 } else { 0.45 })
+        // Mismatched corners on every piece, and the laminate's pattern as the surface the
+        // list lies on: the reader is one plain sheet set down on it.
+        .leaf_corners()
+        .reading_sheet()
+        .ground(Texture::Terrazzo, if dark { 0.20 } else { 0.17 })
         .sidebar_fade(0.0)
-        .feel(MotionProfile::Lively, ShellStyle::FloatingPanel, Density::Roomy),
+        .feel(MotionProfile::Lively, ShellStyle::FloatingSidebar, Density::Roomy),
 
         // A rave flyer: fluorescent yellow-green against violet, one heavy wide face for the
         // headline, compact mono for the logistics.

@@ -401,7 +401,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 700.0, 0.0),
         )
         .idiom(
-            Idiom::new().quiet_marks().nav(NavMark::Bullet)
+            Idiom::new().band_titles().quiet_marks().nav(NavMark::Bullet)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Ink)

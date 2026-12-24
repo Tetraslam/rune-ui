@@ -50,6 +50,32 @@ pub fn divider_in(p: Paint, key: &str, color: Color) -> El {
     }
 }
 
+/// A register of labelled fields, ruled above and below and between: each fact under its own
+/// small label, as a catalogue card or a specimen label records them. The last field takes the
+/// room that is left.
+pub fn register(p: Paint, key: &str, fields: &[(&str, String)]) -> El {
+    let hair = p.hair.max(0.5);
+    let rule = p.spec.border_strong;
+    let last = fields.len().saturating_sub(1);
+    let mut cells = row().key(key.to_owned()).w_full().border_sides([hair, 0.0, hair, 0.0], rule);
+    for (i, (label, value)) in fields.iter().enumerate() {
+        let mut cell = col()
+            .key(format!("field-{i}"))
+            .py(6.0)
+            .pr(14.0)
+            .pl(if i == 0 { 0.0 } else { 10.0 })
+            .gap(1.0)
+            .min_w(0.0)
+            .child(text(p.format_label(label)).font(p.label()).color(p.faint()).nowrap())
+            .child(text(value.clone()).font(p.tabular(p.row_title())).color(p.text()).truncate());
+        if i > 0 {
+            cell = cell.border_sides([0.0, 0.0, 0.0, hair], rule);
+        }
+        cells = cells.child(if i == last { cell.grow(1.0).shrink() } else { cell });
+    }
+    cells
+}
+
 /// A dotted leader that takes whatever room its row has left, sitting on the copy's baseline.
 pub fn leader(p: Paint, color: Color) -> El {
     // It gives way entirely when the copy needs the room: a stub of three dots says nothing.
