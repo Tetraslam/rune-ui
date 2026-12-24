@@ -941,6 +941,11 @@ impl ThemeDraft {
         Self { atmosphere, detail_sheet: true, ..self }
     }
 
+    /// The reading pane of a split is a sheet of its own on the ground.
+    pub const fn reading_sheet(self) -> Self {
+        Self { detail_sheet: true, ..self }
+    }
+
     /// Corners take a leaf's form.
     pub const fn leaf_corners(self) -> Self {
         Self { leaf_corners: true, ..self }

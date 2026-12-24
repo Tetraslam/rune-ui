@@ -519,6 +519,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .idiom(Idiom::new().marker(Marker::Ring))
         .accent_selection()
         .leaf_corners()
+        .reading_sheet()
         // Linen is the housing; what is read lies on clean sheets, so the weave never runs
         // under copy or a chart.
         .ground(Texture::Linen, 0.05)
