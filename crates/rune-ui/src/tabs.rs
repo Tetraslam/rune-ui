@@ -119,8 +119,11 @@ impl TabBar {
             let glide = |shape: El, part: &str| {
                 // A filled indicator flying along the strip blots out the tabs it crosses; only
                 // a line under them travels.
-                if ornament::glides(p) && p.spec.idiom.tab == crate::theme::TabStyle::Underline {
-                    shape.matched(format!("{strip_key}-{part}")).matched_in_place().matched_motion(ornament::glide_spring(p)).animated_changes()
+                // Every indicator cuts with its label. A line still on its way under the tab
+                // between says the wrong thing for as long as it travels.
+                if false && ornament::glides(p) {
+                    shape.matched(format!("{strip_key}-{part}")).matched_in_place()// Quick: the line is under the new tab before the eye has left the old one.
+                        .matched_motion(rune::Spring::new(0.07, 0.0)).animated_changes()
                 } else {
                     // An indicator that cuts is gone from the old tab in the frame it lands.
                     shape.transition(rune::Transition::none())

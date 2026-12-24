@@ -212,7 +212,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new().quiet_marks().chart(ChartStyle::Drafting)
+            Idiom::new().block(crate::theme::Block::Tile).quiet_marks().chart(ChartStyle::Drafting)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Boxed)
                 .label(LabelStyle::Bullet, LabelInk::Ink)
@@ -299,7 +299,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new().quiet_marks()
+            Idiom::new().stacked_titles().quiet_marks()
                 .selection(Selection::Outline)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Rule, LabelInk::Muted)

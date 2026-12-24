@@ -303,7 +303,13 @@ impl Segmented {
         // Written choices carry their mark in the text, so it is measured with them.
         let mark = if SegLook::of(p) == SegLook::Written { rune::text::measure("(*) ", &[], font, None).0.ceil() } else { 0.0 };
         let floor = self.floor;
-        self.labels.iter().map(|l| (rune::text::measure(l, &[], font, None).0.ceil() + pad + mark).max(floor)).collect()
+        let needs: Vec<f32> = self.labels.iter().map(|l| (rune::text::measure(l, &[], font, None).0.ceil() + pad + mark).max(floor)).collect();
+        if SegLook::of(p) == SegLook::Written && floor > 0.0 {
+            // Written, the marks are a column: every choice takes the widest one's width.
+            let widest = needs.iter().copied().fold(0.0, f32::max).max(floor + mark);
+            return needs.iter().map(|_| widest).collect();
+        }
+        needs
     }
 
     /// The room a fixed width leaves the segments inside the groove.

@@ -468,6 +468,18 @@ impl SettingsCard {
             }
             return group;
         }
+        if p.spec.idiom.block == crate::theme::Block::Clipping {
+            // A slip of paper taped to the page, like everything else that is mounted here.
+            let seed = self.key.len();
+            let mut slip = col().key(self.key);
+            for (index, row) in self.rows.into_iter().enumerate() {
+                if index > 0 {
+                    slip = slip.child(card_divider(p, format!("sep{index}")));
+                }
+                slip = slip.child(row);
+            }
+            return surface::block(slip, p, seed);
+        }
         let mut card = surface::apply(col().key(self.key), p, SurfaceLevel::Card, radius);
         for (index, row) in self.rows.into_iter().enumerate() {
             if index > 0 {

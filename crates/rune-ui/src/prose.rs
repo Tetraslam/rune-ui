@@ -124,6 +124,21 @@ impl Headline {
 
     pub fn build(self, p: Paint) -> El {
         let s = p.spec;
+        if s.idiom.slanted_titles {
+            // The poster's axis: the title rises to the right over a bar of the accent, and the
+            // page under it stays level.
+            return col()
+                .key(self.key)
+                .w_full()
+                .gap(6.0)
+                .pt(18.0)
+                .pb(14.0)
+                .origin(0.0, 1.0)
+                .rotate(-0.045)
+                .child(text(p.format_title(&self.title)).role("heading").level(1).font(p.headline()).color(p.text()).wrap().w_full().selectable(true))
+                .child(rune::el().key("bar").w(self.measure * 0.62).h(6.0).fill(s.accent).a11y_hidden())
+                .child(rune::el().key("bar-2").w(self.measure * 0.28).h(2.0).fill(s.ink).a11y_hidden());
+        }
         if !s.idiom.stacked_titles {
             return text(p.format_title(&self.title))
                 .key(self.key)

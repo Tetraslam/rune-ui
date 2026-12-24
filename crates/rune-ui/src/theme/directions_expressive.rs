@@ -211,7 +211,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label_scale(1.2),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().slanted_titles()
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Overline, LabelInk::Ink)
@@ -443,7 +443,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .accent_selection()
         .panel(Texture::Grain, 0.05)
-        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Roomy),
+        // The list lies in the open; what is read is the one slab laid over it.
+        .reading_sheet()
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Roomy),
 
         // A San Francisco lobby: cream stone for surfaces, old bronze for fine borders and
         // directory lettering, a double rule where a cornice would step.
@@ -669,7 +671,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 580.0, 0.0),
         )
         .idiom(Idiom::new().selection(Selection::Gloss).tab(TabStyle::Gloss))
-        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Standard),
+        // The list lies in the open; what is read is the one slab laid over it.
+        .reading_sheet()
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Standard),
 
         // Y2K: brushed silver and lozenge controls by day, a gunmetal player with a luminous
         // green readout by night. Square compact lettering for what the machine names.

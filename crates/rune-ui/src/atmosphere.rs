@@ -36,9 +36,9 @@ fn noise(a: u32, b: u32) -> f32 {
 /// none is a regular blob.
 fn outline(cx: f32, cy: f32, rx: f32, ry: f32, seed: u32, scale: f32) -> Vec<[f32; 2]> {
     let phase = |k: u32| noise(seed, k) * std::f32::consts::TAU;
-    (0..72)
+    (0..220)
         .map(|i| {
-            let t = i as f32 / 72.0 * std::f32::consts::TAU;
+            let t = i as f32 / 220.0 * std::f32::consts::TAU;
             let wobble = 1.0
                 + 0.17 * (2.0 * t + phase(1)).sin()
                 + 0.11 * (3.0 * t + phase(2)).sin()
@@ -126,14 +126,8 @@ fn wash(p: Paint) -> Shape {
 fn window_light(p: Paint) -> Shape {
     let dark = p.dark();
     let warm = srgb(if dark { 0xffc890 } else { 0xfff3d6 });
-    let cool = srgb(if dark { 0x070a1c } else { 0x7f93c4 });
     let near = if dark { 0.14 } else { 0.66 };
     let mut shape = Shape::new();
-    // The shade of the room, deepening toward the corner furthest from the window.
-    shape = shape.triangles(
-        vec![[W, H], [W * 0.25, H], [W, H * 0.1]],
-        vec![cool.alpha(if dark { 0.4 } else { 0.11 }), cool.alpha(0.0), cool.alpha(0.0)],
-    );
     // Four panes in two rows, parted by the shadow of the glazing bars. Each is a
     // parallelogram running down and to the right.
     let slant = 0.62;
@@ -158,11 +152,7 @@ fn window_light(p: Paint) -> Shape {
             shape = shape.triangles(vec![a, b, c, a, c, d], vec![top, top, foot, top, foot, foot]);
         }
     }
-    // The light that spills past the patches: a broad soft fall from the same corner.
-    shape.triangles(
-        vec![[0.0, 0.0], [W * 0.9, 0.0], [0.0, H * 1.1]],
-        vec![warm.alpha(near * 0.55), warm.alpha(0.0), warm.alpha(0.0)],
-    )
+    shape
 }
 
 #[cfg(test)]

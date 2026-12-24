@@ -239,6 +239,10 @@ impl<'a, S: 'static> Picker<'a, S> {
             let ring = |el: El| el.focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 2.0), crate::interact::ring(p).2);
             match look {
                 // A combo box: a sunk field, and its arrow on a raised button of its own.
+                SegLook::Keys if p.spec.surface_style != crate::theme::SurfaceStyle::BevelClassic => {
+                    let pill = ring(visual.rounded_for(p, m.radii.sm));
+                    if open { pill.fill(c.hover) } else { pill }
+                }
                 SegLook::Keys => ring(surface::control_field(visual.min_w(132.0).pr(2.0).child(el().key("spacer").grow(1.0).min_w(0.0)), p, 0.0, open)),
                 // Written, the brackets are the control.
                 SegLook::Written => ring(visual),
@@ -251,7 +255,7 @@ impl<'a, S: 'static> Picker<'a, S> {
                 }
             }
         };
-        let chevron = if !field && look == crate::segmented::SegLook::Keys {
+        let chevron = if !field && look == crate::segmented::SegLook::Keys && p.spec.surface_style == crate::theme::SurfaceStyle::BevelClassic {
             surface::bevel(el().key("arrow-button").size(18.0, 18.0).center().fill(p.spec.bg_panel), p, true).child(chevron)
         } else {
             chevron

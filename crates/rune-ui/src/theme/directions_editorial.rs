@@ -8,7 +8,7 @@ use crate::settings::ShellStyle;
 use crate::theme::directions::DirectionTheme;
 use crate::theme::spec::{
     BadgeStyle, ChartStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, NavMark, MotionProfile, RADII_CRISP,
-    RADII_SQUARE, RADII_STUDIO, Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
+    RADII_SQUARE, Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 use crate::theme::{Density, Radii};
 
@@ -48,7 +48,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .backdrop(0xd7e2e2, 0xeadfc8)
                 .glow(0xffe9b5)
         })
-        .build_of(SurfaceStyle::SoftBloom, 0.5, RADII_STUDIO, true)
+        // A book, not an app: its controls are printed, its page one sheet under the sky.
+        .build_of(SurfaceStyle::PrintOutline, 1.0, RADII_CRISP, false)
         .voice(
             TypeVoice::new()
                 .display(SERIF, 600.0, -0.2)
@@ -63,7 +64,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.04),
         )
         .idiom(
-            Idiom::new().lead(Lead::Initial)
+            Idiom::new().lead(Lead::Initial).nav(NavMark::Text)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .badge(BadgeStyle::Plain)
@@ -71,7 +72,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .accent_selection()
         .panel(Texture::Grain, 0.05)
-        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Roomy),
+        .reading_sheet()
+        .open_forms()
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Roomy),
 
         // Palladium: a monumental didone over a great deal of unprinted page. No ornament.
         DirectionTheme::EditorialGrandeur => (if dark {

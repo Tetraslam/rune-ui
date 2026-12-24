@@ -125,7 +125,7 @@ pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
             row.child(lit(p.corner(el().key("hover-tint").pin(Some(inset), Some(inset), Some(inset), Some(inset)).a11y_hidden(), (radius - inset).max(0.0)).fill(tint), 1.6))
         }
         // The slab's own backing, come forward on its lean before the slab does.
-        Selection::Slab => row.child(lit(under("hover-slab").fill(s.ink).slant(ornament::LEAN), if p.dark() { 0.24 } else { 0.14 })),
+        Selection::Slab => row.child(lit(under("hover-slab").fill(s.shadow_color).slant(ornament::LEAN).offset(3.0, 3.0), 0.7)),
         // Selection is ruled off; hover is the paper shifting between where the rules would be.
         Selection::Rules => row.child(lit(under("hover-shift").fill(tint), 1.0)),
         // The cursor, hollow: where it would land.
