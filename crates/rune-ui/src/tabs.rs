@@ -113,7 +113,7 @@ impl TabBar {
             // A tab's own content changes in one frame: its label takes its weight and its count its
             // ink at once, so nothing is ever drawn twice or over its neighbour. Only the
             // indicator, where the direction moves one, travels.
-            let mut tab = row().key(format!("tab-{}", item.id)).role("tab").h(h).px(px).gap(5.0).center_y().instant_changes();
+            let mut tab = row().key(format!("tab-{}", item.id)).role("tab").h(h).px(px).gap(5.0).center_y().instant_changes().motion(rune::Spring::NONE);
             let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
             // The active tab's indicator is one shared shape: it flies to the tab you pick.
             let glide = |shape: El, part: &str| {

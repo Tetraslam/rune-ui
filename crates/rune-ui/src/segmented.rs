@@ -408,14 +408,20 @@ impl Segmented {
                 .h(inner_h)
                 .min_w(0.0)
                 .px(pad)
-                .center()
+                .center_y()
                 .rounded_for(p, inner_r)
                 .keyboard_focus_only()
                 .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2);
             // An off segment doesn't light under the pointer, as a native disabled item doesn't.
             // A bank of keys: every choice is a button, and the chosen one is the one held in.
             if look == SegLook::Keys && !checked {
-                seg = surface::bevel(seg.fill(p.spec.bg_panel), p, true);
+                seg = if p.spec.surface_style == crate::theme::SurfaceStyle::BevelClassic {
+                    surface::bevel(seg.fill(p.spec.bg_panel), p, true)
+                } else {
+                    // A moulded key: its own face, rim and contact shadow.
+                    let (top, bottom) = surface::control_rim(p);
+                    seg.fill(p.spec.bg_control).border_gradient(p.spec.border_width.max(RIM), top, bottom).shadow(1.0, 2.0, surface::control_contact(p))
+                };
             }
             if look == SegLook::Blocks && !checked {
                 seg = seg.border(p.spec.border_width.max(1.0), p.spec.border_strong);
@@ -426,6 +432,8 @@ impl Segmented {
             if let Some(help) = &help {
                 seg = seg.help(help.clone());
             }
+            // Written marks stand in a column: `(*)` under `( )`, whatever the label's length.
+            let seg = if look == SegLook::Written { seg } else { seg.justify_center() };
             let seg = p.k.disabled_dim_alpha(seg.child(ink), !live, DISABLED_DIM);
             let mut item = SegmentedItem::new(keys[i].clone(), label.clone()).visual(seg).disabled(!live);
             if let Some(help) = help {
@@ -469,6 +477,11 @@ impl SegLook {
         use crate::theme::SurfaceStyle;
         if surface::KeyLook::of(p) == surface::KeyLook::Written {
             return Self::Written;
+        }
+        // A studio direction whose selection is a solid key (Braun's black ones) has a bank of
+        // keys too, each standing on its own.
+        if p.spec.surface_style == SurfaceStyle::StudioLit && p.spec.idiom.selection == crate::theme::Selection::Invert && p.spec.motion != crate::theme::MotionProfile::Instant {
+            return Self::Keys;
         }
         match p.spec.surface_style {
             SurfaceStyle::BevelClassic => Self::Keys,

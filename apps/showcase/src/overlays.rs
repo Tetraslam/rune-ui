@@ -18,6 +18,8 @@ pub fn mount(s: &App, p: Paint, layer: &mut Vec<El>) {
         Dialog::Compose => (compose(s, p), "compose"),
     };
     ModalSheet::new("dialog", panel)
+        // A sheet takes the whole window: nothing beside it stays lit while you write in it.
+        .bounds(rune_ui::modal::ScrimBounds::Window)
         .on_close(|s: &mut App| s.dialog = None)
         .shell(s.shell)
         .sidebar(&s.sidebar)

@@ -289,7 +289,16 @@ fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
     // The first figure is the finding; the others support it and are set smaller.
     let figure = |key: &str, value: String, unit: &str, caption: String, ink: Color| {
         let lead = matches!(key, "f-delta" | "f-progress" | "f-state");
-        let mut value_row = row().gap(4.0).items_baseline().child(text(value).font(if lead { p.tabular(p.display()) } else { supporting }).color(ink).nowrap());
+        // In a tile of its own the finding is set as large as the tile allows.
+        let finding = {
+            let mut f = p.tabular(p.display());
+            if surface::blocks(p) {
+                f.size = (f.size * 1.9).round();
+                f.line_height = (f.line_height * 1.9).round();
+            }
+            f
+        };
+        let mut value_row = row().gap(4.0).items_baseline().child(text(value).font(if lead { finding } else { supporting }).color(ink).nowrap());
         if !unit.is_empty() {
             value_row = value_row.child(text(unit.to_owned()).font(p.description()).color(p.muted()).nowrap());
         }

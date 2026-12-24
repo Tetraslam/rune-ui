@@ -282,9 +282,7 @@ impl LineChart {
             }
         }
         let lead_end = ends.iter().find(|(_, _, s)| s.lead).map(|&(x, y, _)| [x, y]);
-        let other_end = ends.iter().find(|(_, _, s)| !s.lead).map(|&(x, y, _)| [x, y]);
-        match (style, lead_end) {
-            (ChartStyle::Reticle, Some([x, y])) => {
+        if let (ChartStyle::Reticle, Some([x, y])) = (style, lead_end) {
                 // A crosshair held on the latest reading, and a box round it.
                 let line = p.spec.accent.alpha(0.55);
                 shape = shape
@@ -292,19 +290,6 @@ impl LineChart {
                     .stroke(vec![[x, pad], [x, y - 7.0]], hair.max(1.0), line)
                     .stroke(vec![[x, y + 7.0], [x, plot_h - pad]], hair.max(1.0), line)
                     .stroke(vec![[x - 5.0, y - 5.0], [x + 5.0, y - 5.0], [x + 5.0, y + 5.0], [x - 5.0, y + 5.0], [x - 5.0, y - 5.0]], 1.0, p.spec.accent);
-            }
-            (ChartStyle::Drafting, Some([x, y])) => {
-                if let Some([_, other]) = other_end.filter(|o| (o[1] - y).abs() >= 4.0) {
-                    // The gap between the two latest readings, dimensioned as a drawing would.
-                    let dx = (x - 10.0).max(0.0);
-                    let ink = p.spec.ink;
-                    shape = shape
-                        .stroke(vec![[dx, y], [dx, other]], 1.0, ink)
-                        .stroke(vec![[dx - 3.0, y], [dx + 3.0, y]], 1.0, ink)
-                        .stroke(vec![[dx - 3.0, other], [dx + 3.0, other]], 1.0, ink);
-                }
-            }
-            _ => {}
         }
 
         // Names sit at the ends of their lines; two that would collide are nudged apart.

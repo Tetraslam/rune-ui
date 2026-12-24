@@ -283,7 +283,7 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     k.c.border_focus = spec.focus;
 
     let ink_hover = rune::theme::for_blend(spec.ink.alpha(if spec.dark { 0.08 } else { 0.055 }), spec.bg_panel);
-    let ink_press = rune::theme::for_blend(spec.ink.alpha(if spec.dark { 0.14 } else { 0.10 }), spec.bg_panel);
+    let ink_press = rune::theme::for_blend(spec.ink.alpha(if spec.dark { 0.14 } else { 0.12 }), spec.bg_panel);
     k.c.hover = ink_hover;
     k.c.pressed = ink_press;
 

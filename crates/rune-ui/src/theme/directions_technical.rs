@@ -217,7 +217,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .tab(TabStyle::Boxed)
                 .label(LabelStyle::Bullet, LabelInk::Ink)
                 .badge(BadgeStyle::Solid)
-                .marker(Marker::Square),
+                .marker(Marker::Dot),
         )
         .accent_selection()
         .ground(Texture::Grid, if dark { 0.14 } else { 0.12 })
@@ -319,7 +319,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         })
         .borders(if dark { 0x8a8880 } else { 0x55555c }, if dark { 0x3a3a40 } else { 0xb9b7b0 })
         .shadow(0x1a1a1a)
-        .build_of(SurfaceStyle::StudioLit, 0.5, RADII_SQUARE, false)
+        // Everything is printed on the one sheet: nothing stands off it.
+        .build_of(SurfaceStyle::PrintOutline, 1.0, RADII_SQUARE, false)
         .voice(MONO.display(Family::Mono, 500.0, 1.6).display_upper().display_scale(1.12).label_upper())
         .idiom(
             Idiom::new().nav(NavMark::Text).leaders()

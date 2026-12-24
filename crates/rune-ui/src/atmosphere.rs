@@ -70,7 +70,7 @@ fn wash(p: Paint) -> Shape {
         (930.0, 80.0, 180.0, 140.0, 1),
         (560.0, 320.0, 170.0, 130.0, 3),
     ];
-    let (body, rim, soft) = if dark { (0.17, 0.30, 0.12) } else { (0.11, 0.22, 0.085) };
+    let (body, rim) = if dark { (0.17, 0.26) } else { (0.11, 0.19) };
     let mut shape = Shape::new();
     for (n, &(cx, cy, rx, ry, ink)) in washes.iter().enumerate() {
         let seed = 17 + n as u32 * 31;
@@ -80,17 +80,13 @@ fn wash(p: Paint) -> Shape {
         // Pigment carried to the edge as the wash dried.
         let mut tide = edge;
         tide.push(tide[0]);
-        shape = shape.stroke(tide, 2.4, color.alpha(rim));
-        let mut inner = outline(cx, cy, rx, ry, seed, 0.955);
-        inner.push(inner[0]);
-        shape = shape.stroke(inner, 5.0, color.alpha(soft));
+        shape = shape.stroke(tide, 1.6, color.alpha(rim));
+        // The body thins toward the middle, where the water stood deepest and left least.
+        shape = shape.fill(outline(cx, cy, rx, ry, seed, 0.6), paper.alpha(if dark { 0.06 } else { 0.16 }));
         // A bloom: water dropped back in pushes the pigment out of a paler, cauliflower-edged patch.
         let (bx, by) = (cx + (noise(seed, 9) - 0.5) * rx * 0.7, cy + (noise(seed, 10) - 0.5) * ry * 0.7);
         let bloom = outline(bx, by, rx * 0.30, ry * 0.30, seed + 5, 1.0);
         shape = shape.fill(bloom.clone(), paper.alpha(if dark { 0.22 } else { 0.42 }));
-        let mut bloom_edge = bloom;
-        bloom_edge.push(bloom_edge[0]);
-        shape = shape.stroke(bloom_edge, 1.4, color.alpha(rim * 0.8));
         // Granulation: specks of pigment caught in the tooth, thickest toward the rim.
         for k in 0..46 {
             let a = noise(seed + 100, k) * std::f32::consts::TAU;
@@ -100,9 +96,9 @@ fn wash(p: Paint) -> Shape {
             shape = shape.rounded_rect([x, y, size, size], size / 2.0, color.alpha(0.20 + 0.18 * noise(seed + 400, k)));
         }
     }
-    // Three strokes of a loaded flat brush, dragged left to right and running dry: each is a
+    // Two strokes of a loaded flat brush in the margin, dragged left to right and running dry: each is a
     // band of parallel hairs that thin and break as the brush empties.
-    for (n, &(x0, y0, len, ink)) in [(40.0, 300.0, 330.0, 1usize), (120.0, 40.0, 240.0, 0), (520.0, 520.0, 300.0, 2)].iter().enumerate() {
+    for (n, &(x0, y0, len, ink)) in [(8.0, 330.0, 150.0, 1usize), (20.0, 520.0, 130.0, 0)].iter().enumerate() {
         let color = srgb(inks[ink]);
         for hair in 0..14 {
             let seed = 900 + n as u32 * 40 + hair;
@@ -131,7 +127,7 @@ fn window_light(p: Paint) -> Shape {
     let dark = p.dark();
     let warm = srgb(if dark { 0xffc890 } else { 0xfff3d6 });
     let cool = srgb(if dark { 0x070a1c } else { 0x7f93c4 });
-    let (near, far) = if dark { (0.13, 0.0) } else { (0.62, 0.0) };
+    let near = if dark { 0.14 } else { 0.66 };
     let mut shape = Shape::new();
     // The shade of the room, deepening toward the corner furthest from the window.
     shape = shape.triangles(
@@ -147,8 +143,20 @@ fn window_light(p: Paint) -> Shape {
         let (w, h) = (150.0, 172.0);
         let (a, b) = ([x0, y0], [x0 + w, y0]);
         let (c, d) = ([x0 + w + h * slant, y0 + h], [x0 + h * slant, y0 + h]);
-        let (top, foot) = (warm.alpha(near * (1.0 - 0.28 * row as f32)), warm.alpha((near * 0.45 + far) * (1.0 - 0.3 * row as f32)));
-        shape = shape.triangles(vec![a, b, c, a, c, d], vec![top, top, foot, top, foot, foot]);
+        // Light through glass has no hard edge by the time it lands: the patch is laid as
+        // eight skins, each a little larger and fainter than the last, so it feathers out.
+        const SKINS: usize = 8;
+        for skin in 0..SKINS {
+            let grow = skin as f32 * 5.0;
+            let share = 1.0 / SKINS as f32;
+            let (top, foot) = (
+                warm.alpha(near * share * (1.0 - 0.28 * row as f32)),
+                warm.alpha(near * 0.4 * share * (1.0 - 0.3 * row as f32)),
+            );
+            let (a, b) = ([a[0] - grow, a[1] - grow], [b[0] + grow, b[1] - grow]);
+            let (c, d) = ([c[0] + grow, c[1] + grow], [d[0] - grow, d[1] + grow]);
+            shape = shape.triangles(vec![a, b, c, a, c, d], vec![top, top, foot, top, foot, foot]);
+        }
     }
     // The light that spills past the patches: a broad soft fall from the same corner.
     shape.triangles(
