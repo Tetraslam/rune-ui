@@ -101,27 +101,53 @@ Write a brief and pick a direction before any UI code (see `tetrastack/brief.md`
 | --- | --- | --- |
 | Palette | `ThemeSpec` colours | Five surfaces, three inks, accent, selection, header, borders, status. Inks are corrected to WCAG floors at build. |
 | Type | `TypeVoice` | Display, body, label, caption, reading and mono faces, with weight, case, tracking and scale per role. |
-| Idiom | `Idiom` | `Selection`, `TabStyle`, `LabelStyle`, `BadgeStyle`, `Divider`, `Marker`, `HeaderStyle`. |
+| Idiom | `Idiom` | `Selection`, `TabStyle`, `LabelStyle`, `BadgeStyle`, `Divider`, `Marker`, `HeaderStyle`, and the anatomy axes: `Lead` (how prose opens), `NavMark` (what stands before a place), `ChartStyle`, `Scene`, row leaders, quiet unread marks. |
 | Material | `Material`, `Texture` | What the window ground, panels and input surfaces are printed with; a backdrop gradient and a light. |
 | Physics | `SurfaceStyle`, `Radii`, `lift` | Studio light, hard offset, two-step bevel, gel, hairline, pixel step, print outline, bloom. |
-| Motion | `MotionProfile` | Overlay and disclosure springs, press travel, hover decay, whether selections glide or cut. |
+| Motion | `MotionProfile` | Overlay and disclosure springs, press travel, hover decay, whether selections glide or cut, and how a surface arrives (`motion::arrival`). |
+| Form | `open_forms`, `tight`, `sketch`, `one_live_field` | Ruled forms with no cards, close rows, hand-drawn strokes, one printed input. |
 | Fit | `recommended_shell()`, `recommended_density()` | The shell and density the direction was drawn for. |
 
 ### Idioms
 
 | Selection | Looks like | Used by |
 | --- | --- | --- |
-| `Wash` | Tinted rounded fill | Warm Paper, Braun, Bento, Lens |
-| `Invert` | Solid block, copy knocked out | Raw Text, Win95, Classic Mac, Transit, Title Card |
+| `Wash` | Tinted rounded fill | Warm Paper, Bento, Lens |
+| `Invert` | Solid block, copy knocked out | Raw Text, Win95, Classic Mac, Transit, Title Card, Braun (a black key), Y2K (a readout strip) |
 | `Bar` | Accent bar on the leading edge | Swiss, Hardware, Magazine, Manuscript |
 | `Outline` | Key line round a tint | Ukiyo-e, Blueprint, NERV, Neobrutalism |
 | `Slab` | Leaning solid slab | Kinetic Menu |
 | `Rules` | Hairlines above and below | Tufte, Editorial Grandeur, Art Deco |
 | `Cursor` | A pointing marker | Game Boy |
 | `Marker` | Highlighter stroke | Riso, Scrapbook, Hand-Drawn |
-| `Gloss` | Lit gel | Aero, Y2K, Skeuomorphism |
+| `Brackets` | Four reticle corners | FUI |
+| `Gloss` | Lit gel | Aero, Skeuomorphism |
 
 Labels, tabs, badges, dividers, row marks and the pane header have the same kind of vocabulary (`[ LABEL ]`, `## label`, a ruled field cell, dotted leaders, a sign band; folder tabs, brackets, slabs; stamps, solid bullets, bare signal dots). Read `theme/spec.rs` for the full lists.
+
+### Hover, press, focus, arrival
+
+`interact` draws each state in the direction's material, so no two directions answer the hand the same way.
+
+| State | Rule | Examples |
+| --- | --- | --- |
+| Hover | A mark of its own, never the selection at half strength, standing a point clear of its neighbours (`interact::hover_row`). | A tint inside where the key line would be (Outline), a margin tick (Invert), a short underline of the marker (Marker), two inner reticle corners (Brackets), a catchlight on clear glass (Gloss). Win95 and System 7 rows have none. |
+| Press | The material giving (`button::dress`, `motion::tactile_press`). | Print, instruments and pixels reverse ink for paper; a hard-shadowed face travels the depth of its shadow and the shadow goes; a 1995 bevel reverses; gels darken; studio controls squeeze. |
+| Focus | The direction's own line, standing off the control (`interact::ring`). | Accent halo, second black frame, the dotted inner rectangle of 1995. |
+| Arrival | `motion::arrival(p)`: `Cut` or `Travel { scale, rise, springs }`, used by sheets, popovers, menus and toasts. | Studio surfaces grow and rise, paper is laid down without growing, instruments slide a short way, hard slabs overshoot, glass takes its time, old machines cut. |
+
+Reduce Motion lands every state at once. Mid-flight frames are captured by `scripts/render.sh OUT interact`.
+
+### Anatomy
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| `Prose` | `prose.rs` | Reading copy; `.lead(true)` opens the first paragraph with the direction's `Lead`: a raised initial on the first baseline, or an illuminated one. |
+| `scene::vignette` | `scene.rs` | The drawn composition a pictorial direction has (a woodblock mountain, a Constructivist wedge, a Deco sunburst), in the direction's inks, light and dark. `None` elsewhere. |
+| `surface::mini_caps`, `KeyLook` | `surface.rs` | A key legend as the direction draws one: cap, bevel, gel, outline, hard, hand-drawn, or written (`[CTRL+K]`). |
+| `chart::style_of` | `chart.rs` | Line, stepped pixels, Tufte's range frame, a reticle, lit cells, a drafting grid, two passes of a pen. |
+| `sketch` | `sketch.rs` | Pen-stroke frames and rules for a direction that is drawn. |
+| `SplitPane`, `Seam`, `GUTTER` | `split_pane.rs` | One gutter everywhere; the seam takes only its own width and the reader gives way before the list. |
 
 ## Drawing with `Paint`
 
@@ -251,6 +277,8 @@ scripts/render.sh out                              # all 43: inbox in light, run
 scripts/render.sh out settings light               # all 43 in one view and appearance
 scripts/render.sh out inbox dark compose           # all 43 in one state
 scripts/render.sh out runs dark running fui        # one frame
+scripts/render.sh out interact                     # hover, press, focus and mid-flight frames, all 43
+scripts/render.sh out interact fui                 # the same for one direction
 ```
 
 Views: `inbox`, `drafts`, `sent`, `archive`, `runs`, `settings`. States (`--scene`): `view`, `list`, `reply`, `picked`, `search-empty`, `palette`, `directions`, `compose`, `stop-run`, `running`, `diverged`, `shortcuts`, `toast`.
@@ -259,11 +287,11 @@ Directly, for one frame:
 
 ```sh
 RUNE_THEME=ukiyo-e-woodblock RUNE_DARK=1 RUNE_VIEW=runs \
-  ./target/debug/rune-ui-showcase --snap out.png --scene view --settle
+  ./target/debug/rune-ui-showcase --scene view --start 0.8 --fps 60 --frames 1 --out dir
 ./target/debug/rune-ui-showcase --directions       # every direction id
 ```
 
-Always pass `--snap` (or `--script` with `--out`) when you mean a render: the bare binary opens the window. The sweep steps through the directions from one process with a key script, which is why `scripts/render.sh out` takes under a minute.
+Always pass `--out` (or `--snap`) when you mean a render: the bare binary opens the window. Prefer `--out`: it writes a frame in a fraction of a second where `--snap` takes about twenty. The sweep steps through the directions from one process with a key script; all five views and every interaction frame for 43 directions render in under a minute.
 
 ## Layout
 
@@ -276,7 +304,10 @@ crates/rune-ui/src/
   material.rs              Analytic textures, tile cache, printed and living overlays
   ornament.rs              Labels, dividers, markers, selection shapes, tags, window backdrop
   surface.rs               Surface levels, rims, bevels, control fields
-  motion.rs                Springs, popover origins, tactile press
+  motion.rs                Springs, popover origins, tactile press, arrival per direction
+  interact.rs              Hover, press and focus in each direction's material
+  prose.rs, scene.rs       Reading copy and its opening; a pictorial direction's drawn scene
+  sketch.rs                Hand-drawn strokes
   settings/                Shell, sidebar, navigation, settings rows
   list.rs, tabs.rs, search_bar.rs, input.rs, badge.rs, status_bar.rs, split_pane.rs, keyboard.rs
   chart.rs                 Sparkline and line chart
