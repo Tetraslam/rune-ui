@@ -180,7 +180,8 @@ pub fn control(el: El, p: Paint, hover: Color, pressed: Color) -> El {
 /// A held control reverses, ink for paper, in the frame it is pressed.
 fn invert(el: El, p: Paint) -> El {
     let s = p.spec;
-    el.press_fill(s.ink).press_color(s.bg_panel).press_border(s.ink).press_motion(Anim::INSTANT, Anim::INSTANT)
+    // (An opaque overlay over the fill: a replacement fill does not show through a hover overlay.)
+    el.press(s.ink).press_color(s.bg_panel).press_border(s.ink).press_motion(Anim::INSTANT, Anim::INSTANT)
 }
 
 #[cfg(test)]
