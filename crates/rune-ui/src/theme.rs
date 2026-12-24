@@ -18,7 +18,7 @@ use crate::surface::{self, SurfaceLevel};
 pub use directions::{DirectionTheme, THEME_COUNT};
 pub use profiles::{COMPACT, ROOMY, STANDARD};
 pub use spec::{
-    BadgeStyle, ChartStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, Material, MotionProfile, NavMark,
+    BadgeStyle, ChartStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, Material, MotionProfile, NavMark, Scene,
     Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 
@@ -472,7 +472,9 @@ impl Paint {
 
     /// The display face's casing applied to `raw` (capitals for directions that title in them).
     pub fn format_title(self, raw: &str) -> String {
-        if self.spec.type_voice.display_upper { raw.to_uppercase() } else { raw.to_owned() }
+        let cased = if self.spec.type_voice.display_upper { raw.to_uppercase() } else { raw.to_owned() };
+        // A plain-text document titles itself the way it heads everything else.
+        if self.spec.idiom.label == LabelStyle::Markdown { format!("# {cased}") } else { cased }
     }
 
     /// Pane title and modal title, in the direction's display face.

@@ -329,7 +329,7 @@ impl ListRow {
                 icon(&icons::CHECK, 12.0).color(if knocked { on_ink } else { accent }).a11y_hidden(),
             )
         } else if self.unread {
-            ornament::marker(p, if knocked { on_ink } else { accent }, true).w(MARK_W)
+            ornament::marker(p, if knocked { on_ink } else if p.spec.idiom.quiet_marks { p.spec.ink } else { accent }, true).w(MARK_W)
         } else {
             row().key("marker").w(MARK_W).h(16.0).a11y_hidden()
         };

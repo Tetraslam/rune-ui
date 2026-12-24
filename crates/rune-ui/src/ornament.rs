@@ -71,7 +71,8 @@ pub fn route_bullet(p: Paint, title: &str, size: f32) -> El {
         .center()
         .fill(fill)
         .a11y_hidden()
-        .child(text(initial).font(font).color(Color::WHITE))
+        // Black lettering where the line's colour is too light to carry white, as the signs do.
+        .child(text(initial).font(font).color(if crate::color::wcag(Color::WHITE, fill) >= 3.0 { Color::WHITE } else { Color::BLACK }))
 }
 
 /// How tall [`divider`] draws, for layouts that reserve its room.

@@ -147,6 +147,20 @@ impl AttachmentChip {
     }
 
     pub fn build(self, p: Paint) -> El {
+        if crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
+            // Where the direction writes instead of drawing, a file is a line of the text: its
+            // name in the link ink, then its size, with a receipt's leaders between where
+            // the direction rules its figures off that way.
+            let mut line = row().key(self.key).h(24.0).gap(8.0).center_y().role("link").label(self.filename.clone());
+            line = line.hover_group().child(text(self.filename).font(p.row_title()).color(p.spec.accent_ink).nowrap().group_color(p.text()));
+            if p.spec.idiom.leaders {
+                line = line.w_full().child(crate::ornament::leader(p, p.spec.border_strong));
+            }
+            if let Some(sz) = self.size_label {
+                line = line.child(text(sz).font(p.tabular(p.meta())).color(p.muted()).nowrap());
+            }
+            return line;
+        }
         let shell = row().key(self.key).h(26.0).pl(8.0).pr(8.0).gap(6.0).center_y();
         let shell = if p.spec.sketch {
             shell.fill(p.spec.bg_control).children(crate::sketch::frame(p, p.spec.border_strong))

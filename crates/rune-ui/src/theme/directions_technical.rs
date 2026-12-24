@@ -56,7 +56,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new().chart(ChartStyle::Cells)
+            Idiom::new().quiet_marks().chart(ChartStyle::Cells)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .badge(BadgeStyle::Outline)
@@ -83,7 +83,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 500.0, 0.1)
                 .label_scale(0.94),
         )
-        .idiom(Idiom::new().badge(BadgeStyle::Dot))
+        // What is chosen is a black key, as the ET55's are; orange stays the one signal.
+        .select(if dark { 0xf0efe9 } else { 0x1c1c1a })
+        .idiom(Idiom::new().badge(BadgeStyle::Dot).selection(Selection::Invert))
         .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
 
         // Pierre: the page is a plain-text document. Markdown is the chrome; links are blue.
@@ -204,7 +206,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new().chart(ChartStyle::Drafting)
+            Idiom::new().quiet_marks().chart(ChartStyle::Drafting)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Boxed)
                 .label(LabelStyle::Bullet, LabelInk::Ink)
@@ -246,7 +248,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.14),
         )
         .idiom(
-            Idiom::new().chart(ChartStyle::Reticle)
+            Idiom::new().quiet_marks().chart(ChartStyle::Reticle)
                 .selection(Selection::Brackets)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Rule, LabelInk::Muted)
@@ -291,10 +293,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new()
+            Idiom::new().quiet_marks()
                 .selection(Selection::Outline)
                 .tab(TabStyle::Invert)
-                .label(LabelStyle::Rule, LabelInk::Accent)
+                .label(LabelStyle::Rule, LabelInk::Muted)
                 .badge(BadgeStyle::Solid)
                 .marker(Marker::Bar)
                 .header(HeaderStyle::Overline),
@@ -346,7 +348,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 660.0, 0.0),
         )
         .idiom(
-            Idiom::new().nav(NavMark::Text)
+            Idiom::new().quiet_marks().nav(NavMark::Text)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Plain, LabelInk::Ink)
@@ -392,7 +394,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 700.0, 0.0),
         )
         .idiom(
-            Idiom::new().nav(NavMark::Bullet)
+            Idiom::new().quiet_marks().nav(NavMark::Bullet)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Ink)

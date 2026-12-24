@@ -224,7 +224,7 @@ fn head(t: &Thread, people: &[&str], p: Paint) -> El {
 fn message(index: usize, m: &Message, p: Paint) -> El {
     let mut who = row().key("who").w_full().gap(8.0).center_y();
     if m.unread {
-        who = who.child(ornament::marker(p, p.spec.accent, true).w(12.0));
+        who = who.child(ornament::marker(p, if p.spec.idiom.quiet_marks { p.spec.ink } else { p.spec.accent }, true).w(12.0));
     }
     who = who
         .child(text(m.from).font(p.strong()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0))

@@ -338,7 +338,8 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
         SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => el,
         _ => el.shadow(1.0, 2.0, control_contact(p)),
     };
-    field_print(el, p, radius)
+    // Where the print is kept for one input, that input asks for it itself ([`field_print`]).
+    if p.spec.one_live_field { el } else { field_print(el, p, radius) }
 }
 
 /// Lays the direction's field print under `el`'s later children.

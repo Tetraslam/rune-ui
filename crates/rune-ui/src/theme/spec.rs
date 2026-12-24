@@ -495,6 +495,36 @@ pub enum ChartStyle {
     Rough,
 }
 
+/// The one drawn composition a pictorial direction has ([`crate::scene`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Scene {
+    /// The direction is not pictorial: nothing is drawn.
+    #[default]
+    None,
+    /// A travel poster's terrace under a low sun.
+    Terrace,
+    /// A woodblock landscape: graded sky, a mountain, bands of mist, a seal.
+    Woodblock,
+    /// A sun, a glasshouse on a hill, leaves.
+    Canopy,
+    /// Sky over lit water, with bubbles.
+    Water,
+    /// A colonnade under an open sky.
+    Colonnade,
+    /// A sunburst behind stepped setbacks.
+    Sunburst,
+    /// Large pieces of laminate and a squiggle.
+    Terrazzo,
+    /// The red wedge and the white disc.
+    Wedge,
+    /// Square, circle and triangle in the three colours.
+    Planes,
+    /// Wet washes and dry brush.
+    Wash,
+    /// Two plates out of register.
+    Overprint,
+}
+
 /// What stands before a navigation item's name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NavMark {
@@ -524,6 +554,9 @@ pub struct Idiom {
     pub lead: Lead,
     pub nav: NavMark,
     pub chart: ChartStyle,
+    pub scene: Scene,
+    /// Unread marks are set in the ink, leaving the accent for the one thing it means here.
+    pub quiet_marks: bool,
     /// Dotted leaders run from a row's copy to its trailing figure, as on a receipt or a
     /// contents page.
     pub leaders: bool,
@@ -543,6 +576,8 @@ impl Idiom {
             lead: Lead::Plain,
             nav: NavMark::Icon,
             chart: ChartStyle::Line,
+            scene: Scene::None,
+            quiet_marks: false,
             leaders: false,
         }
     }
@@ -574,8 +609,14 @@ impl Idiom {
     pub const fn nav(self, nav: NavMark) -> Self {
         Self { nav, ..self }
     }
+    pub const fn scene(self, scene: Scene) -> Self {
+        Self { scene, ..self }
+    }
     pub const fn chart(self, chart: ChartStyle) -> Self {
         Self { chart, ..self }
+    }
+    pub const fn quiet_marks(self) -> Self {
+        Self { quiet_marks: true, ..self }
     }
     pub const fn leaders(self) -> Self {
         Self { leaders: true, ..self }
@@ -658,6 +699,8 @@ pub struct ThemeSpec {
     pub tight: bool,
     /// Forms are ruled sections on the open page, not boxes.
     pub open_forms: bool,
+    /// The field print belongs to the one input that leads the window; every other field is plain.
+    pub one_live_field: bool,
     pub type_voice: TypeVoice,
     pub idiom: Idiom,
     pub material: Material,
@@ -712,6 +755,8 @@ pub struct ThemeDraft {
     pub tight: bool,
     /// Forms are ruled sections on the open page, not boxes.
     pub open_forms: bool,
+    /// The field print belongs to the one input that leads the window; every other field is plain.
+    pub one_live_field: bool,
     pub type_voice: TypeVoice,
     pub idiom: Idiom,
     /// `(texture, strength)` printed on the window ground, on panels, and on input surfaces.
@@ -765,6 +810,7 @@ impl ThemeDraft {
             sketch: false,
             tight: false,
             open_forms: false,
+            one_live_field: false,
             type_voice: TypeVoice::new(),
             idiom: Idiom::new(),
             ground: (Texture::None, 0.0),
@@ -855,6 +901,11 @@ impl ThemeDraft {
     /// Forms are ruled off on the open page: no card is drawn round a group of settings.
     pub const fn open_forms(self) -> Self {
         Self { open_forms: true, ..self }
+    }
+
+    /// The field print is kept for the one input that leads the window.
+    pub const fn one_live_field(self) -> Self {
+        Self { one_live_field: true, ..self }
     }
 
     /// Rows stand close together.
@@ -1081,6 +1132,7 @@ impl ThemeDraft {
             sketch: self.sketch,
             tight: self.tight,
             open_forms: self.open_forms,
+            one_live_field: self.one_live_field,
             type_voice: self.type_voice,
             idiom: self.idiom,
             material,

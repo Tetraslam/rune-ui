@@ -3,6 +3,7 @@
 
 use rune::{Cx, El, Tx, col, el, icon, row, text};
 use rune_ui::{
+    ButtonTone,
     AppShell, CommandPalette, NavItem, Paint, ToastOverlay, icons, nav_group, ornament, surface,
 };
 
@@ -115,20 +116,21 @@ pub fn swatch(p: Paint, size: f32) -> El {
 }
 
 fn compose(p: Paint) -> El {
-    let field = surface::control_field(
-        row().key("compose").w_full().h(32.0).px(10.0).gap(8.0).center_y(),
-        p,
-        p.m.radii.md,
-        false,
-    )
-    .role("button")
-    .label("New message")
-    .focusable(true)
-    .focus_ring(2.0, 0.0, p.k.c.border_focus)
-    .on_press(|s: &mut App, tx: &mut Tx| s.start_compose(tx))
-    .child(icon(&icons::PENCIL, 15.0).color(p.text()).a11y_hidden())
-    .child(text("New message").font(p.row_title()).color(p.text()).grow(1.0).truncate())
-    .child(surface::mini_caps(p, "compose-key", &["C"], 17.0));
+    use rune_ui::theme::SurfaceStyle;
+    let shell = row().key("compose").w_full().h(32.0).px(10.0).gap(8.0).center_y();
+    // The window's one leading action. In 1995 it is a raised push button, never a sunk field;
+    // where a direction keeps its field print for one input, this is the one.
+    let field = if p.spec.surface_style == SurfaceStyle::BevelClassic {
+        rune_ui::button::dress(shell, p, ButtonTone::Neutral, 0.0, true).press_offset(1.0, 1.0)
+    } else {
+        let field = surface::control_field(shell, p, p.m.radii.md, false);
+        if p.spec.one_live_field { surface::field_print(field, p, p.m.radii.md) } else { field }
+    };
+    let field = rune_ui::interact::focus_ring(field.role("button").label("New message").focusable(true), p, 0.0)
+        .on_press(|s: &mut App, tx: &mut Tx| s.start_compose(tx))
+        .child(icon(&icons::PENCIL, 15.0).color(p.text()).a11y_hidden())
+        .child(text("New message").font(p.row_title()).color(p.text()).grow(1.0).truncate())
+        .child(surface::mini_caps(p, "compose-key", &["C"], 17.0));
     row().key("compose-slot").w_full().pt(8.0).pb(14.0).child(field)
 }
 
@@ -172,9 +174,12 @@ fn nav(s: &App, p: Paint) -> Vec<El> {
 fn foot(s: &App, p: Paint) -> El {
     let on = s.view == View::Settings;
     let keys = |key: &str, caps: &[&str]| surface::mini_caps(p, key, caps, 17.0);
+    // A pictorial direction keeps its picture in the room between the places and the tools.
+    let scene = (!p.layout.compact_nav).then(|| rune_ui::scene::vignette(p, s.sidebar.width - 28.0)).flatten();
     col()
         .key("sidebar-foot")
         .w_full()
+        .children(scene.map(|scene| row().key("sidebar-scene").w_full().center().pb(10.0).child(scene)))
         .child(
             NavItem::new("nav-commands", &icons::SEARCH, "Commands")
                 .utility(true)
