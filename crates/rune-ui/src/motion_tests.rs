@@ -180,6 +180,7 @@ fn each_direction_arrives_in_its_own_way() {
             }
             Arrival::Travel { scale, rise, springs } => {
                 assert_eq!(sheet.insertion.scale, scale, "{}", theme.id());
+                assert_eq!(sheet.insertion.opacity, if opaque_sheets(p) { 1.0 } else { 0.0 }, "{}", theme.id());
                 assert_eq!(sheet.insertion.offset, Vec2::new(0.0, MODAL_RISE * rise));
                 assert_eq!(sheet.springs, springs);
                 assert_eq!(scrim.springs, springs, "{}: sheet and scrim move together", theme.id());

@@ -141,10 +141,23 @@ pub fn modal_panel(p: Paint) -> Transition {
     }
     match arrival(p) {
         Arrival::Cut => Transition::none(),
-        Arrival::Travel { scale, rise, springs } => Transition::scale_anchor(scale, Vec2::new(0.5, 0.5))
-            .combined(Transition::offset(0.0, MODAL_RISE * rise))
-            .springs(springs),
+        Arrival::Travel { scale, rise, springs } => {
+            let mut t = Transition::scale_anchor(scale, Vec2::new(0.5, 0.5)).combined(Transition::offset(0.0, MODAL_RISE * rise)).springs(springs);
+            if opaque_sheets(p) {
+                // Paper, a slab, an instrument's panel: it is all there from the first frame
+                // and only moves. Nothing behind it is ever read through it.
+                t.insertion.opacity = 1.0;
+                t.removal.opacity = 1.0;
+            }
+            t
+        }
     }
+}
+
+/// Whether this direction's sheets are solid things that move, not light that fades up.
+pub fn opaque_sheets(p: Paint) -> bool {
+    use crate::theme::SurfaceStyle;
+    matches!(p.spec.surface_style, SurfaceStyle::HardOffset | SurfaceStyle::PrintOutline | SurfaceStyle::TechnicalHairline | SurfaceStyle::PixelStep | SurfaceStyle::BevelClassic)
 }
 
 /// The transform origin of a surface placed on `side` of its trigger and aligned `align` along
