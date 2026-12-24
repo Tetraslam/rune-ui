@@ -363,7 +363,20 @@ impl SettingsShell {
         let sidebar = sidebar.child(inner);
         let clearance = if self.controls.is_some() { sidebar::title_clearance(p, open, style) } else { 0.0 };
         let rule = Live::new(if self.fill_body { 1.0 } else { surface::scroll_rule_opacity(self.scroll_y) });
+        // Tiles float on the window ground itself: the pane is an unpainted frame one gutter in
+        // on every side, whatever the shell, so every gap round a tile is the same.
+        let tiles = self.fill_body && p.spec.tiled_panes;
         let pane = match style {
+            _ if tiles => col()
+                .key("panel")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .min_h(0.0)
+                .pl(if style == ShellStyle::FloatingPanel { PANEL_INSET } else { style.tile_pl() })
+                .pt(PANEL_INSET)
+                .pr(PANEL_INSET)
+                .pb(PANEL_INSET),
             ShellStyle::FloatingPanel => panel(p).ml(PANEL_INSET).mt(PANEL_INSET).mr(PANEL_INSET).mb(PANEL_INSET),
             _ => bleed(p, style).pt(PANEL_INSET).pl(style.content_pl()),
         };

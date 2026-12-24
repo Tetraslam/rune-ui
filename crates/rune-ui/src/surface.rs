@@ -269,13 +269,17 @@ pub fn control_rim_over(p: Paint, ground: Color) -> (Color, Color) {
     }
 }
 
+/// How far a well stands in from each side of its pane: half the window's gutter, so two wells
+/// side by side stand a whole gutter apart.
+pub const WELL_INSET: f32 = crate::theme::PANEL_INSET / 2.0;
+
 /// Sinks `el` (a scrolling list, a document) into the chrome as a content well where the
 /// direction has one: a white list bevelled into a grey 1995 window. Anywhere else `el` comes
 /// back as it was. Give the result the growth the element had.
 pub fn well(el: El, p: Paint) -> El {
     match p.spec.bg_well {
         // The bevel's two points stay clear of the content, which is clipped inside them.
-        Some(fill) => bevel(rune::col().key("well").mx(4.0).mb(4.0).px(2.0).py(2.0).fill(fill), p, false)
+        Some(fill) => bevel(rune::col().key("well").mx(WELL_INSET).mb(2.0 * WELL_INSET).px(2.0).py(2.0).fill(fill), p, false)
             .child(el.w_full().h_full().min_h(0.0)),
         None => el,
     }

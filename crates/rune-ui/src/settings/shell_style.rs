@@ -32,6 +32,7 @@ pub(crate) const ISLAND_RADIUS: f32 = 12.0;
 const ISLAND_PAD: f32 = 8.0;
 /// The air between the island and the content pane's own edge.
 const ISLAND_GAP: f32 = 4.0;
+const _: () = assert!(ISLAND_GAP <= PANEL_INSET);
 /// The flush sidebar's content inset from its hairline.
 const FLUSH_END: f32 = 10.0;
 /// The island's drops as `(y, blur, black alpha)` in (dark, light), farthest first.
@@ -151,6 +152,11 @@ impl ShellStyle {
     /// The content pane's own padding before its header: air beside the island.
     pub(crate) fn content_pl(self) -> f32 {
         if self == Self::FloatingSidebar { ISLAND_GAP } else { 0.0 }
+    }
+
+    /// A tile's inset from the sidebar's edge: one gutter from an island or a flush seam.
+    pub(crate) fn tile_pl(self) -> f32 {
+        PANEL_INSET
     }
 
     /// Where the pane header starts in the window with the sidebar collapsed.

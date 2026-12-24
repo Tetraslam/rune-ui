@@ -2,19 +2,57 @@
 
 use std::rc::Rc;
 
-use rune::{Cursor, Drag, El, Phase, Tx, col, el, row};
+use rune::{AnimExt, Cursor, Drag, El, Phase, Tx, col, el, row};
 
 use crate::theme::{Paint, SurfaceStyle};
 
-const HANDLE_W: f32 = 9.0;
-
-fn handle_w(line: bool) -> f32 {
-    if line { 8.0 } else { HANDLE_W }
-}
+/// How wide the seam's hit area is. It lies over the seam and takes no room of its own.
+pub const HIT_W: f32 = 9.0;
 const GRIP_W: f32 = 3.0;
 const GRIP_H: f32 = 40.0;
-/// The gutter round and between tiled panes.
-const TILE_GUTTER: f32 = 10.0;
+
+/// The one gutter of a window: between the window's edge and what floats in it, between a
+/// sidebar and a tile, between two tiles.
+pub const GUTTER: f32 = crate::theme::PANEL_INSET;
+
+/// How the seam between the two panes is made in this direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seam {
+    /// One rule this wide, in flow, that both panes' own rules meet squarely.
+    Rule(f32),
+    /// A gutter this wide between two tiles or two wells, and nothing drawn in it.
+    Gutter(f32),
+}
+
+impl Seam {
+    pub fn of(p: Paint) -> Self {
+        if p.spec.tiled_panes {
+            Self::Gutter(GUTTER)
+        } else if p.spec.bg_well.is_some() {
+            // Each well stands half a gutter in from its pane, so two meet a whole gutter apart.
+            Self::Gutter(0.0)
+        } else {
+            Self::Rule(rule_weight(p))
+        }
+    }
+
+    /// The room the seam takes between the panes.
+    pub fn width(self) -> f32 {
+        match self {
+            Self::Rule(w) | Self::Gutter(w) => w,
+        }
+    }
+}
+
+/// The weight a direction rules a seam in: its own line where it draws in line, a hairline
+/// everywhere else.
+pub fn rule_weight(p: Paint) -> f32 {
+    let line = matches!(
+        p.spec.surface_style,
+        SurfaceStyle::TechnicalHairline | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline
+    );
+    if line { p.spec.border_width.max(1.0) } else { p.hair.max(0.5) }
+}
 
 /// Host-owned split pane state: secondary pane width, bounds, and visibility.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,51 +126,36 @@ impl SplitPane {
         let access: Access<S> = Rc::new(access);
         let divider: Box<dyn FnOnce(Paint) -> El> = Box::new(move |p: Paint| {
             let dragging = state.is_dragging();
-            let grip_color = if dragging {
-                p.spec.accent
-            } else {
-                p.spec.border_strong
-            };
-            let line = matches!(
-                p.spec.surface_style,
-                SurfaceStyle::TechnicalHairline | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline
-            );
-            let mut handle = row()
-                .key("split-divider")
-                .w(handle_w(line))
-                .h_full()
-                .center()
-                .cursor(Cursor::ResizeEw)
-                .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
-                    tx.instant();
-                    access(s).drag_right_pane(d);
-                });
-            // The seam is always ruled: a hairline (the direction's own weight where it draws in
-            // line), with a grip that waits for the pointer. Between tiles the gutter is the seam.
+            let seam = Seam::of(p);
+            let inset = if p.spec.bg_well.is_some() { crate::surface::WELL_INSET } else { 0.0 };
+            // The hit area lies over the seam, centred on it, and takes no room in the row: the
+            // panes meet at the seam itself, so their rules join it squarely.
             let grip = el()
                 .key("split-grip")
-                .absolute((handle_w(line) - GRIP_W) / 2.0, 0.0)
+                .absolute((HIT_W - GRIP_W) / 2.0, 0.0)
                 .w(GRIP_W)
                 .h_full()
                 .center()
                 .a11y_hidden()
-                .child(p.corner(el().w(GRIP_W).h(GRIP_H), GRIP_W / 2.0).fill(grip_color))
+                .child(
+                    p.corner(el().w(GRIP_W).h(GRIP_H), GRIP_W / 2.0)
+                        .fill(if dragging { p.spec.accent } else { p.spec.border_strong }),
+                )
                 .group_opacity(if dragging { 1.0 } else { 0.0 }, 1.0);
-            handle = handle.hover_group();
-            if !p.spec.tiled_panes {
-                let weight = if line { p.spec.border_width.max(1.0) } else { p.hair.max(0.5) };
-                handle = handle.child(
-                    el().key("split-rule")
-                        .w(weight)
-                        .h_full()
-                        .fill(if dragging { p.spec.accent } else { p.spec.border })
-                        .a11y_hidden(),
-                );
-            }
-            if !line || p.spec.tiled_panes {
-                handle = handle.child(grip);
-            }
-            handle
+            let enter = rune::Curve::tween(0.15, rune::Easing::cubic(0.2, 0.8, 0.2, 1.0)).delay(0.15);
+            let exit = rune::Curve::tween(0.11, rune::Easing::cubic(0.4, 0.0, 1.0, 1.0));
+            el().key("split-divider")
+                // Pinned to the row's padding box, which wells stand half a gutter inside.
+                .pin(None, Some(0.0), Some(inset + state.width + seam.width() / 2.0 - HIT_W / 2.0), Some(0.0))
+                .w(HIT_W)
+                .cursor(Cursor::ResizeEw)
+                .hover_group()
+                .hover_motion(enter, exit)
+                .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+                    tx.instant();
+                    access(s).drag_right_pane(d);
+                })
+                .child(grip)
         });
         Self {
             key: key.into(),
@@ -151,8 +174,8 @@ impl SplitPane {
 
     pub fn build(mut self, p: Paint) -> El {
         let show_detail = self.state.open && !(self.collapse_below_compact && p.layout.compact_nav);
-        // A tiled direction stands each pane off the page as a tile of its own, with the
-        // divider's hit area as the gutter between them.
+        // A tiled direction stands each pane off the page as a tile of its own. The shell gives
+        // the tiles their outer gutter; the split gives them the same gutter between.
         let tiled = p.spec.tiled_panes;
         let tile = |pane: El| {
             if tiled {
@@ -162,16 +185,25 @@ impl SplitPane {
                 pane
             }
         };
+        let seam = Seam::of(p);
         let primary = tile(col().key("split-primary").grow(1.0).shrink().min_w(0.0).h_full().child(self.primary));
         let mut root = row().key(self.key).w_full().h_full().min_w(0.0).min_h(0.0);
-        if tiled {
-            root = root.px(TILE_GUTTER).pb(TILE_GUTTER);
+        // Wells stand half a gutter in from their pane; the split adds the other half outside,
+        // so the outer margin and the gap between two wells are the same.
+        if p.spec.bg_well.is_some() {
+            root = root.px(crate::surface::WELL_INSET);
         }
         root = root.child(primary);
         if show_detail {
-            if let Some(div) = self.divider.take() {
-                root = root.child(div(p));
-            }
+            root = root.child(match seam {
+                Seam::Rule(w) => el()
+                    .key("split-rule")
+                    .w(w)
+                    .h_full()
+                    .fill(if self.state.is_dragging() { p.spec.accent } else { p.spec.border })
+                    .a11y_hidden(),
+                Seam::Gutter(w) => el().key("split-gutter").w(w).h_full().a11y_hidden(),
+            });
             let detail = tile(
                 col()
                     .key("split-detail")
@@ -182,6 +214,9 @@ impl SplitPane {
                     .child(self.detail),
             );
             root = root.child(detail);
+            if let Some(div) = self.divider.take() {
+                root = root.child(div(p));
+            }
         }
         root
     }

@@ -181,3 +181,152 @@ fn figures_are_written_the_way_people_read_them() {
     let weighted = (groups[0].3 * 29.0 + groups[1].3 * 12.0) / 41.0;
     assert!((weighted - groups[2].3).abs() < 0.05, "the groups average to the total");
 }
+
+/// Geometry: every gutter in the window is one number, and rules meet squarely.
+mod geometry {
+    use super::*;
+    use rune_ui::split_pane::{GUTTER, HIT_W, Seam};
+    use rune_ui::{Paint, ShellStyle};
+
+    fn settled(theme: DirectionTheme, shell: ShellStyle, view: View) -> Runtime<App> {
+        let mut rt = runtime(theme, false, view);
+        rt.state.shell = shell;
+        rt.frame(1.0 / 60.0);
+        rt.settle_all();
+        rt.frame(3.0);
+        rt
+    }
+
+    fn rects(rt: &Runtime<App>, key: &str) -> Vec<[f32; 4]> {
+        rt.elements().into_iter().filter(|e| e.key.as_deref() == Some(key) && !e.exiting).map(|e| e.rect).collect()
+    }
+
+    fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+        *rects(rt, key).first().unwrap_or_else(|| panic!("no element keyed {key}"))
+    }
+
+    fn right(r: [f32; 4]) -> f32 {
+        r[0] + r[2]
+    }
+
+    fn bottom(r: [f32; 4]) -> f32 {
+        r[1] + r[3]
+    }
+
+    fn same(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.01
+    }
+
+    #[test]
+    fn the_seam_takes_only_its_own_width_and_the_hit_area_lies_over_it() {
+        for theme in DirectionTheme::ALL {
+            for shell in ShellStyle::ALL {
+                // Mail in every shell; the runs table in the shell the direction is drawn for.
+                let views: &[View] =
+                    if shell == theme.recommended_shell() { &[View::Mail(Mailbox::Inbox), View::Runs] } else { &[View::Mail(Mailbox::Inbox)] };
+                for &view in views {
+                    let rt = settled(theme, shell, view);
+                    let p = Paint::themed(theme, false, rt.state.density, 2.0);
+                    let seam = Seam::of(p);
+                    let case = format!("{} {shell:?} {view:?}", theme.id());
+                    let (primary, detail) = (rect(&rt, "split-primary"), rect(&rt, "split-detail"));
+                    assert!(same(right(primary) + seam.width(), detail[0]), "{case}: panes meet at the seam, {primary:?} {detail:?}");
+                    assert!(same(primary[1], detail[1]) && same(primary[3], detail[3]), "{case}: panes share top and height");
+                    let hit = rect(&rt, "split-divider");
+                    let centre = right(primary) + seam.width() / 2.0;
+                    assert!(same(hit[0] + HIT_W / 2.0, centre), "{case}: hit area centred on the seam, {hit:?} vs {centre}");
+                    assert!(same(hit[2], HIT_W) && same(hit[3], primary[3]), "{case}: hit area runs the seam's height");
+                    if let Seam::Rule(w) = seam {
+                        let rule = rect(&rt, "split-rule");
+                        assert!(same(rule[0], right(primary)) && same(rule[2], w), "{case}: the rule fills the seam");
+                        assert!(same(rule[1], primary[1]) && same(rule[3], primary[3]), "{case}: the rule runs top to bottom");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_toolbar_rule_meets_the_seam_squarely() {
+        for theme in DirectionTheme::ALL {
+            let rt = settled(theme, theme.recommended_shell(), View::Mail(Mailbox::Inbox));
+            let primary = rect(&rt, "split-primary");
+            let under_toolbar = rects(&rt, "divider").into_iter().find(|r| r[0] >= primary[0] - 0.01 && right(*r) <= right(primary) + 0.01);
+            let rule = under_toolbar.unwrap_or_else(|| panic!("{}: no rule under the toolbar", theme.id()));
+            assert!(same(rule[0], primary[0]), "{}: the toolbar rule starts at the pane's edge", theme.id());
+            assert!(same(right(rule), right(primary)), "{}: the toolbar rule runs to the seam, {rule:?} {primary:?}", theme.id());
+        }
+    }
+
+    #[test]
+    fn tiles_stand_one_gutter_from_everything() {
+        let tiled: Vec<DirectionTheme> =
+            DirectionTheme::ALL.into_iter().filter(|t| Paint::themed(*t, false, Density::Standard, 2.0).spec.tiled_panes).collect();
+        assert!(!tiled.is_empty());
+        for theme in tiled {
+            for shell in ShellStyle::ALL {
+                let rt = settled(theme, shell, View::Mail(Mailbox::Inbox));
+                let case = format!("{} {shell:?}", theme.id());
+                let (primary, detail) = (rect(&rt, "split-primary"), rect(&rt, "split-detail"));
+                let edge = match shell {
+                    ShellStyle::FloatingSidebar => right(rect(&rt, "island")),
+                    _ => right(rect(&rt, "sidebar")),
+                };
+                let gaps = [
+                    ("sidebar to tile", primary[0] - edge),
+                    ("tile to tile", detail[0] - right(primary)),
+                    ("tile to window", WINDOW.0 - right(detail)),
+                    ("above", primary[1]),
+                    ("below", WINDOW.1 - bottom(primary)),
+                ];
+                for (what, gap) in gaps {
+                    assert!(same(gap, GUTTER), "{case}: {what} is {gap}, not {GUTTER}");
+                }
+                if shell == ShellStyle::FloatingSidebar {
+                    let island = rect(&rt, "island");
+                    assert!(same(island[0], GUTTER) && same(island[1], GUTTER), "{case}: the island stands a gutter in");
+                    assert!(same(WINDOW.1 - bottom(island), GUTTER), "{case}: the island ends a gutter up");
+                    assert!(same(island[1], primary[1]) && same(bottom(island), bottom(primary)), "{case}: island and tiles align");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wells_stand_one_gutter_from_everything() {
+        let welled: Vec<DirectionTheme> = DirectionTheme::ALL
+            .into_iter()
+            .filter(|t| Paint::themed(*t, false, Density::Standard, 2.0).spec.bg_well.is_some())
+            .collect();
+        assert!(!welled.is_empty());
+        for theme in welled {
+            for shell in [ShellStyle::FlushHairline, ShellStyle::FloatingSidebar] {
+                let rt = settled(theme, shell, View::Mail(Mailbox::Inbox));
+                let case = format!("{} {shell:?}", theme.id());
+                let mut wells = rects(&rt, "well");
+                wells.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                assert_eq!(wells.len(), 2, "{case}");
+                let primary = rect(&rt, "split-primary");
+                let left_edge = primary[0] - rune_ui::surface::WELL_INSET;
+                assert!(same(wells[0][0] - left_edge, GUTTER), "{case}: pane edge to well is {}", wells[0][0] - left_edge);
+                assert!(same(wells[1][0] - right(wells[0]), GUTTER), "{case}: well to well is {}", wells[1][0] - right(wells[0]));
+                assert!(same(WINDOW.0 - right(wells[1]), GUTTER), "{case}: well to window is {}", WINDOW.0 - right(wells[1]));
+                assert!(same(WINDOW.1 - bottom(wells[0]), GUTTER), "{case}: under the well is {}", WINDOW.1 - bottom(wells[0]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_floating_panel_stands_one_gutter_in_on_every_side() {
+        for theme in DirectionTheme::ALL {
+            let p = Paint::themed(theme, false, Density::Standard, 2.0);
+            if p.spec.tiled_panes {
+                continue;
+            }
+            let rt = settled(theme, ShellStyle::FloatingPanel, View::Mail(Mailbox::Inbox));
+            let (panel, sidebar) = (rect(&rt, "panel"), rect(&rt, "sidebar"));
+            let gaps = [panel[0] - right(sidebar), WINDOW.0 - right(panel), panel[1], WINDOW.1 - bottom(panel)];
+            assert!(gaps.iter().all(|g| same(*g, GUTTER)), "{}: panel gutters {gaps:?}", theme.id());
+        }
+    }
+}
