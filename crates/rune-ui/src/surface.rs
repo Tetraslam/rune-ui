@@ -214,7 +214,7 @@ pub fn block(el: El, p: Paint, seed: usize) -> El {
                 .child(
                     rune::el()
                         .key("tape")
-                        .absolute(if seed % 2 == 0 { 28.0 } else { 120.0 }, -7.0)
+                        .absolute(if seed.is_multiple_of(2) { 28.0 } else { 120.0 }, -7.0)
                         .size(58.0, 15.0)
                         .fill(tape)
                         .rotate(-tilt * 7.0)
