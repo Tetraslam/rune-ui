@@ -114,7 +114,9 @@ impl TabBar {
             let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
             // The active tab's indicator is one shared shape: it flies to the tab you pick.
             let glide = |shape: El, part: &str| {
-                if ornament::glides(p) {
+                // A filled indicator flying along the strip blots out the tabs it crosses; only
+                // a line under them travels.
+                if ornament::glides(p) && p.spec.idiom.tab == crate::theme::TabStyle::Underline {
                     shape.matched(format!("{strip_key}-{part}")).matched_in_place().matched_motion(ornament::glide_spring(p))
                 } else {
                     shape

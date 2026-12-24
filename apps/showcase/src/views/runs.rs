@@ -98,7 +98,7 @@ fn head(s: &App, p: Paint) -> El {
 
 fn table(s: &App, p: Paint) -> El {
     let visible = s.visible_runs();
-    let mut rows = col().key("run-rows").w_full().pt(2.0).pb(10.0);
+    let mut rows = col().key("run-rows").w_full().pt(2.0).pb(10.0).instant_changes();
     for &i in &visible {
         rows = rows.child(run_row(s, p, i));
     }

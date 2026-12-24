@@ -60,7 +60,8 @@ pub fn leader(p: Paint, color: Color) -> El {
 /// The colour is the destination's own: it comes from the name, so it never changes with order.
 pub fn route_bullet(p: Paint, title: &str, size: f32) -> El {
     const LINES: [u32; 6] = [0xee352e, 0x00933c, 0x0039a6, 0xff6319, 0xb933ad, 0x6cbe45];
-    let pick = title.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)) % LINES.len();
+    // Spread so that a short list of places rarely shares a line.
+    let pick = (title.bytes().next().map_or(0, usize::from) * 2 + title.len()) % LINES.len();
     let fill = crate::color::srgb(LINES[pick]);
     let initial = title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     let font = rune::TextStyle::new((size * 0.62).round(), 700.0).family(p.spec.type_voice.body_family).lh(size);
@@ -155,7 +156,8 @@ pub fn section_label(p: Paint, key: &str, title: &str, level: u32) -> El {
             .gap(7.0)
             .center_y()
             .min_w(0.0)
-            .child(el().key("bullet").size(7.0, 7.0).fill(p.spec.accent).a11y_hidden())
+            // Where the accent is kept for what is live, a heading's bullet is plain ink.
+            .child(el().key("bullet").size(7.0, 7.0).fill(if p.spec.idiom.quiet_marks { p.spec.ink } else { p.spec.accent }).a11y_hidden())
             .child(heading(ink)),
     }
 }

@@ -156,10 +156,10 @@ pub fn modal_panel(p: Paint) -> Transition {
 
 /// Whether this direction's sheets are solid things that move, not light that fades up. A
 /// sheet that fades shows the page through its fields on the way, and is read as neither.
-pub fn opaque_sheets(p: Paint) -> bool {
-    use crate::theme::SurfaceStyle;
-    // Only glass and bloom are light; everything else is a thing.
-    !matches!(p.spec.surface_style, SurfaceStyle::AquaGloss | SurfaceStyle::SoftBloom)
+pub fn opaque_sheets(_p: Paint) -> bool {
+    // Every direction, glass included: a sheet you write in is solid from its first frame. What
+    // fades is the scrim behind it.
+    true
 }
 
 /// The transform origin of a surface placed on `side` of its trigger and aligned `align` along

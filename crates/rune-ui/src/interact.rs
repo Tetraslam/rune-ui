@@ -170,6 +170,8 @@ pub fn control(el: El, p: Paint, hover: Color, pressed: Color) -> El {
             return invert(el.hover(hover).hover_border(s.ink).hover_motion(arrive, leave), p);
         }
         SurfaceStyle::HardOffset => el.hover(hover).press(pressed),
+        // A studio surface in a direction that cuts (a receipt, a title card) is still print.
+        SurfaceStyle::StudioLit if s.motion == MotionProfile::Instant => return invert(el.hover(hover), p),
         SurfaceStyle::StudioLit => el.hover(hover).press(pressed),
     };
     el.hover_motion(arrive, leave)

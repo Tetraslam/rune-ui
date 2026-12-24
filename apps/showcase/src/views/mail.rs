@@ -87,7 +87,9 @@ fn list_pane(s: &App, p: Paint) -> El {
     let ids: Vec<String> = visible.iter().map(|&i| s.threads[i].id.to_owned()).collect();
     let peek = s.reader.open;
 
-    let mut rows = col().key("mail-rows").w_full().pt(4.0).pb(10.0);
+    // The list re-lays at once: another filter is another list, and a row that stops being
+    // selected drops its inks in the frame the mark leaves it. Hover keeps its own curve.
+    let mut rows = col().key("mail-rows").w_full().pt(4.0).pb(10.0).instant_changes();
     if visible.is_empty() {
         rows = rows.child(nothing(s, p));
     }

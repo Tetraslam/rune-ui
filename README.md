@@ -131,10 +131,12 @@ Labels, tabs, badges, dividers, row marks and the pane header have the same kind
 
 | State | Rule | Examples |
 | --- | --- | --- |
-| Hover | A mark of its own, never the selection at half strength, standing a point clear of its neighbours (`interact::hover_row`). | A tint inside where the key line would be (Outline), a margin tick (Invert), a short underline of the marker (Marker), two inner reticle corners (Brackets), a catchlight on clear glass (Gloss). Win95 and System 7 rows have none. |
+| Hover | A mark of its own, never the selection at half strength, standing a point clear of its neighbours (`interact::hover_row`). | A hairline ring (Wash), a tint inside where the key line would be (Outline), a margin tick (Invert), a dab of the marker in the margin (Marker), two inner reticle corners (Brackets), a hollow pointer (Cursor), a catchlight on clear glass (Gloss). Win95 and System 7 rows have none. |
 | Press | The material giving (`button::dress`, `motion::tactile_press`). | Print, instruments and pixels reverse ink for paper; a hard-shadowed face travels the depth of its shadow and the shadow goes; a 1995 bevel reverses; gels darken; studio controls squeeze. |
 | Focus | The direction's own line, standing off the control (`interact::ring`). | Accent halo, second black frame, the dotted inner rectangle of 1995. |
 | Arrival | `motion::arrival(p)`: `Cut` or `Travel { scale, rise, springs }`, used by sheets, popovers, menus and toasts. | Studio surfaces grow and rise, paper is laid down without growing, instruments slide a short way, hard slabs overshoot, glass takes its time, old machines cut. |
+| Selection | A filled mark cuts to the new row with its inks; only ruled and cursor marks, and underline tab indicators, travel. | A block that flew down a list would blot out every row it crossed. |
+| Switch | Each tradition's own control (`settings.rs`). | Pill in studio, gel and bloom; a square slide in print, instruments and hard shadows; a check box before its label in bevels, pixels and drawings; `[x]` where controls are written. |
 
 Reduce Motion lands every state at once. Mid-flight frames are captured by `scripts/render.sh OUT interact`.
 
