@@ -495,36 +495,6 @@ pub enum ChartStyle {
     Rough,
 }
 
-/// The one drawn composition a pictorial direction has ([`crate::scene`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Scene {
-    /// The direction is not pictorial: nothing is drawn.
-    #[default]
-    None,
-    /// A travel poster's terrace under a low sun.
-    Terrace,
-    /// A woodblock landscape: graded sky, a mountain, bands of mist, a seal.
-    Woodblock,
-    /// A sun, a glasshouse on a hill, leaves.
-    Canopy,
-    /// Sky over lit water, with bubbles.
-    Water,
-    /// A colonnade under an open sky.
-    Colonnade,
-    /// A sunburst behind stepped setbacks.
-    Sunburst,
-    /// Large pieces of laminate and a squiggle.
-    Terrazzo,
-    /// The red wedge and the white disc.
-    Wedge,
-    /// Square, circle and triangle in the three colours.
-    Planes,
-    /// Wet washes and dry brush.
-    Wash,
-    /// Two plates out of register.
-    Overprint,
-}
-
 /// What stands before a navigation item's name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NavMark {
@@ -554,7 +524,6 @@ pub struct Idiom {
     pub lead: Lead,
     pub nav: NavMark,
     pub chart: ChartStyle,
-    pub scene: Scene,
     /// Unread marks are set in the ink, leaving the accent for the one thing it means here.
     pub quiet_marks: bool,
     /// Dotted leaders run from a row's copy to its trailing figure, as on a receipt or a
@@ -576,7 +545,6 @@ impl Idiom {
             lead: Lead::Plain,
             nav: NavMark::Icon,
             chart: ChartStyle::Line,
-            scene: Scene::None,
             quiet_marks: false,
             leaders: false,
         }
@@ -608,9 +576,6 @@ impl Idiom {
     }
     pub const fn nav(self, nav: NavMark) -> Self {
         Self { nav, ..self }
-    }
-    pub const fn scene(self, scene: Scene) -> Self {
-        Self { scene, ..self }
     }
     pub const fn chart(self, chart: ChartStyle) -> Self {
         Self { chart, ..self }

@@ -64,7 +64,6 @@ pub mod ornament;
 pub mod palette;
 pub mod permissions;
 pub mod picker;
-pub mod scene;
 pub mod prose;
 pub mod search_bar;
 pub mod segmented;

@@ -13,6 +13,9 @@ pub fn view(s: &App, p: Paint, layer: &mut Vec<El>) -> El {
     page(p, "settings", [appearance(s, p), reading(s, p, layer), notifications(s, p), keys(s, p), account(s, p)])
 }
 
+/// One column width for every three-way choice on the page, so they stand on shared axes.
+const SEGMENT_W: f32 = 92.0;
+
 fn appearance(s: &App, p: Paint) -> El {
     let appearance = match s.dark {
         Some(false) => 0,
@@ -42,6 +45,7 @@ fn appearance(s: &App, p: Paint) -> El {
                 .control(
                     Segmented::new("appearance-seg", &APPEARANCES, Some(appearance))
                         .fit()
+                        .columns(SEGMENT_W)
                         .on_pick(|s: &mut App, i, tx| s.set_dark([Some(false), Some(true), None][i.min(2)], tx))
                         .build(p),
                 )
@@ -53,6 +57,7 @@ fn appearance(s: &App, p: Paint) -> El {
                 .control(
                     Segmented::new("density-seg", &Density::ALL.map(Density::label), Some(s.density.index()))
                         .fit()
+                        .columns(SEGMENT_W)
                         .on_pick(|s: &mut App, i, tx| {
                             tx.instant();
                             s.density = Density::from_index(i);
@@ -67,6 +72,7 @@ fn appearance(s: &App, p: Paint) -> El {
                 .control(
                     Segmented::new("frame-seg", &ShellStyle::ALL.map(ShellStyle::label), Some(s.shell.index()))
                         .fit()
+                        .columns(SEGMENT_W)
                         .on_pick(|s: &mut App, i, _| s.shell = ShellStyle::from_index(i))
                         .build(p),
                 )

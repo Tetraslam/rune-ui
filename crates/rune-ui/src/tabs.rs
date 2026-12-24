@@ -110,16 +110,20 @@ impl TabBar {
                 (true, _) => (p.text(), p.muted()),
             };
             let px = tab_px(style);
-            let mut tab = row().key(format!("tab-{}", item.id)).role("tab").h(h).px(px).gap(5.0).center_y();
+            // A tab's own content changes in one frame: its label takes its weight and its count its
+            // ink at once, so nothing is ever drawn twice or over its neighbour. Only the
+            // indicator, where the direction moves one, travels.
+            let mut tab = row().key(format!("tab-{}", item.id)).role("tab").h(h).px(px).gap(5.0).center_y().instant_changes();
             let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
             // The active tab's indicator is one shared shape: it flies to the tab you pick.
             let glide = |shape: El, part: &str| {
                 // A filled indicator flying along the strip blots out the tabs it crosses; only
                 // a line under them travels.
                 if ornament::glides(p) && p.spec.idiom.tab == crate::theme::TabStyle::Underline {
-                    shape.matched(format!("{strip_key}-{part}")).matched_in_place().matched_motion(ornament::glide_spring(p))
+                    shape.matched(format!("{strip_key}-{part}")).matched_in_place().matched_motion(ornament::glide_spring(p)).animated_changes()
                 } else {
-                    shape
+                    // An indicator that cuts is gone from the old tab in the frame it lands.
+                    shape.transition(rune::Transition::none())
                 }
             };
             tab = match (on, style) {
@@ -196,14 +200,14 @@ impl TabBar {
                 _ => cased,
             };
             // Unselected tabs take the hover in their ink where the idiom has no fill to tint.
-            let mut label = text(lbl).font(if on { p.strong() } else { p.row_title() }).color(fg).nowrap();
+            let mut label = text(lbl).key("label").font(if on { p.strong() } else { p.row_title() }).color(fg).nowrap();
             if !on && matches!(style, TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket | TabStyle::Slab | TabStyle::Folder) {
                 tab = tab.hover_group();
                 label = label.group_color(p.text());
             }
             tab = tab.child(label);
             if let Some(n) = item.count.filter(|&n| n > 0) {
-                tab = tab.child(text(n.to_string()).font(p.tabular(p.tag())).color(count_fg).nowrap());
+                tab = tab.child(text(n.to_string()).key("count").font(p.tabular(p.tag())).color(count_fg).nowrap());
             }
             if let Some(ref wire) = self.on_pick {
                 tab = tab.on_press(wire(item.id));

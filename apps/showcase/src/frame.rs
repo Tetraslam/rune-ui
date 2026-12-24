@@ -172,12 +172,9 @@ fn nav(s: &App, p: Paint) -> Vec<El> {
 fn foot(s: &App, p: Paint) -> El {
     let on = s.view == View::Settings;
     let keys = |key: &str, caps: &[&str]| surface::mini_caps(p, key, caps, 17.0);
-    // A pictorial direction keeps its picture in the room between the places and the tools.
-    let scene = (!p.layout.compact_nav).then(|| rune_ui::scene::vignette(p, s.sidebar.width - 28.0)).flatten();
     col()
         .key("sidebar-foot")
         .w_full()
-        .children(scene.map(|scene| row().key("sidebar-scene").w_full().center().pb(10.0).child(scene)))
         .child(
             NavItem::new("nav-commands", &icons::SEARCH, "Commands")
                 .utility(true)

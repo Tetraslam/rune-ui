@@ -63,7 +63,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.04),
         )
         .idiom(
-            Idiom::new().scene(crate::theme::Scene::Terrace).lead(Lead::Initial)
+            Idiom::new().lead(Lead::Initial)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .badge(BadgeStyle::Plain)
@@ -276,7 +276,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 15.5, 25.0),
         )
         .idiom(
-            Idiom::new().scene(crate::theme::Scene::Woodblock)
+            Idiom::new()
                 .selection(Selection::Outline)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Ink)
@@ -320,7 +320,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.96),
         )
         .idiom(
-            Idiom::new().scene(crate::theme::Scene::Overprint)
+            Idiom::new()
                 .selection(Selection::Marker)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Accent)

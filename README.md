@@ -101,7 +101,7 @@ Write a brief and pick a direction before any UI code (see `tetrastack/brief.md`
 | --- | --- | --- |
 | Palette | `ThemeSpec` colours | Five surfaces, three inks, accent, selection, header, borders, status. Inks are corrected to WCAG floors at build. |
 | Type | `TypeVoice` | Display, body, label, caption, reading and mono faces, with weight, case, tracking and scale per role. |
-| Idiom | `Idiom` | `Selection`, `TabStyle`, `LabelStyle`, `BadgeStyle`, `Divider`, `Marker`, `HeaderStyle`, and the anatomy axes: `Lead` (how prose opens), `NavMark` (what stands before a place), `ChartStyle`, `Scene`, row leaders, quiet unread marks. |
+| Idiom | `Idiom` | `Selection`, `TabStyle`, `LabelStyle`, `BadgeStyle`, `Divider`, `Marker`, `HeaderStyle`, and the anatomy axes: `Lead` (how prose opens), `NavMark` (what stands before a place), `ChartStyle`, row leaders, quiet unread marks. |
 | Material | `Material`, `Texture` | What the window ground, panels and input surfaces are printed with; a backdrop gradient and a light. |
 | Physics | `SurfaceStyle`, `Radii`, `lift` | Studio light, hard offset, two-step bevel, gel, hairline, pixel step, print outline, bloom. |
 | Motion | `MotionProfile` | Overlay and disclosure springs, press travel, hover decay, whether selections glide or cut, and how a surface arrives (`motion::arrival`). |
@@ -145,7 +145,6 @@ Reduce Motion lands every state at once. Mid-flight frames are captured by `scri
 | Piece | Where | What it does |
 | --- | --- | --- |
 | `Prose` | `prose.rs` | Reading copy; `.lead(true)` opens the first paragraph with the direction's `Lead`: a raised initial on the first baseline, or an illuminated one. |
-| `scene::vignette` | `scene.rs` | The drawn composition a pictorial direction has (a woodblock mountain, a Constructivist wedge, a Deco sunburst), in the direction's inks, light and dark. `None` elsewhere. |
 | `surface::mini_caps`, `KeyLook` | `surface.rs` | A key legend as the direction draws one: cap, bevel, gel, outline, hard, hand-drawn, or written (`[CTRL+K]`). |
 | `chart::style_of` | `chart.rs` | Line, stepped pixels, Tufte's range frame, a reticle, lit cells, a drafting grid, two passes of a pen. |
 | `sketch` | `sketch.rs` | Pen-stroke frames and rules for a direction that is drawn. |
@@ -308,7 +307,7 @@ crates/rune-ui/src/
   surface.rs               Surface levels, rims, bevels, control fields
   motion.rs                Springs, popover origins, tactile press, arrival per direction
   interact.rs              Hover, press and focus in each direction's material
-  prose.rs, scene.rs       Reading copy and its opening; a pictorial direction's drawn scene
+  prose.rs                 Reading copy and its opening
   sketch.rs                Hand-drawn strokes
   settings/                Shell, sidebar, navigation, settings rows
   list.rs, tabs.rs, search_bar.rs, input.rs, badge.rs, status_bar.rs, split_pane.rs, keyboard.rs

@@ -113,7 +113,10 @@ pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
             1.0,
         )),
         // Selection reverses the row; hover only points at it from the margin.
-        Selection::Invert => row.child(lit(tick(s.ink, s.border_width.max(2.0)), 1.0)),
+        // (With the faintest tint behind it, so the row is found on pale grounds too.)
+        Selection::Invert => row
+            .child(lit(p.corner(under("hover-tint"), radius.min(s.radii.sm)).fill(s.ink.alpha(if p.dark() { 0.09 } else { 0.06 })), 1.0))
+            .child(lit(tick(s.ink, s.border_width.max(2.0)), 1.0)),
         // Selection owns the bar; hover is the neutral tint alone.
         Selection::Bar => row.child(lit(under("hover-wash").fill(tint), 1.0)),
         // Selection is the key line; hover is a flat tint inside where the line would be.

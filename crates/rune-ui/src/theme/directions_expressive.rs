@@ -177,7 +177,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.08),
         )
         .idiom(
-            Idiom::new().scene(crate::theme::Scene::Planes)
+            Idiom::new()
                 .selection(Selection::Invert)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Bullet, LabelInk::Ink)
@@ -209,7 +209,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label_scale(1.2),
         )
         .idiom(
-            Idiom::new().scene(crate::theme::Scene::Wedge)
+            Idiom::new()
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Overline, LabelInk::Ink)
@@ -250,7 +250,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label_scale(0.92),
         )
         .idiom(
-            Idiom::new().scene(crate::theme::Scene::Terrazzo)
+            Idiom::new()
                 .selection(Selection::Outline)
                 .tab(TabStyle::Boxed)
                 .label(LabelStyle::Bullet, LabelInk::Ink)
@@ -396,7 +396,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .meta_scale(1.22)
                 .reading(SERIF, 15.5, 25.0),
         )
-        .idiom(Idiom::new().scene(crate::theme::Scene::Wash).tab(TabStyle::Underline).badge(BadgeStyle::Outline))
+        .idiom(Idiom::new().tab(TabStyle::Underline).badge(BadgeStyle::Outline))
         .ground(Texture::Blotch, if dark { 0.55 } else { 0.42 })
         .sidebar_fade(0.85)
         .open_forms()
@@ -429,7 +429,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 15.5, 26.0),
         )
         .idiom(
-            Idiom::new().scene(crate::theme::Scene::Colonnade)
+            Idiom::new()
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Rule, LabelInk::Muted)
@@ -469,7 +469,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 15.5, 25.0),
         )
         .idiom(
-            Idiom::new().scene(crate::theme::Scene::Sunburst).nav(NavMark::Text).leaders()
+            Idiom::new().nav(NavMark::Text).leaders()
                 .selection(Selection::Rules)
                 .tab(TabStyle::Underline)
                 .label(LabelStyle::Rule, LabelInk::Accent)
@@ -512,7 +512,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .meta_scale(1.06)
                 .reading(SERIF, 15.5, 25.0),
         )
-        .idiom(Idiom::new().scene(crate::theme::Scene::Canopy).marker(Marker::Ring))
+        .idiom(Idiom::new().marker(Marker::Ring))
         .accent_selection()
         .ground(Texture::Linen, 0.08)
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Roomy),
@@ -660,7 +660,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body(Family::Sans, 440.0, 600.0)
                 .label(Family::Sans, 580.0, 0.0),
         )
-        .idiom(Idiom::new().scene(crate::theme::Scene::Water).selection(Selection::Gloss).tab(TabStyle::Gloss))
+        .idiom(Idiom::new().selection(Selection::Gloss).tab(TabStyle::Gloss))
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Standard),
 
         // Y2K: brushed silver and lozenge controls by day, a gunmetal player with a luminous

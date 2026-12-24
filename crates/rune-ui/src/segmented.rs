@@ -152,6 +152,7 @@ pub struct Segmented {
     label: Option<String>,
     width: Width,
     compact: bool,
+    floor: f32,
     disabled: bool,
     /// The segments that are off on their own, by index.
     off: Vec<usize>,
@@ -172,6 +173,7 @@ impl Segmented {
             label: None,
             width: Width::Fit,
             compact: false,
+            floor: 0.0,
             disabled: false,
             off: Vec::new(),
             help: Vec::new(),
@@ -204,6 +206,13 @@ impl Segmented {
     }
 
     /// Tighter side padding ([`COMPACT_PX`]) for a narrow column, such as a sidebar dragged in.
+    /// The least each segment is wide. Give controls stacked in one form the same floor and
+    /// they share their columns instead of each finding its own.
+    pub fn columns(mut self, min: f32) -> Self {
+        self.floor = min.max(0.0);
+        self
+    }
+
     pub fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self
@@ -291,7 +300,10 @@ impl Segmented {
     /// pick never moves a boundary.
     pub(crate) fn needs(&self, p: Paint) -> Vec<f32> {
         let (font, pad) = (selected_font(p), 2.0 * self.padding_x(p));
-        self.labels.iter().map(|l| rune::text::measure(l, &[], font, None).0.ceil() + pad).collect()
+        // Written choices carry their mark in the text, so it is measured with them.
+        let mark = if SegLook::of(p) == SegLook::Written { rune::text::measure("(*) ", &[], font, None).0.ceil() } else { 0.0 };
+        let floor = self.floor;
+        self.labels.iter().map(|l| (rune::text::measure(l, &[], font, None).0.ceil() + pad + mark).max(floor)).collect()
     }
 
     /// The room a fixed width leaves the segments inside the groove.
@@ -339,7 +351,11 @@ impl Segmented {
             Width::Fill => groove.w_full(),
             Width::Fit => groove,
         };
+        let look = SegLook::of(p);
         groove = recess(groove, p);
+        if look == SegLook::Blocks {
+            groove = groove.gap(6.0);
+        }
         if let Some(sel) = self.selected {
             let selection = pill(p, inner_h, inner_r).key(format!("{}-pill", self.key)).grid_place(sel, 1, 0, 1);
             // A disabled control keeps its value visible, one step back from the light.
@@ -366,10 +382,21 @@ impl Segmented {
             let checked = self.selected == Some(i);
             let live = on[i];
             let help = self.help_for(i).map(str::to_owned);
-            let mut ink = text(label.clone())
+            let shown = match (look, checked) {
+                (SegLook::Written, true) => format!("(*) {label}"),
+                (SegLook::Written, false) => format!("( ) {label}"),
+                _ => label.clone(),
+            };
+            let mut ink = text(shown)
                 .key("label")
                 .font(if checked { selected_font(p) } else { p.row_title() })
-                .color(if checked && knocked { p.spec.select_ink } else if checked { c.text_base } else { c.text_muted })
+                .color(match (checked, look) {
+                    (true, SegLook::Written) => c.text_base,
+                    (true, SegLook::Blocks) => p.spec.primary_ink,
+                    (true, _) if knocked => p.spec.select_ink,
+                    (true, _) => c.text_base,
+                    (false, _) => c.text_muted,
+                })
                 .truncate()
                 .a11y_hidden();
             if !checked {
@@ -386,6 +413,13 @@ impl Segmented {
                 .keyboard_focus_only()
                 .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2);
             // An off segment doesn't light under the pointer, as a native disabled item doesn't.
+            // A bank of keys: every choice is a button, and the chosen one is the one held in.
+            if look == SegLook::Keys && !checked {
+                seg = surface::bevel(seg.fill(p.spec.bg_panel), p, true);
+            }
+            if look == SegLook::Blocks && !checked {
+                seg = seg.border(p.spec.border_width.max(1.0), p.spec.border_strong);
+            }
             if live {
                 seg = seg.hover_group().hover_motion(Anim::INSTANT, Curve::tween(HOVER_OUT, Easing::EASE_OUT));
             }
@@ -413,6 +447,38 @@ impl Segmented {
 }
 
 /// The selected segment's type: the row title's size, a step heavier.
+/// How a direction offers a few exclusive choices. The sliding pill in a groove is a studio
+/// control; other traditions have their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SegLook {
+    /// A recessed groove with a raised pill that slides: studio, bloom and gel directions.
+    Tray,
+    /// A bank of push buttons, the chosen one held down: the bevelled systems.
+    Keys,
+    /// No groove: the choices stand on the page and the chosen one is marked the way the
+    /// direction marks a selection (a rule under it, a key line, reticle corners, a block).
+    Ruled,
+    /// Separate outlined blocks, the chosen one filled and standing on its hard shadow.
+    Blocks,
+    /// `(*) light  ( ) dark`, typed.
+    Written,
+}
+
+impl SegLook {
+    pub fn of(p: Paint) -> Self {
+        use crate::theme::SurfaceStyle;
+        if surface::KeyLook::of(p) == surface::KeyLook::Written {
+            return Self::Written;
+        }
+        match p.spec.surface_style {
+            SurfaceStyle::BevelClassic => Self::Keys,
+            SurfaceStyle::HardOffset => Self::Blocks,
+            SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline | SurfaceStyle::PixelStep => Self::Ruled,
+            SurfaceStyle::StudioLit | SurfaceStyle::SoftBloom | SurfaceStyle::AquaGloss => Self::Tray,
+        }
+    }
+}
+
 fn selected_font(p: Paint) -> TextStyle {
     TextStyle { weight: p.strong().weight, ..p.row_title() }
 }
@@ -422,9 +488,11 @@ fn recess(groove: El, p: Paint) -> El {
     let style = p.spec.surface_style;
     let bw = p.spec.border_width.max(RIM);
     // Where the chosen segment is a solid block or a bevel, the groove is only a frame for it.
-    if style == SurfaceStyle::BevelClassic {
+    // Only a studio control is cut into the surface; everywhere else the choices stand on it.
+    if SegLook::of(p) != SegLook::Tray {
         return groove;
     }
+    let _ = style;
     if crate::ornament::selection_is_solid(p) && p.spec.idiom.selection != crate::theme::Selection::Gloss {
         return p.corner(groove, p.m.radii.md).border(bw.max(1.0), p.spec.border);
     }
@@ -455,7 +523,16 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
     let bw = s.border_width.max(RIM);
     let (contact, lift) = if dark { (0.34, 0.18) } else { (0.08, 0.06) };
     let base = el().h(h).a11y_hidden();
+    let look = SegLook::of(p);
     let pill = match (s.idiom.selection, s.surface_style) {
+        _ if look == SegLook::Written => base,
+        _ if look == SegLook::Blocks => {
+            let d = 1.5 * s.lift.max(1.0);
+            p.corner(base, radius)
+                .fill(s.primary_fill)
+                .border(s.border_width.max(1.0), s.border_strong)
+                .box_shadow(Shadow { x: d, y: d, blur: 0.0, color: s.shadow_color, ..Shadow::default() })
+        }
         // A pressed-in toggle: the bevel reversed, the face a step lighter.
         (_, SurfaceStyle::BevelClassic) => {
             surface::bevel(base.fill(mix_srgb(s.bg_panel, s.bevel_light, 0.5)), p, false)
@@ -471,6 +548,26 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
                 .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
                 .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
                 .box_shadow(Shadow { y: 1.0, blur: 2.0, color: s.shadow_color.alpha(0.25), ..Shadow::default() })
+        }
+        // Standing on the page, the chosen one is marked as the direction marks any selection.
+        (Selection::Brackets, _) if look == SegLook::Ruled => {
+            let w = s.border_width.max(1.0);
+            let corner = |l: Option<f32>, t: Option<f32>, r: Option<f32>, b: Option<f32>, sides: [f32; 4]| {
+                el().pin(l, t, r, b).size(6.0, 6.0).border_sides(sides, s.accent)
+            };
+            base.child(corner(Some(0.0), Some(0.0), None, None, [w, 0.0, 0.0, w]))
+                .child(corner(None, Some(0.0), Some(0.0), None, [w, w, 0.0, 0.0]))
+                .child(corner(None, None, Some(0.0), Some(0.0), [0.0, w, w, 0.0]))
+                .child(corner(Some(0.0), None, None, Some(0.0), [0.0, 0.0, w, w]))
+        }
+        (Selection::Outline, _) if look == SegLook::Ruled => {
+            p.corner(base, radius).fill(s.select_fill).border(s.border_width.max(1.0), s.border_strong)
+        }
+        (Selection::Marker, _) if look == SegLook::Ruled => base.child(
+            el().pin(Some(2.0), Some(4.0), Some(2.0), Some(4.0)).radius(3.0).fill(s.select_fill).rotate(crate::ornament::TILT),
+        ),
+        (_, _) if look == SegLook::Ruled => {
+            base.child(el().pin(Some(6.0), None, Some(6.0), Some(1.0)).h(s.border_width.max(2.0)).fill(s.ink))
         }
         (_, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep) => {
             let d = 1.5 * s.lift;

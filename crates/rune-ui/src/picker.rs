@@ -208,7 +208,11 @@ impl<'a, S: 'static> Picker<'a, S> {
                     .rotate_motion(turn),
             );
         let field = self.style == PickerStyle::Field;
-        let font = if field { p.row_title() } else { p.label() };
+        // A value is content: it is set in the face rows are set in, never the label face.
+        let font = p.row_title();
+        let look = crate::segmented::SegLook::of(p);
+        let written = look == crate::segmented::SegLook::Written;
+        let value_shown = if written && !field { format!("[{value} v]") } else { value.clone() };
         let mut visual = row()
             .key(self.trigger_key())
             .h(if field { m.row_h_compact + 4.0 } else { m.row_h_compact })
@@ -219,7 +223,7 @@ impl<'a, S: 'static> Picker<'a, S> {
             .children(chosen.and_then(|o| o.icon).map(|glyph| {
                 icon(glyph, m.icon).key("value-icon").color(c.icon_base).a11y_hidden()
             }))
-            .child(text(value.clone()).key("value").font(font).color(ink).truncate().shrink().a11y_hidden());
+            .child(text(value_shown).key("value").font(font).color(ink).truncate().shrink().a11y_hidden());
         visual = if field {
             let sized = match self.width {
                 Some(w) => visual.w(w),
@@ -231,10 +235,28 @@ impl<'a, S: 'static> Picker<'a, S> {
                 .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 1.0), crate::interact::ring(p).2);
             motion::tactile_press(mold, p)
         } else {
-            let pill = visual.rounded_for(p, m.radii.sm).focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 2.0), crate::interact::ring(p).2);
-            if open { pill.fill(c.hover) } else { pill }
+            use crate::segmented::SegLook;
+            let ring = |el: El| el.focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 2.0), crate::interact::ring(p).2);
+            match look {
+                // A combo box: a sunk field, and its arrow on a raised button of its own.
+                SegLook::Keys => ring(surface::control_field(visual.min_w(132.0).pr(2.0).child(el().key("spacer").grow(1.0).min_w(0.0)), p, 0.0, open)),
+                // Written, the brackets are the control.
+                SegLook::Written => ring(visual),
+                // Print and instruments rule the value off; a hard-shadowed direction boxes it.
+                SegLook::Ruled => ring(visual.border_sides([0.0, 0.0, p.spec.border_width.max(1.0), 0.0], p.spec.ink)),
+                SegLook::Blocks => ring(surface::control_field(visual, p, m.radii.sm, true)),
+                SegLook::Tray => {
+                    let pill = ring(visual.rounded_for(p, m.radii.sm));
+                    if open { pill.fill(c.hover) } else { pill }
+                }
+            }
         };
-        visual = p.k.interactive(visual.child(chevron));
+        let chevron = if !field && look == crate::segmented::SegLook::Keys {
+            surface::bevel(el().key("arrow-button").size(18.0, 18.0).center().fill(p.spec.bg_panel), p, true).child(chevron)
+        } else {
+            chevron
+        };
+        visual = if written && !field { p.k.interactive(visual) } else { p.k.interactive(visual.child(chevron)) };
 
         let access = Rc::clone(&self.access);
         let (toggle_options, toggle_current) = (Rc::clone(options), current.clone());
