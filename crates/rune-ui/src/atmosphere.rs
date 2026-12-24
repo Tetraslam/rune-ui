@@ -132,7 +132,7 @@ fn window_light(p: Paint) -> Shape {
     // The shade of the room, deepening toward the corner furthest from the window.
     shape = shape.triangles(
         vec![[W, H], [W * 0.25, H], [W, H * 0.1]],
-        vec![cool.alpha(if dark { 0.5 } else { 0.20 }), cool.alpha(0.0), cool.alpha(0.0)],
+        vec![cool.alpha(if dark { 0.4 } else { 0.11 }), cool.alpha(0.0), cool.alpha(0.0)],
     );
     // Four panes in two rows, parted by the shadow of the glazing bars. Each is a
     // parallelogram running down and to the right.
