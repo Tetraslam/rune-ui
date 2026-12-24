@@ -133,7 +133,8 @@ pub fn sparkline_about(
     // A word-sized line is a measurement against a rule: it is never roughened, or a run that
     // equals the baseline would seem to wander from it.
     let style = match style_of(p) {
-        ChartStyle::Rough => ChartStyle::Line,
+        // (Nor broken into cells: at this size cells flatten runs that differ into one row.)
+        ChartStyle::Rough | ChartStyle::Cells => ChartStyle::Line,
         other => other,
     };
     shape = draw_series(shape, style, &points, sw, color, true);

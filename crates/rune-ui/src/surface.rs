@@ -389,6 +389,11 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
             if active { el.box_shadow(offset_shadow(2.0 * p.spec.lift, p.spec.shadow_color)) } else { el }
         }
         SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => el,
+        // Among gels, what you press stands proud and what you type into is cut in: a field is
+        // a recess, shaded under its top lip and lit along its foot.
+        SurfaceStyle::AquaGloss => el
+            .box_shadow(Shadow { y: 1.5, blur: 3.0, color: p.spec.shadow_color.alpha(if p.dark() { 0.55 } else { 0.22 }), inset: true, ..Shadow::default() })
+            .box_shadow(Shadow { y: 1.0, blur: 0.0, color: Color::WHITE.alpha(if p.dark() { 0.08 } else { 0.7 }), ..Shadow::default() }),
         _ => el.shadow(1.0, 2.0, control_contact(p)),
     };
     // Where the print is kept for one input, that input asks for it itself ([`field_print`]).

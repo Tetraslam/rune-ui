@@ -121,6 +121,9 @@ fn compose(p: Paint) -> El {
     // The window's one leading action. In 1995 it is a raised push button, never a sunk field.
     let field = if p.spec.surface_style == SurfaceStyle::BevelClassic {
         rune_ui::button::dress(shell, p, ButtonTone::Neutral, 0.0, true).press_offset(1.0, 1.0)
+    } else if p.spec.surface_style == SurfaceStyle::AquaGloss {
+        // Among gels an action is a raised, lit button; only fields are recessed.
+        rune_ui::button::dress(shell, p, ButtonTone::Neutral, p.m.radii.md, true)
     } else {
         surface::control_field(shell, p, p.m.radii.md, false)
     };
