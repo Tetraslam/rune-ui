@@ -95,7 +95,7 @@ fn cards_rise_from_the_bottom_edge_on_settle_and_leave_faster() {
     assert!(t.springs.exit.duration < t.springs.enter.duration);
     assert!(t.insertion.offset_fraction.y > 0.0, "enters from below");
     assert_eq!(t.insertion.offset_fraction.x, 0.0);
-    assert_eq!(t.insertion.opacity, 0.0, "and fades in as it rises");
+    assert_eq!(t.insertion.opacity, 1.0, "whole from its first frame: a card is never read through");
     assert_eq!(t.removal.offset_fraction, t.insertion.offset_fraction, "leaves the way it came");
 }
 

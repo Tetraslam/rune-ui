@@ -71,7 +71,8 @@ pub fn register(p: Paint, key: &str, fields: &[(&str, String)]) -> El {
         if i > 0 {
             cell = cell.border_sides([0.0, 0.0, 0.0, hair], rule);
         }
-        cells = cells.child(if i == last { cell.grow(1.0).shrink() } else { cell });
+        // Fixed columns, so the same field stands in the same place on every card.
+        cells = cells.child(if i == last { cell.grow(1.0).shrink() } else { cell.w(if i == 0 { 46.0 } else { 148.0 }) });
     }
     cells
 }

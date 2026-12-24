@@ -209,7 +209,7 @@ fn head(t: &Thread, people: &[&str], p: Paint, measure: f32) -> El {
         .w_full()
         .gap(8.0)
         .pb(18.0)
-        .child(Headline::new("subject", t.subject).kicker(format!("Thread \u{b7} {}", t.time)).measure(measure).build(p))
+        .child(Headline::new("subject", t.subject).line(t.mailbox.title()).kicker(format!("Thread \u{b7} {}", t.time)).measure(measure).build(p))
         .child(text(meta).key("thread-meta").font(p.description()).color(p.muted()).truncate())
 }
 

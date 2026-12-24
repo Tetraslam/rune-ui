@@ -104,16 +104,24 @@ pub struct Headline {
     key: String,
     title: String,
     kicker: Option<String>,
+    line: Option<String>,
     measure: f32,
 }
 
 impl Headline {
     pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { key: key.into(), title: title.into(), kicker: None, measure: 480.0 }
+        Self { key: key.into(), title: title.into(), kicker: None, line: None, measure: 480.0 }
     }
 
     pub fn kicker(mut self, kicker: impl Into<String>) -> Self {
         self.kicker = Some(kicker.into());
+        self
+    }
+
+    /// The place this title belongs to (a mailbox, a section). A direction that signs its
+    /// titles shows that place's own bullet beside it, the same one its navigation shows.
+    pub fn line(mut self, place: impl Into<String>) -> Self {
+        self.line = Some(place.into());
         self
     }
 
@@ -143,7 +151,7 @@ impl Headline {
                         .pb(14.0)
                         .gap(12.0)
                         .items_start()
-                        .child(crate::ornament::route_bullet(p, &self.title, 30.0).mt(2.0))
+                        .children(self.line.as_deref().map(|place| crate::ornament::route_bullet(p, place, 30.0).mt(2.0)))
                         .child(
                             col()
                                 .grow(1.0)

@@ -496,7 +496,8 @@ fn presence(p: Paint) -> Transition {
     if motion::arrival(p) == motion::Arrival::Cut {
         return Transition::none();
     }
-    Transition::move_edge(Edge::Bottom).combined(Transition::opacity()).springs(motion::SETTLE)
+    // A notice is a card that comes up from the edge, whole: it is never read through.
+    Transition::move_edge(Edge::Bottom).springs(motion::SETTLE)
 }
 
 /// How much of a card's content shows: all of it on the front card and on every card of a spread
