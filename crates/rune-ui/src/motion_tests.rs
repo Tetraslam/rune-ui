@@ -4,7 +4,8 @@ use super::*;
 use crate::theme::{Density, Paint};
 
 fn paint(reduced: bool) -> Paint {
-    Paint::new(true, Density::Standard, 2.0).with_reduced_motion(reduced)
+    // A studio direction: the tokens below are the studio's own.
+    Paint::themed(crate::theme::DirectionTheme::BentoGrid, true, Density::Standard, 2.0).with_reduced_motion(reduced)
 }
 
 const SIDES: [Side; 4] = [Side::Top, Side::Bottom, Side::Left, Side::Right];
@@ -162,4 +163,37 @@ fn tactile_press_sets_the_pop_curves_and_stays_off_under_reduce_motion() {
 
     let still = tactile_press(el().key("tile"), paint(true));
     assert_eq!(still.press_motion_curves(), None, "Reduce Motion leaves the control as it was");
+}
+
+#[test]
+fn each_direction_arrives_in_its_own_way() {
+    use crate::theme::{DirectionTheme, MotionProfile, SurfaceStyle};
+    let mut kinds = std::collections::HashSet::new();
+    for theme in DirectionTheme::ALL {
+        let p = Paint::themed(theme, false, Density::Standard, 2.0);
+        let (sheet, scrim, pop) = (modal_panel(p), modal_scrim(p), popover(p, Side::Bottom, Align::Start));
+        match arrival(p) {
+            Arrival::Cut => {
+                assert_eq!(p.spec.motion, MotionProfile::Instant, "{}", theme.id());
+                assert_eq!((sheet, scrim, pop), (Transition::none(), Transition::none(), Transition::none()), "{}", theme.id());
+                assert_eq!(menu(p, Side::Bottom, Align::Start), Transition::none());
+            }
+            Arrival::Travel { scale, rise, springs } => {
+                assert_eq!(sheet.insertion.scale, scale, "{}", theme.id());
+                assert_eq!(sheet.insertion.offset, Vec2::new(0.0, MODAL_RISE * rise));
+                assert_eq!(sheet.springs, springs);
+                assert_eq!(scrim.springs, springs, "{}: sheet and scrim move together", theme.id());
+                assert!(springs.exit.duration < springs.enter.duration, "{}: leaves quicker than it comes", theme.id());
+                // Paper and instruments do not zoom.
+                if matches!(p.spec.surface_style, SurfaceStyle::PrintOutline) && p.spec.motion == MotionProfile::Studio {
+                    assert_eq!(scale, 1.0, "{}", theme.id());
+                }
+                kinds.insert((scale.to_bits(), rise.to_bits(), springs.enter.duration.to_bits()));
+            }
+        }
+        // Reduce Motion is the same plain fade everywhere.
+        let r = p.with_reduced_motion(true);
+        assert!(modal_panel(r).insertion.is_opacity_only() && popover(r, Side::Top, Align::End).insertion.is_opacity_only());
+    }
+    assert!(kinds.len() >= 5, "only {} distinct arrivals", kinds.len());
 }

@@ -289,7 +289,7 @@ impl SettingsShell {
         let pane = pane
             .children(shows_header(p, self.header).then(|| header(p, &self.title, self.actions, 0.0, &rule, self.fill_body)))
             .child(body_el);
-        col()
+        cut(col(), p)
             .key("window")
             .role("window")
             .fill(style.ground(p))
@@ -406,7 +406,7 @@ impl SettingsShell {
             .children(status.filter(|_| !striped).map(|line| status_bar(p, &line)));
         let toggle = self.toggle;
         let controls = self.controls.map(|controls| controls(p, style, toggle)).unwrap_or_default();
-        row()
+        cut(row(), p)
             .key("window")
             .role("window")
             .fill(style.ground(p))
@@ -420,6 +420,13 @@ impl SettingsShell {
             .child(el().key("drag-inset").absolute(0.0, 0.0).w_full().h(PANEL_INSET).window_drag())
             .children(controls)
     }
+}
+
+/// A window in a direction that cuts lands every change inside it in the frame it happens:
+/// nothing fades in, nothing slides. (Rune's default for a mounted element is a 0.3 s fade,
+/// which is exactly the later decade these directions are not from.)
+fn cut(window: El, p: Paint) -> El {
+    if p.spec.motion == crate::theme::MotionProfile::Instant { window.instant_changes() } else { window }
 }
 
 /// The info line under a System 7 title: what the window holds, centred, over a rule.

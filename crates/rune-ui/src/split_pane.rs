@@ -8,6 +8,9 @@ use crate::theme::{Paint, SurfaceStyle};
 
 /// How wide the seam's hit area is. It lies over the seam and takes no room of its own.
 pub const HIT_W: f32 = 9.0;
+
+/// The least width the primary pane keeps while the detail pane still has room to give.
+pub const PRIMARY_MIN: f32 = 320.0;
 const GRIP_W: f32 = 3.0;
 const GRIP_H: f32 = 40.0;
 
@@ -127,7 +130,6 @@ impl SplitPane {
         let divider: Box<dyn FnOnce(Paint) -> El> = Box::new(move |p: Paint| {
             let dragging = state.is_dragging();
             let seam = Seam::of(p);
-            let inset = if p.spec.bg_well.is_some() { crate::surface::WELL_INSET } else { 0.0 };
             // The hit area lies over the seam, centred on it, and takes no room in the row: the
             // panes meet at the seam itself, so their rules join it squarely.
             let grip = el()
@@ -145,9 +147,11 @@ impl SplitPane {
             let enter = rune::Curve::tween(0.15, rune::Easing::cubic(0.2, 0.8, 0.2, 1.0)).delay(0.15);
             let exit = rune::Curve::tween(0.11, rune::Easing::cubic(0.4, 0.0, 1.0, 1.0));
             el().key("split-divider")
-                // Pinned to the row's padding box, which wells stand half a gutter inside.
-                .pin(None, Some(0.0), Some(inset + state.width + seam.width() / 2.0 - HIT_W / 2.0), Some(0.0))
+                // It hangs off the detail pane's leading edge, so it stays on the seam when a
+                // narrow window squeezes the pane below the width it was dragged to.
+                .absolute(-(seam.width() / 2.0 + HIT_W / 2.0), 0.0)
                 .w(HIT_W)
+                .h_full()
                 .cursor(Cursor::ResizeEw)
                 .hover_group()
                 .hover_motion(enter, exit)
@@ -186,7 +190,10 @@ impl SplitPane {
             }
         };
         let seam = Seam::of(p);
-        let primary = tile(col().key("split-primary").grow(1.0).shrink().min_w(0.0).h_full().child(self.primary));
+        // In a narrow window the detail pane gives way first, down to its own minimum; only
+        // then does the primary pane go below the width a list can be read at.
+        let primary_min = if show_detail { PRIMARY_MIN } else { 0.0 };
+        let primary = tile(col().key("split-primary").grow(1.0).shrink().min_w(primary_min).h_full().child(self.primary));
         let mut root = row().key(self.key).w_full().h_full().min_w(0.0).min_h(0.0);
         // Wells stand half a gutter in from their pane; the split adds the other half outside,
         // so the outer margin and the gap between two wells are the same.
@@ -210,19 +217,29 @@ impl SplitPane {
                     .a11y_hidden(),
                 Seam::Gutter(w) => el().key("split-gutter").w(w).h_full().a11y_hidden(),
             });
-            let detail = tile(
-                col()
-                    .key("split-detail")
-                    .w(self.state.width)
-                    .min_w(self.state.min)
-                    .h_full()
-                    .min_h(0.0)
-                    .child(self.detail),
-            );
-            root = root.child(detail);
-            if let Some(div) = self.divider.take() {
-                root = root.child(div(p));
+            let mut detail = col()
+                .key("split-detail")
+                .w(self.state.width)
+                .shrink_by(1000.0)
+                .min_w(self.state.min)
+                .h_full()
+                .min_h(0.0)
+                .child(self.detail);
+            if tiled {
+                let r = p.m.radii.xl;
+                // The tile clips its content, not itself: the divider hangs outside it.
+                detail = crate::surface::apply(
+                    col().key("split-detail").w(self.state.width).shrink_by(1000.0).min_w(self.state.min).h_full().min_h(0.0),
+                    p,
+                    crate::surface::SurfaceLevel::Card,
+                    r,
+                )
+                .child(col().key("split-detail-clip").w_full().h_full().min_h(0.0).clip_rounded(p.round(r)).child(detail.key("split-detail-body").w_full()));
             }
+            if let Some(div) = self.divider.take() {
+                detail = detail.child(div(p));
+            }
+            root = root.child(detail);
         }
         root
     }

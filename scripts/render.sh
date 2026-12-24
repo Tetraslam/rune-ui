@@ -28,8 +28,14 @@ frame() { # file at [args...]
   local file=$1 at=$2 tmp
   shift 2
   tmp=$(mktemp -d)
-  "$bin" "$@" --start "$at" --fps 1 --frames 1 --out "$tmp" >/dev/null 2>&1
-  mv "$tmp"/frame_*.png "$file"
+  # Three frames at 60 a second, ending on `at`: input that lands just before the moment has
+  # been through a build and a layout by the frame that is kept.
+  local from
+  from=$(awk -v at="$at" 'BEGIN { s = at - 2 / 60; printf "%.4f", (s < 0 ? 0 : s) }')
+  "$bin" "$@" --start "$from" --fps 60 --frames 3 --out "$tmp" >/dev/null 2>&1
+  local last
+  last=$(ls "$tmp"/frame_*.png | tail -1)
+  mv "$last" "$file"
   rm -rf "$tmp"
 }
 
@@ -82,6 +88,10 @@ interact() { # theme
   shot focus-ring settings 0 0.90 '[{"t":0.2,"type":"key","name":"Tab"},{"t":0.3,"type":"key","name":"Tab"},{"t":0.4,"type":"key","name":"Tab"},{"t":0.5,"type":"key","name":"Tab"},{"t":0.6,"type":"key","name":"Tab"},{"t":0.7,"type":"key","name":"Tab"},{"t":0.8,"type":"key","name":"Tab"}]'
   shot tab-midflight inbox 0 0.35 '[{"t":0.3,"type":"click","key":"tab-everything"}]'
   shot sheet-midflight runs 1 0.36 '[{"t":0.3,"type":"key","name":"c"}]'
+  shot reply-midflight inbox 0 0.37 '[{"t":0.3,"type":"key","name":"r"}]'
+  shot reply-open inbox 0 1.2 '[{"t":0.3,"type":"key","name":"r"}]'
+  shot palette-midflight inbox 1 0.36 '[{"t":0.3,"type":"key","name":"k","cmd":true}]'
+  shot toast-midflight inbox 0 0.40 '[{"t":0.3,"type":"key","name":"e"}]'
   shot cursor-midflight inbox 1 0.34 '[{"t":0.3,"type":"key","name":"j"},{"t":0.31,"type":"key","name":"j"},{"t":0.32,"type":"key","name":"j"}]'
   rm -rf "$tmp"
 }

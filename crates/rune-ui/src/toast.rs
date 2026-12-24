@@ -492,6 +492,10 @@ fn presence(p: Paint) -> Transition {
     if p.reduced_motion {
         return Transition::opacity().springs(motion::REDUCED);
     }
+    // Where the direction cuts, a notice is simply there.
+    if motion::arrival(p) == motion::Arrival::Cut {
+        return Transition::none();
+    }
     Transition::move_edge(Edge::Bottom).combined(Transition::opacity()).springs(motion::SETTLE)
 }
 

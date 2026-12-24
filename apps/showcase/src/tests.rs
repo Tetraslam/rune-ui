@@ -247,6 +247,25 @@ mod geometry {
     }
 
     #[test]
+    fn a_narrow_window_squeezes_the_reader_before_the_list() {
+        use rune_ui::split_pane::PRIMARY_MIN;
+        for theme in [DirectionTheme::WarmPaper, DirectionTheme::BentoGrid, DirectionTheme::RetroWin95] {
+            let mut rt = Runtime::new(App::default(), frame::view, (940.0, 560.0), Env::new(false, 2.0));
+            rt.state.set_theme(theme);
+            rt.frame(1.0 / 60.0);
+            rt.settle_all();
+            rt.frame(3.0);
+            let p = Paint::themed(theme, false, rt.state.density, 2.0);
+            let seam = Seam::of(p);
+            let (primary, detail) = (rect(&rt, "split-primary"), rect(&rt, "split-detail"));
+            assert!(primary[2] >= PRIMARY_MIN - 0.01, "{}: the list keeps {PRIMARY_MIN}, has {}", theme.id(), primary[2]);
+            assert!(detail[2] < rt.state.reader.width, "{}: the reader gave way", theme.id());
+            let hit = rect(&rt, "split-divider");
+            assert!(same(hit[0] + HIT_W / 2.0, right(primary) + seam.width() / 2.0), "{}: the hit area stays on the seam", theme.id());
+        }
+    }
+
+    #[test]
     fn the_toolbar_rule_meets_the_seam_squarely() {
         for theme in DirectionTheme::ALL {
             let rt = settled(theme, theme.recommended_shell(), View::Mail(Mailbox::Inbox));

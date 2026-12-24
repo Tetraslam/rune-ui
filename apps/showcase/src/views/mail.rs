@@ -179,6 +179,10 @@ fn reader(s: &App, p: Paint) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        // The reader re-lays at once: another thread is simply the page turned, and when the
+        // reply opens the prose and hints are already in their new places as the composer
+        // arrives, never read through it.
+        .instant_changes()
         .child(surface::well(
             page.key("reader-scroll")
                 .scroll(ScrollSpec::default())
@@ -262,11 +266,22 @@ fn reply(s: &App, t: &Thread, people: &[&str], p: Paint) -> El {
             .min_height(84.0)
             .on_submit(|s: &mut App, tx: &mut Tx| s.send_reply(tx))
             .build(p)
+            .animated_changes()
+            // The composer grows up out of the line it replaces, the way the direction's own
+            // surfaces arrive; the line itself is gone at once, so the two are never read together.
+            .transition(match rune_ui::motion::arrival(p) {
+                _ if p.reduced_motion => rune::Transition::opacity().springs(rune_ui::motion::REDUCED),
+                rune_ui::motion::Arrival::Cut => rune::Transition::none(),
+                rune_ui::motion::Arrival::Travel { scale, springs, .. } => {
+                    rune::Transition::scale_anchor(scale.min(0.985), rune::Vec2::new(0.5, 1.0)).springs(springs)
+                }
+            })
     } else {
         surface::control_field(row().key("reply-bar").w_full().h(36.0).px(11.0).gap(9.0).center_y(), p, p.m.radii.md, false)
             .role("button")
             .label(format!("Reply to {to}"))
             .on_press(|s: &mut App, tx: &mut Tx| s.open_reply(tx))
+            .transition(rune::Transition::none())
             .child(icon(&icons::REPLY, 15.0).color(p.muted()).a11y_hidden())
             .child(text(format!("Reply to {to}")).font(p.row_title()).color(p.faint()).truncate().grow(1.0).shrink().min_w(0.0))
             .child(surface::mini_caps(p, "reply-key", &["R"], 17.0))

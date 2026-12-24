@@ -93,7 +93,37 @@ pub fn modal_scrim(p: Paint) -> Transition {
     if p.reduced_motion {
         return reduced();
     }
-    Transition::opacity().springs(SWIFT)
+    match arrival(p) {
+        Arrival::Cut => Transition::none(),
+        Arrival::Travel { springs, .. } => Transition::opacity().springs(springs),
+    }
+}
+
+/// How a surface comes to be on screen in this direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Arrival {
+    /// It is there in the next frame: a 1995 dialog, a terminal's redraw, a title card's cut.
+    Cut,
+    /// It grows from `scale` while travelling `rise` points (as a fraction of the studio
+    /// distance, so a popover's four points and a sheet's six scale together).
+    Travel { scale: f32, rise: f32, springs: SpringPair },
+}
+
+/// The direction's arrival. Studio surfaces grow a little and rise; paper is laid down
+/// without growing; an instrument's panel slides a short way and stops; a hard-shadowed slab
+/// is thrown up and overshoots; glass and paint take their time; the old machines cut.
+pub fn arrival(p: Paint) -> Arrival {
+    use crate::theme::{MotionProfile, SurfaceStyle};
+    let springs = p.spec.motion.overlay_springs();
+    match (p.spec.motion, p.spec.surface_style) {
+        (MotionProfile::Instant, _) => Arrival::Cut,
+        (MotionProfile::Lively, SurfaceStyle::HardOffset) => Arrival::Travel { scale: 1.0, rise: 2.4, springs },
+        (MotionProfile::Lively, _) => Arrival::Travel { scale: 0.92, rise: 1.4, springs },
+        (MotionProfile::Snappy, _) => Arrival::Travel { scale: 1.0, rise: 0.7, springs },
+        (MotionProfile::Dreamy, _) => Arrival::Travel { scale: 0.985, rise: 2.0, springs },
+        (MotionProfile::Studio, SurfaceStyle::PrintOutline) => Arrival::Travel { scale: 1.0, rise: 1.0, springs: SWIFT },
+        (MotionProfile::Studio, _) => Arrival::Travel { scale: ENTER_SCALE, rise: 1.0, springs: SWIFT },
+    }
 }
 
 /// A modal's sheet: it grows from `0.96` about its centre while rising [`MODAL_RISE`] points into
@@ -103,9 +133,12 @@ pub fn modal_panel(p: Paint) -> Transition {
     if p.reduced_motion {
         return reduced();
     }
-    Transition::scale_anchor(ENTER_SCALE, Vec2::new(0.5, 0.5))
-        .combined(Transition::offset(0.0, MODAL_RISE))
-        .springs(SWIFT)
+    match arrival(p) {
+        Arrival::Cut => Transition::none(),
+        Arrival::Travel { scale, rise, springs } => Transition::scale_anchor(scale, Vec2::new(0.5, 0.5))
+            .combined(Transition::offset(0.0, MODAL_RISE * rise))
+            .springs(springs),
+    }
 }
 
 /// The transform origin of a surface placed on `side` of its trigger and aligned `align` along
@@ -147,18 +180,29 @@ pub fn popover(p: Paint, side: Side, align: Align) -> Transition {
         return reduced();
     }
     let travel = popover_offset(side);
-    Transition::scale_anchor(ENTER_SCALE, anchor_for(side, align))
-        .combined(Transition::offset(travel.x, travel.y))
-        .springs(SNAP)
+    match arrival(p) {
+        Arrival::Cut => Transition::none(),
+        // The studio popover keeps its own spring, a touch slower out than a sheet's.
+        Arrival::Travel { scale, rise, springs } => Transition::scale_anchor(scale, anchor_for(side, align))
+            .combined(Transition::offset(travel.x * rise, travel.y * rise))
+            .springs(if springs == SWIFT { SNAP } else { springs }),
+    }
 }
 
 /// A context menu: whole in the frame it opens, then a crisp shrink-and-fade toward its
 /// trigger on close ([`MENU`]).
 pub fn menu(p: Paint, side: Side, align: Align) -> Transition {
+    let (scale, cut) = match arrival(p) {
+        Arrival::Cut => (1.0, true),
+        Arrival::Travel { scale, .. } => (scale, false),
+    };
+    if cut && !p.reduced_motion {
+        return Transition::none();
+    }
     let removal = if p.reduced_motion {
         Effect::opacity(0.0)
     } else {
-        Effect { scale: ENTER_SCALE, anchor: anchor_for(side, align), ..Effect::opacity(0.0) }
+        Effect { scale, anchor: anchor_for(side, align), ..Effect::opacity(0.0) }
     };
     let exit = if p.reduced_motion { REDUCED.exit } else { MENU.exit };
     Transition {
