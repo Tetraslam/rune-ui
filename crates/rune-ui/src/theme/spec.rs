@@ -511,6 +511,18 @@ pub enum Block {
     Clipping,
 }
 
+/// What lies behind everything, across the whole window ([`crate::atmosphere`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Atmosphere {
+    /// A plain ground, or one that is only printed.
+    #[default]
+    None,
+    /// Watercolour washes laid wet on wet, with their tide lines, blooms and granulation.
+    Wash,
+    /// Daylight through a window out of frame, falling across the ground in panes.
+    WindowLight,
+}
+
 /// What stands before a navigation item's name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NavMark {
@@ -694,6 +706,11 @@ pub struct ThemeSpec {
     pub open_forms: bool,
     /// The insertion point is a block the width of a character cell.
     pub block_caret: bool,
+    pub atmosphere: Atmosphere,
+    /// Only the detail pane of a split is a sheet; the list beside it lies on the ground.
+    pub detail_sheet: bool,
+    /// Corners are a leaf's: two opposite ones full, the other two nearly square.
+    pub leaf_corners: bool,
     /// The field print belongs to the one input that leads the window; every other field is plain.
     pub one_live_field: bool,
     pub type_voice: TypeVoice,
@@ -752,6 +769,11 @@ pub struct ThemeDraft {
     pub open_forms: bool,
     /// The insertion point is a block the width of a character cell.
     pub block_caret: bool,
+    pub atmosphere: Atmosphere,
+    /// Only the detail pane of a split is a sheet; the list beside it lies on the ground.
+    pub detail_sheet: bool,
+    /// Corners are a leaf's: two opposite ones full, the other two nearly square.
+    pub leaf_corners: bool,
     /// The field print belongs to the one input that leads the window; every other field is plain.
     pub one_live_field: bool,
     pub type_voice: TypeVoice,
@@ -808,6 +830,9 @@ impl ThemeDraft {
             tight: false,
             open_forms: false,
             block_caret: false,
+            atmosphere: Atmosphere::None,
+            detail_sheet: false,
+            leaf_corners: false,
             one_live_field: false,
             type_voice: TypeVoice::new(),
             idiom: Idiom::new(),
@@ -909,6 +934,16 @@ impl ThemeDraft {
     /// The insertion point is a block cursor, as a terminal's is.
     pub const fn block_caret(self) -> Self {
         Self { block_caret: true, ..self }
+    }
+
+    /// The ground is an atmosphere, and the reading pane the one sheet laid over it.
+    pub const fn atmosphere(self, atmosphere: Atmosphere) -> Self {
+        Self { atmosphere, detail_sheet: true, ..self }
+    }
+
+    /// Corners take a leaf's form.
+    pub const fn leaf_corners(self) -> Self {
+        Self { leaf_corners: true, ..self }
     }
 
     /// Rows stand close together.
@@ -1136,6 +1171,9 @@ impl ThemeDraft {
             tight: self.tight,
             open_forms: self.open_forms,
             block_caret: self.block_caret,
+            atmosphere: self.atmosphere,
+            detail_sheet: self.detail_sheet,
+            leaf_corners: self.leaf_corners,
             one_live_field: self.one_live_field,
             type_voice: self.type_voice,
             idiom: self.idiom,

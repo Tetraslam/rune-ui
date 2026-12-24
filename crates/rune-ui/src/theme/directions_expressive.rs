@@ -369,7 +369,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .idiom(Idiom::new().divider(Divider::None).marker(Marker::Ring))
         .accent_selection()
-        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Roomy),
+        .atmosphere(crate::theme::Atmosphere::WindowLight)
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Roomy),
 
         // Paint as atmosphere behind a precise artifact: pigment pooling in the ground, a crisp
         // hairlined sheet lying on it.
@@ -379,9 +380,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .backdrop(0x26405a, 0x131b27)
                 .print_ink(0x05080d)
         } else {
-            d.surfaces(0xd98a4a, 0xdc9254, 0xfbf8f1, 0xffffff, 0xffffff)
-                .inks(0x1d1a16, 0xb04a1a)
-                .backdrop(0xe8a862, 0xc86d38)
+            d.surfaces(0xf1e7d3, 0xf1e7d3, 0xfdfbf6, 0xffffff, 0xffffff)
+                .inks(0x1d1a16, 0xa8431a)
+                .backdrop(0xf4ecdb, 0xecdfc6)
                 .print_ink(0x7a2f0c)
         })
         .shadow(if dark { 0x04060a } else { 0x5a2408 })
@@ -399,10 +400,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 15.5, 25.0),
         )
         .idiom(Idiom::new().tab(TabStyle::Underline).badge(BadgeStyle::Outline))
-        .ground(Texture::Blotch, if dark { 0.55 } else { 0.42 })
-        .sidebar_fade(0.85)
+        // Cold-pressed paper's tooth under the washes; the washes themselves are drawn.
+        .ground(Texture::Grain, if dark { 0.10 } else { 0.07 })
+        .atmosphere(crate::theme::Atmosphere::Wash)
         .open_forms()
-        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Standard),
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Standard),
 
         // Sky and stone: an open ground, slabs of pale marble, inscriptional capitals over a
         // fine rule.
@@ -495,10 +497,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .glow(0xf2b64a)
                 .primary(0x8fd694)
         } else {
-            d.surfaces(0xe1e5cb, 0xe6e9d2, 0xf6f3e4, 0xfcfaf0, 0xffffff)
-                .inks(0x1f2a1c, 0x2f7d3b)
-                .backdrop(0xf2e6b6, 0xdce4c4)
-                .glow(0xffdd80)
+            d.surfaces(0xf4efdc, 0xf6f2e2, 0xfdfbf2, 0xffffff, 0xffffff)
+                .inks(0x15241a, 0x0b7a47)
+                .backdrop(0xfbf3d4, 0xf1edd9)
+                .glow(0xffe9a3)
                 .primary(0x2c6a33)
         })
         .shadow(if dark { 0x050a07 } else { 0x4a5a2c })
@@ -516,7 +518,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .idiom(Idiom::new().marker(Marker::Ring))
         .accent_selection()
-        .ground(Texture::Linen, 0.08)
+        .leaf_corners()
+        // Linen is the housing; what is read lies on clean sheets, so the weave never runs
+        // under copy or a chart.
+        .ground(Texture::Linen, 0.05)
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Roomy),
 
         // Early iPhone OS by day (pinstriped ground, white grouped cards, a gel bar), a

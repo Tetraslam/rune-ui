@@ -29,7 +29,7 @@ pub enum Seam {
 
 impl Seam {
     pub fn of(p: Paint) -> Self {
-        if p.spec.tiled_panes {
+        if p.spec.tiled_panes || p.spec.detail_sheet {
             Self::Gutter(GUTTER)
         } else if p.spec.bg_well.is_some() {
             // Each well stands half a gutter in from its pane, so two meet a whole gutter apart.
@@ -200,6 +200,11 @@ impl SplitPane {
         if p.spec.bg_well.is_some() {
             root = root.px(crate::surface::WELL_INSET);
         }
+        // One sheet on an open ground: it stands a gutter in from the window on its three
+        // outer sides, and the list beside it keeps the same top and foot.
+        if p.spec.detail_sheet && !tiled && show_detail {
+            root = root.py(GUTTER).pr(GUTTER);
+        }
         root = root.child(primary);
         if show_detail {
             root = root.child(match seam {
@@ -225,7 +230,7 @@ impl SplitPane {
                 .h_full()
                 .min_h(0.0)
                 .child(self.detail);
-            if tiled {
+            if tiled || p.spec.detail_sheet {
                 let r = p.m.radii.xl;
                 // The tile clips its content, not itself: the divider hangs outside it.
                 detail = crate::surface::apply(

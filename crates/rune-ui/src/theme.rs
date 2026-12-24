@@ -18,7 +18,7 @@ use crate::surface::{self, SurfaceLevel};
 pub use directions::{DirectionTheme, THEME_COUNT};
 pub use profiles::{COMPACT, ROOMY, STANDARD};
 pub use spec::{
-    BadgeStyle, Block, ChartStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, Material, MotionProfile, NavMark,
+    Atmosphere, BadgeStyle, Block, ChartStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, Material, MotionProfile, NavMark,
     Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 
@@ -453,6 +453,10 @@ impl Paint {
     /// and organic themes (geometric for brutalist, retro, pixel and technical ones).
     pub fn corner(self, el: El, radius: f32) -> El {
         let radius = self.round(radius);
+        if self.spec.leaf_corners && radius >= 4.0 {
+            // A leaf: full at the top left and the bottom right, nearly square at the others.
+            return el.corners([radius * 1.7, radius * 0.35, radius * 1.7, radius * 0.35]);
+        }
         let el = el.radius(radius);
         if self.spec.continuous_corners && radius > 0.0 { el.continuous_corners() } else { el }
     }

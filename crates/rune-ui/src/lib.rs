@@ -38,6 +38,7 @@
 #![forbid(unsafe_code)]
 
 pub mod about;
+pub mod atmosphere;
 pub mod badge;
 pub mod button;
 pub mod callout;
