@@ -347,8 +347,7 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
         )],
         Selection::Marker if p.theme == crate::DirectionTheme::RisographZine => vec![("select-drums",
             under("select-drums").py(3.).px(2.).child(el().w_full().h_full().fill(fill)
-                .box_shadow(Shadow { x: 1.2, y: 1.2, color: s.shadow_color, ..Shadow::default() })
-                .border_sides([0., 0., 1., 0.], crate::color::srgb(if p.dark() { 0xff85bd } else { 0x2d1678 }))))],
+                .border_sides([0., 1.2, 1.2, 0.], crate::color::srgb(if p.dark() { 0xff85bd } else { 0x2d1678 }))))],
         Selection::Marker => vec![(
             "select-stroke",
             under("select-stroke").py(4.).px(2.).child(el().w_full().h_full().radius(3.0).fill(fill).rotate(TILT)),

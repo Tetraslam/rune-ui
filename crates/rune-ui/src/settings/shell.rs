@@ -694,21 +694,28 @@ fn split_header(p: Paint, show: Option<bool>, title: &str, actions: Vec<El>, cle
     if p.theme != DirectionTheme::RetroWin95 { return (None, Some(header(p, title, actions, clearance, rule, full))); }
     let ink = p.text();
     let button = |label: &'static str, glyph: El, action: fn(&mut rune::Tx)| {
-        let face = row().key(label).role("button").label(label).focusable(true).size(20., 18.).center()
-            .fill(p.spec.bg_panel).press(p.spec.bevel_dark).on_press(rune::TxHandler::any(action));
-        surface::bevel(face, p, true).child(glyph.inert().a11y_hidden())
+        let face = surface::bevel(
+            row().size(20., 18.).center().fill(p.spec.bg_panel).inert().a11y_hidden(),
+            p,
+            true,
+        )
+        .child(glyph.inert().a11y_hidden());
+        row().key(label).role("button").label(label).focusable(true).size(24., 24.).center()
+            .press(p.spec.bevel_dark.alpha(0.35)).on_press(rune::TxHandler::any(action))
+            .child(face)
     };
     let icon = el().key("app-mark").size(16., 16.).a11y_hidden()
         .child(el().absolute(0., 0.).size(13., 12.).border(1., rune::Color::BLACK).fill(crate::color::srgb(0x00baba)))
         .child(el().absolute(3., 4.).size(13., 12.).fill(rune::Color::WHITE).border(1., rune::Color::BLACK))
         .child(el().absolute(4., 5.).size(11., 3.).fill(p.spec.header_fill));
     let cross = el().size(10., 10.).children([-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4].map(|a| el().absolute(-1., 4.).size(12., 2.).fill(ink).rotate(a)));
-    let bar = row().key("pane-header").window_drag().w_full().h(CAPTION_H).px(5.).gap(4.).center_y()
-        .fill(p.spec.bg_panel).children(header_dressing(p).0).child(icon).child(header_title(p, title).shrink().min_w(0.))
-        .child(el().grow(1.)).children(actions)
+    let controls = row().gap(1.).center_y()
         .child(button("Minimize", el().size(8., 2.).offset(-1., 3.).fill(ink), rune::Tx::minimize))
         .child(button("Maximize or restore", el().size(10., 9.).border_sides([2., 1., 1., 1.], ink), rune::Tx::toggle_maximized))
         .child(button("Close", cross, rune::Tx::request_user_close));
+    let bar = row().key("pane-header").window_drag().w_full().h(CAPTION_H).px(5.).gap(4.).center_y()
+        .fill(p.spec.bg_panel).children(header_dressing(p).0).child(icon).child(header_title(p, title).shrink().min_w(0.))
+        .child(el().grow(1.)).children(actions).child(controls);
     (Some(bar), None)
 }
 
