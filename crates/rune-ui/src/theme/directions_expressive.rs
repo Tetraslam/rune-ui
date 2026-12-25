@@ -267,14 +267,15 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // System 7: white windows with a one-point black line and a one-point shadow, a
         // pinstriped title, Chicago for anything the system says.
         DirectionTheme::RetroClassicMac => (if dark {
-            d.surfaces(0x242424, 0x2a2a2a, 0x000000, 0x0c0c0c, 0x000000)
-                .inks(0xffffff, 0xccccff)
-                .select(0xffffff)
-                .borders(0xffffff, 0x6a6a6a)
-                .shadow(0xffffff)
-                .print_ink(0xffffff)
+            d.surfaces(0x14161a, 0x1c2026, 0x1c2026, 0x14161a, 0x1c2026)
+                .inks(0xe8edf5, 0xbed3ff)
+                .quiet_inks(0xc8cfd9, 0xaab4c3)
+                .select(0xf0f4fa)
+                .borders(0xe8edf5, 0x808995)
+                .shadow(0x000000)
+                .print_ink(0xe8edf5)
         } else {
-            d.surfaces(0xd6d6d6, 0xdddddd, 0xffffff, 0xffffff, 0xffffff)
+            d.surfaces(0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff)
                 .inks(0x000000, 0x3f3fa6)
                 .select(0x000000)
                 .borders(0x000000, 0x8c8c8c)
@@ -288,7 +289,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             TypeVoice::new()
                 .display(CHICAGO, 400.0, 0.0)
                 .display_scale(0.8)
-                .body(Family::Sans, 460.0, 680.0)
+                .body(CHICAGO, 400.0, 400.0)
                 .body_tracking(0.0)
                 .label(CHICAGO, 400.0, 0.0)
                 .label_scale(0.96)
@@ -304,8 +305,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Diamond)
                 .header(HeaderStyle::Striped),
         )
-        .ground(Texture::Checker, 0.32)
-        .sidebar_fade(0.55)
+        .ground(Texture::Checker, if dark { 0.10 } else { 1.0 })
+        .sidebar_fade(0.0)
         .tight()
         .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
 
@@ -468,6 +469,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         _ => d,
     };
     let mut spec = draft.build();
+    if theme == DirectionTheme::RetroClassicMac && dark {
+        spec.select_ink = srgb(0x101216);
+    }
     if theme == DirectionTheme::RetroWin95 && dark {
         spec.accent_ink = spec.accent;
     }

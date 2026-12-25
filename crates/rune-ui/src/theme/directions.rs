@@ -34,6 +34,7 @@ pub enum DirectionTheme {
     RisographZine,
     Blueprint,
     IlluminatedManuscript,
+    RetroClassicMac,
     RetroWin95,
     EditorialGrandeur,
     MuseumArchive,
@@ -43,7 +44,6 @@ pub enum DirectionTheme {
     KineticMenu,
     Neobrutalism,
     ArtDeco,
-    RetroClassicMac,
     GameBoyDmg,
     Pico8,
 }
@@ -69,6 +69,7 @@ impl DirectionTheme {
         Self::RisographZine,
         Self::Blueprint,
         Self::IlluminatedManuscript,
+        Self::RetroClassicMac,
         Self::RetroWin95,
         Self::EditorialGrandeur,
         Self::MuseumArchive,
@@ -78,7 +79,6 @@ impl DirectionTheme {
         Self::KineticMenu,
         Self::Neobrutalism,
         Self::ArtDeco,
-        Self::RetroClassicMac,
         Self::GameBoyDmg,
         Self::Pico8,
     ];
