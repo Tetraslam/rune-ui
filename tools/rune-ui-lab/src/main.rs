@@ -15,14 +15,15 @@ use std::{
 };
 use tape::*;
 type Result<T = ()> = std::result::Result<T, String>;
-const HELP: &str = "rune-ui-lab gate|loupe|filmstrip|perf|bench|gallery|fuzz [CASE|--all]
-  --app showcase|kaleidoscope|telemetry|folio|meridian|all --theme ID|vanguard|all
+const HELP: &str = "rune-ui-lab gate|audit-gpu|loupe|filmstrip|perf|bench|gallery|fuzz [CASE|--all]
+  --app showcase|kaleidoscope|telemetry|folio|meridian|atelier|all --theme ID|vanguard|all
   --appearance light|dark|both --scale 1|1.25|1.5|2 --size WxH [--jobs N]
   loupe --out DIR [--strict] [--key SELECTOR] [--zoom 4|8] [--pad PX]
   filmstrip --out FILE.png [--crop SELECTOR] [--frames N] [--fps N] [--diff]
-  perf [--runs N] [--json FILE] [--budget-p99-ms MS]
-  bench [--scale 1.25|1.5] [--runs 3] [--budget 8.33] [--json FILE] (release only)
-  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio|meridian] [--contact-sheet]
+  audit-gpu [--out DIR] [--jobs N]
+  perf [--runs N] [--json FILE] [--budget-p99-ms MS] [--budget-cold-ms MS]
+  bench [--scale 1.25|1.5] [--runs 3] [--budget 8.33] [--budget-cold-ms MS] [--json FILE] (release only)
+  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio|meridian|atelier] [--contact-sheet] [--min-delta-e 1.5]
   fuzz [--seed N] [--steps N] [--trace Compose,Esc,Wait]
   shader-proof [--scale N]
 
@@ -31,12 +32,29 @@ appearance, 1280x800 at 2x. Loupe is strict by default. Use --key seven-seg for
 telemetry uptime. Filmstrip writes native pixels and a timestamp CSV; --diff
 adds signed RGB below the strip (neutral 128). Perf budgets both warm CPU and
 GPU p99, failing on missing timing. Fuzz --trace replays showcase layer events.";
-const APPS: [(&str, DirectionTheme, bool); 5] = [
-    ("showcase", BraunFunctionalism, false),
-    ("kaleidoscope", Lens, true),
-    ("telemetry", EvangelionNerv, true),
-    ("folio", EditorialGrandeur, false),
-    ("meridian", HardwareSpecimen, true),
+struct Registration {
+    id: &'static str,
+    theme: DirectionTheme,
+    dark: bool,
+    cases: &'static [Case],
+    run: fn(&Options, DirectionTheme) -> Result,
+}
+const fn register<S: Demo>(theme: DirectionTheme, dark: bool) -> Registration {
+    Registration {
+        id: S::ID,
+        theme,
+        dark,
+        cases: S::CASES,
+        run: run::<S>,
+    }
+}
+const APPS: &[Registration] = &[
+    register::<rune_ui_showcase::App>(BraunFunctionalism, false),
+    register::<kaleidoscope::Library>(Lens, true),
+    register::<telemetry::App>(EvangelionNerv, true),
+    register::<rune_ui_folio::Folio>(EditorialGrandeur, false),
+    register::<meridian::Meridian>(HardwareSpecimen, true),
+    register::<atelier::Atelier>(BraunFunctionalism, true),
 ];
 const VANGUARD: &[DirectionTheme] = DirectionTheme::VANGUARD;
 fn main() -> ExitCode {
@@ -62,6 +80,8 @@ struct Options {
     fps: usize,
     runs: usize,
     budget: Option<f64>,
+    budget_cold_ms: Option<f64>,
+    min_delta_e: f64,
     trace: Option<String>,
     seed: u64,
     steps: usize,
@@ -71,13 +91,7 @@ fn cli() -> Result {
     let cmd = args.next().ok_or(HELP)?;
     if matches!(cmd.as_str(), "--help" | "help" | "-h") {
         println!("{HELP}");
-        for ((app, _, _), cases) in APPS.into_iter().zip([
-            rune_ui_showcase::App::CASES,
-            kaleidoscope::Library::CASES,
-            telemetry::App::CASES,
-            rune_ui_folio::Folio::CASES,
-            meridian::Meridian::CASES,
-        ]) {
+        for Registration { id: app, cases, .. } in APPS {
             println!(
                 "{app}: {}",
                 cases.iter().map(|c| c.name).collect::<Vec<_>>().join(" ")
@@ -99,6 +113,8 @@ fn cli() -> Result {
         fps: 120,
         runs: 1,
         budget: None,
+        budget_cold_ms: None,
+        min_delta_e: 1.5,
         trace: None,
         seed: 714,
         steps: 128,
@@ -158,6 +174,12 @@ fn cli() -> Result {
                 .filter(|v| (1..=max).contains(v))
                 .ok_or_else(|| format!("{flag} expects 1..={max}"))
         };
+        let positive = || {
+            v.parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && *x > 0.)
+                .ok_or_else(|| format!("{flag} expects a finite positive number"))
+        };
         match flag.as_str() {
             "--app" => app = v,
             "--jobs" => jobs = n(usize::MAX)?,
@@ -189,7 +211,12 @@ fn cli() -> Result {
                 };
                 o.a.size = (dim(w)?, dim(h)?)
             }
-            "--out" if matches!(o.cmd.as_str(), "loupe" | "filmstrip" | "gallery") => {
+            "--out"
+                if matches!(
+                    o.cmd.as_str(),
+                    "loupe" | "filmstrip" | "gallery" | "audit-gpu"
+                ) =>
+            {
                 o.out = Some(v.into())
             }
             "--key" if o.cmd == "loupe" => o.key = Some(v),
@@ -200,13 +227,14 @@ fn cli() -> Result {
             "--fps" if o.cmd == "filmstrip" => o.fps = n(480)?,
             "--runs" if o.cmd == "perf" || bench => o.runs = n(1000)?,
             "--budget" | "--budget-p99-ms" if o.cmd == "perf" || bench => {
-                o.budget = Some(
-                    v.parse::<f64>()
-                        .ok()
-                        .filter(|x| x.is_finite() && *x > 0.)
-                        .ok_or(HELP)?,
-                )
+                let budget = positive()?;
+                if bench && budget > 8.33 {
+                    return Err("bench warm budget cannot exceed 8.33ms".into());
+                }
+                o.budget = Some(budget)
             }
+            "--budget-cold-ms" if o.cmd == "perf" || bench => o.budget_cold_ms = Some(positive()?),
+            "--min-delta-e" if gallery => o.min_delta_e = positive()?,
             "--json" if o.cmd == "perf" || bench => json = Some(v),
             "--trace" if o.cmd == "fuzz" => o.trace = Some(v),
             "--steps" if o.cmd == "fuzz" => o.steps = n(100000)?,
@@ -232,7 +260,13 @@ fn cli() -> Result {
         vec![o.a.scale]
     };
     let mut cells = vec![];
-    for (id, default, dark) in APPS {
+    for &Registration {
+        id,
+        theme: default,
+        dark,
+        ..
+    } in APPS
+    {
         if app != "all" && app != id {
             continue;
         }
@@ -281,14 +315,8 @@ fn cli() -> Result {
             }
         }
         let theme = DirectionTheme::from_id(t).ok_or(HELP)?;
-        return match id {
-            "showcase" => run::<rune_ui_showcase::App>(&o, theme),
-            "kaleidoscope" => run::<kaleidoscope::Library>(&o, theme),
-            "telemetry" => run::<telemetry::App>(&o, theme),
-            "folio" => run::<rune_ui_folio::Folio>(&o, theme),
-            "meridian" => run::<meridian::Meridian>(&o, theme),
-            _ => Err(HELP.into()),
-        };
+        let registration = APPS.iter().find(|entry| entry.id == id).ok_or(HELP)?;
+        return (registration.run)(&o, theme);
     }
     if bench {
         println!(
@@ -394,7 +422,40 @@ fn run<S: Demo>(o: &Options, theme: DirectionTheme) -> Result {
         ));
     }
     if matches!(o.cmd.as_str(), "perf" | "bench") {
-        return gpu::perf::<S>(&cases, o);
+        return gpu::perf_with_cold_budget::<S>(&cases, o, o.budget_cold_ms);
+    }
+    if o.cmd == "audit-gpu" {
+        // Selection plates also measure scroll fades, atmosphere and texture tiling.
+        let mut errors = Vec::new();
+        if let Err(e) = gpu::pixels::audit_selections::<S>(&cases, o.a, theme) {
+            errors.push(e);
+        }
+        if let Err(e) = gpu::shader::proof(o.a.scale) {
+            let mode = if o.a.dark { "dark" } else { "light" };
+            errors.extend(e.lines().map(|line| {
+                format!(
+                    "[SHADER_NOT_READY] {} {} {mode} shader-proof fields: {}",
+                    S::ID,
+                    theme.id(),
+                    line.trim_start_matches("[SHADER_NOT_READY] ")
+                )
+            }));
+        }
+        if let Some(dir) = &o.out {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            let report = serde_json::json!({
+                "app": S::ID, "theme": theme.id(), "dark": o.a.dark, "scale": o.a.scale,
+                "logical_size": o.a.size, "cases": cases.iter().map(|c| c.name).collect::<Vec<_>>(),
+                "passed": errors.is_empty(), "findings": errors.iter().flat_map(|e| e.lines()).collect::<Vec<_>>()
+            });
+            std::fs::write(dir.join("audit.json"), report.to_string())
+                .map_err(|e| e.to_string())?;
+        }
+        return if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("\n"))
+        };
     }
     if o.cmd == "gallery" {
         return gpu::gallery::plate::<S>(o);

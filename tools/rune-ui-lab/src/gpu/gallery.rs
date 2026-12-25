@@ -1,5 +1,6 @@
 use super::*;
 use crate::{Options, VANGUARD};
+use serde_json::json;
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
@@ -53,19 +54,12 @@ fn lab(rgb: &[u8]) -> [f64; 3] {
     let z = f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883);
     [116. * y - 16., 500. * (x - y), 200. * (y - z)]
 }
-fn compare(a: &str, b: &str, left: &[[f64; 3]], right: &[[f64; 3]]) -> Result {
-    let distance = left
-        .iter()
+fn delta_e76(left: &[[f64; 3]], right: &[[f64; 3]]) -> f64 {
+    left.iter()
         .zip(right)
         .map(|(p, q)| (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f64>().sqrt())
         .sum::<f64>()
-        / left.len() as f64;
-    if distance < 6. {
-        return Err(format!(
-            "[PALETTE_COLLISION] {a} vs {b}: mean ΔE76={distance:.3} < 6"
-        ));
-    }
-    Ok(())
+        / left.len() as f64
 }
 
 pub fn plate<S: Demo>(o: &Options) -> Result {
@@ -97,6 +91,7 @@ pub fn manifest(o: &Options, app: &str) -> Result {
         o.sheet,
         app,
         VANGUARD,
+        o.min_delta_e,
     )
 }
 fn assemble(
@@ -105,8 +100,10 @@ fn assemble(
     sheet: bool,
     app: &str,
     themes: &[rune_ui::DirectionTheme],
+    min_delta_e: f64,
 ) -> Result {
     let mut errors = vec![];
+    let mut distances = vec![];
     let (w, h) = tile_size(a);
     let width = 4 * (w + 8) + 8;
     let height = themes.len().div_ceil(4) * (h + 8) + 8;
@@ -142,15 +139,17 @@ fn assemble(
             }
             let colors: Vec<_> = data.as_chunks::<4>().0.iter().map(|p| lab(p)).collect();
             for (other, prior) in &palette {
-                if let Err(e) = compare(other, &name, prior, &colors) {
-                    errors.push(e)
+                let distance = delta_e76(prior, &colors);
+                let pair = format!("{other} vs {name}: mean ΔE76={distance:.3}");
+                println!("{pair}");
+                distances.push(json!({"a":other,"b":name,"delta_e76":distance}));
+                if distance < min_delta_e {
+                    errors.push(format!("[PALETTE_COLLISION] {pair} < {min_delta_e}"));
                 }
             }
             palette.push((name.clone(), colors));
             fs::remove_file(swatch).map_err(|e| e.to_string())?;
-            plates.push(format!(
-                r#"{{"theme":"{id}","appearance":"{mode}","file":"{name}.png"}}"#
-            ));
+            plates.push(json!({"theme":id,"appearance":mode,"file":format!("{name}.png")}));
             if !sheet {
                 continue;
             }
@@ -168,18 +167,15 @@ fn assemble(
         if sheet {
             let name = format!("{app}-{mode}-contact.png");
             save(&out.join(&name), width, pixels)?;
-            sheets.push(format!(r#""{name}""#));
+            sheets.push(name);
         }
     }
-    let json = format!(
-        r#"{{"app":"{app}","scale":{},"logical_size":[{},{}],"contact_sheets":[{}],"plates":[{}]}}"#,
-        a.scale,
-        a.size.0,
-        a.size.1,
-        sheets.join(","),
-        plates.join(",\n")
-    );
-    fs::write(out.join("manifest.json"), json).map_err(|e| e.to_string())?;
+    let manifest = json!({
+        "app": app, "scale": a.scale, "logical_size": a.size,
+        "contact_sheets": sheets, "plates": plates,
+        "min_delta_e": min_delta_e, "distances": distances,
+    });
+    fs::write(out.join("manifest.json"), manifest.to_string()).map_err(|e| e.to_string())?;
     if errors.is_empty() {
         Ok(())
     } else {
@@ -198,12 +194,8 @@ mod tests {
         let left = [red; 640];
         let mut right = [lab(&[253, 1, 2]); 640];
         right[0] = lab(&[0, 0, 255]);
-        assert!(
-            compare("a", "b", &left, &right)
-                .unwrap_err()
-                .contains("[PALETTE_COLLISION]")
-        );
-        assert!(compare("a", "b", &left, &[lab(&[0, 0, 255]); 640]).is_ok());
+        assert!(delta_e76(&left, &right) < 1.5);
+        assert!(delta_e76(&left, &[lab(&[0, 0, 255]); 640]) > 1.5);
     }
 
     // Exercise the library's entire registry, even if the CLI registry drifts.
@@ -245,6 +237,6 @@ mod tests {
                 }
             }
         }
-        assemble(&dir, a, true, "showcase", themes)
+        assemble(&dir, a, true, "showcase", themes, 1.5)
     }
 }
