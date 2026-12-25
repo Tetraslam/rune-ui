@@ -261,17 +261,12 @@ pub fn selected_inks(p: Paint) -> (Color, Color) {
 /// How long a selection takes to glide from one row to the next: quick enough to hold a key
 /// down, slow enough to see where it went.
 pub fn glide_spring(p: Paint) -> rune::Spring {
-    match p.spec.motion {
-        crate::theme::MotionProfile::Lively => rune::Spring::new(0.16, 0.18),
-        crate::theme::MotionProfile::Dreamy => rune::Spring::new(0.16, 0.0),
-        _ => rune::Spring::new(0.10, 0.0),
-    }
+    if glides(p) { crate::motion::LEAD } else { rune::Spring::NONE }
 }
 
-/// Whether a selected row's mark travels between rows: only where the direction moves at all
-/// and the mark is one that can be seen through.
+/// Whether a selected row can travel. Its ink stays in the foreground.
 pub fn row_glides(p: Paint) -> bool {
-    glides(p) && matches!(p.spec.idiom.selection, Selection::Cursor)
+    glides(p)
 }
 
 /// Whether this direction moves its selection or cuts to it.
@@ -289,15 +284,32 @@ pub fn selected(row: El, p: Paint, radius: f32) -> El {
 /// `glide` id: when the selection moves, they fly from the old row to the new one instead of
 /// vanishing and reappearing. Directions that cut (and reduced motion) land at once.
 pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> El {
+    let shapes = selection_shapes(p, radius, |key| {
+        el().key(key).absolute(0., 0.).w_full().h_full().inert().a11y_hidden()
+    });
+    // A standalone row does not know its position in a virtual list. Keep
+    // its flight in place and paint the destination *before* all its peers.
+    // For a shared parent, `SelectionTrack` owns the persistent frames.
+    let flying = glide.filter(|_| glides(p));
+    let row = if flying.is_some() { row.paint_order(-1) } else { row.motion(rune::Spring::NONE) };
+    shapes.into_iter().fold(row, |row, (part, shape)| {
+        row.child(match flying {
+            Some(id) => shape.matched(format!("{id}-{part}")).matched_in_place()
+                .matched_motion(crate::motion::LEAD).animated_changes(),
+            None => shape.transition(rune::Transition::none()),
+        })
+    })
+}
+
+fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -> Vec<(&'static str, El)> {
     let s = p.spec;
     let fill = s.select_fill;
-    let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
-    let shapes: Vec<(&str, El)> = match s.idiom.selection {
+    match s.idiom.selection {
         Selection::Wash => vec![("select-wash", p.corner(under("select-wash"), radius).fill(fill))],
         Selection::Invert => vec![("select-block", p.corner(under("select-block"), radius.min(s.radii.sm)).fill(fill))],
         Selection::Bar => vec![
             ("select-wash", under("select-wash").fill(fill)),
-            ("select-bar", el().key("select-bar").absolute(0.0, 0.0).w(3.0).h_full().fill(s.accent).inert().a11y_hidden()),
+            ("select-bar", under("select-bar").w(3.).fill(s.accent)),
         ],
         Selection::Outline => {
             let bw = s.border_width.max(1.0);
@@ -319,25 +331,17 @@ pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> 
         }
         Selection::Cursor => vec![(
             "select-cursor",
-            el().key("select-cursor").absolute(2.0, 0.0).h_full().center().inert().a11y_hidden().child(pointer(s.ink)),
+            under("select-cursor").w(10.).center().child(pointer(s.ink)),
         )],
         Selection::Marker => vec![(
             "select-stroke",
-            el().key("select-stroke")
-                .absolute(2.0, 0.0)
-                .w_full()
-                .h_full()
-                .py(4.0)
-                .pr(4.0)
-                .inert()
-                .a11y_hidden()
-                .child(el().w_full().h_full().radius(3.0).fill(fill).rotate(TILT)),
+            under("select-stroke").py(4.).px(2.).child(el().w_full().h_full().radius(3.0).fill(fill).rotate(TILT)),
         )],
         Selection::Brackets => {
             // Four corners in the accent over the faintest tint: the row is held, not boxed.
             let (arm, w) = (7.0, s.border_width.max(1.0));
             let corner = |key: &'static str, l: Option<f32>, t: Option<f32>, r: Option<f32>, b: Option<f32>, sides: [f32; 4]| {
-                (key, el().key(key).pin(l, t, r, b).size(arm, arm).border_sides(sides, s.accent).inert().a11y_hidden())
+                (key, under(key).child(el().pin(l, t, r, b).size(arm, arm).border_sides(sides, s.accent)))
             };
             vec![
                 ("select-wash", under("select-wash").fill(fill)),
@@ -359,21 +363,41 @@ pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> 
                     .box_shadow(Shadow { y: 1.0, blur: 2.0, color: s.shadow_color.alpha(0.22), ..Shadow::default() }),
             )]
         }
-    };
-    // Only a mark that can be seen through may travel: a solid block flying down a list blots
-    // out every row it crosses, so those cut.
-    let sheer = matches!(s.idiom.selection, Selection::Cursor);
-    let flying = glide.filter(|_| glides(p) && sheer);
-    // Where the mark cuts, the row's inks cut with it: copy never fades through a block that
-    // has already landed.
-    let row = if flying.is_none() { row.motion(rune::Spring::NONE) } else { row };
-    shapes.into_iter().fold(row, |row, (part, shape)| {
-        row.child(match flying {
-            Some(id) => shape.matched(format!("{id}-{part}")).matched_in_place().matched_motion(glide_spring(p)),
-            // A mark that cuts is gone from the old row in the same frame it lands on the new.
-            None => shape.transition(rune::Transition::none()),
-        })
-    })
+    }
+}
+
+/// A common grid for variable-height rows, including section headers. The
+/// selected frame occupies the same cell as its label, below every row.
+pub struct SelectionTrack {
+    viewport: El,
+    rows: El,
+    next: usize,
+}
+
+impl SelectionTrack {
+    pub fn new(rows: El) -> Self {
+        Self { viewport: rows, rows: col().key("tracks").w_full().grid_columns(&[rune::GridTrack::new(0., 1.)]), next: 0 }
+    }
+
+    pub fn push(mut self, row: El) -> Self {
+        self.rows = self.rows.child(row.grid_place(0, 1, self.next, 1));
+        self.next += 1;
+        self
+    }
+
+    pub fn selection(mut self, p: Paint, key: impl Into<String>, margin: f32) -> Self {
+        let key = key.into();
+        // Spring the painted frames themselves: a full-size child resolves
+        // against the target width, not the stretched presentation width.
+        let shapes = selection_shapes(p, p.m.radii.md, |_| el().mx(margin).grid_place(0, 1, self.next, 1));
+        for (i, (part, shape)) in shapes.into_iter().enumerate() {
+            let id = if i == 0 { key.clone() } else { format!("{key}-{part}") };
+            self.rows = self.rows.child(crate::motion::underlay(shape.key(id), p));
+        }
+        self
+    }
+
+    pub fn build(self) -> El { self.viewport.child(self.rows) }
 }
 
 /// Lights `row` as the highlighted one in a menu, palette or picker: the direction's selection

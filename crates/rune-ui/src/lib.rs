@@ -66,6 +66,7 @@ pub mod palette;
 pub mod permissions;
 pub mod picker;
 pub mod prose;
+pub mod reactive_field;
 pub mod search_bar;
 pub mod segmented;
 pub mod settings;

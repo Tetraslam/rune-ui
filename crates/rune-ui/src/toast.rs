@@ -296,9 +296,9 @@ impl<S: 'static> ToastOverlay<S> {
     }
 
     pub fn mount(self, p: Paint, cx: &Cx<S>, layer: &mut Vec<El>) {
-        if self.host.is_empty() {
-            return;
-        }
+        // Keep the pinned parent when the last card exits. Removing the
+        // region instead would give the entire stack Rune's default fade.
+        let empty = self.host.is_empty();
         let entries = self.host.stack.entries();
         let heights: Vec<(u64, f32)> = entries
             .iter()
@@ -319,7 +319,7 @@ impl<S: 'static> ToastOverlay<S> {
             if placement.visible {
                 stack_height = stack_height.max(placement.lift + placement.height);
             }
-            let pulsing = !p.reduced_motion && self.host.is_pulsing(entry.id);
+            let pulsing = crate::ornament::glides(p) && self.host.is_pulsing(entry.id);
             let scale = if pulsing { placement.scale * 1.028 } else { placement.scale };
             let depth = if self.host.is_expanded() { 0 } else { placement.index };
             let card =
@@ -332,8 +332,8 @@ impl<S: 'static> ToastOverlay<S> {
                 .origin(0.5, 0.0)
                 .scale(scale)
                 .opacity(if placement.visible { 1.0 } else { 0.0 })
-                .motion(if pulsing { PULSE_SPRING } else { STACK_SPRING })
-                .transition(presence(p))
+                .motion(if pulsing { PULSE_SPRING } else if crate::ornament::glides(p) { STACK_SPRING } else { rune::Spring::NONE })
+                .transition(presence(p, self.inset_bottom))
                 .child(card);
             if !self.host.is_expanded() && placement.index > 0 {
                 slot = slot.h(placement.height).clip_rounded(radius(p));
@@ -345,6 +345,7 @@ impl<S: 'static> ToastOverlay<S> {
         let drag_acc = Rc::clone(&self.access);
         let region = el()
             .key("toast-region")
+            .transition(Transition::none())
             .role("region")
             .label("Notifications")
             .pin(None, None, Some(self.inset_right), Some(self.inset_bottom))
@@ -368,7 +369,7 @@ impl<S: 'static> ToastOverlay<S> {
             })
             .children(cards);
 
-        layer.push(region);
+        layer.push(if empty { region.inert().a11y_hidden() } else { region });
     }
 }
 
@@ -486,18 +487,17 @@ fn build_card<S: 'static>(
     surface::apply_fill(card, p, SurfaceLevel::Overlay, radius(p), deck_fill(p, depth))
 }
 
-/// How a card comes and goes: up from below the window's edge, fading, on [`motion::SETTLE`];
-/// under Reduce Motion, a fade in place.
-fn presence(p: Paint) -> Transition {
-    if p.reduced_motion {
-        return Transition::opacity().springs(motion::REDUCED);
-    }
-    // Where the direction cuts, a notice is simply there.
-    if motion::arrival(p) == motion::Arrival::Cut {
+/// Slide a whole opaque card, or cut. A fade makes two sets of words compete.
+fn presence(p: Paint, inset: f32) -> Transition {
+    if !crate::ornament::glides(p) {
         return Transition::none();
     }
-    // A notice is a card that comes up from the edge, whole: it is never read through.
-    Transition::move_edge(Edge::Bottom).springs(motion::SETTLE)
+    let mut slide = Transition::move_edge(Edge::Bottom).springs(motion::SETTLE);
+    slide.insertion.opacity = 1.0;
+    slide.removal.opacity = 1.0;
+    slide.insertion.offset.y = inset + 16.;
+    slide.removal.offset.y = inset + 16.;
+    slide.fade_last(0.01)
 }
 
 /// How much of a card's content shows: all of it on the front card and on every card of a spread
@@ -515,7 +515,7 @@ fn radius(p: Paint) -> f32 {
 /// same glass whose tint steps toward the window the cards sit over, so the stack recedes like
 /// panes resting on one another rather than muddying into grey.
 fn deck_fill(p: Paint, depth: usize) -> Color {
-    let front = SurfaceLevel::Overlay.fill(p);
+    let front = SurfaceLevel::Overlay.fill(p).alpha(1.0);
     let tone = match depth {
         0 => return front,
         1 => front.mix(p.spec.bg_window, 0.35),

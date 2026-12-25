@@ -62,6 +62,23 @@ pub const LEAD: Spring = Spring::new(0.11, 0.0);
 /// crossing a groove, without a bounce at either end.
 pub const TRAIL: Spring = Spring::new(0.28, 0.0);
 
+/// A persistent, inert layout sibling. Rune retains both edge velocities when
+/// a new target arrives; the labels never join the moving subtree.
+pub(crate) fn underlay(shape: El, p: Paint) -> El {
+    let shape = shape.inert().a11y_hidden().paint_order(-1).transition(Transition::none());
+    if crate::ornament::glides(p) {
+        shape.animated_changes().motion(LEAD).lead(LEAD, TRAIL)
+    } else {
+        shape.instant_changes().motion(Spring::NONE)
+    }
+}
+
+/// One spring for the reader, slot and footer. Child content can change without
+/// interpolating the text or resizing the caret.
+pub fn fold(p: Paint) -> Spring {
+    if crate::ornament::glides(p) { FOLD } else { Spring::NONE }
+}
+
 /// Gives a pressable `el` the tactile press: it sinks to [`PRESS_SCALE`] on [`POP_PRESS`] while
 /// held. Paint-only (layout and hit testing keep the resting size), and left off entirely under
 /// Reduce Motion.

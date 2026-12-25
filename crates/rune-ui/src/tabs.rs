@@ -83,13 +83,26 @@ impl TabBar {
             TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket => 14.0,
             _ => 3.0,
         };
-        let strip_key = self.key.clone();
+        // Reserve both font weights: picking a tab must not move the other hit targets.
+        let width_of = |item: &TabItem| {
+            let label = if spec.type_voice.label_uppercase { item.label.to_uppercase() } else { item.label.clone() };
+            let label = if style == TabStyle::Bracket { format!("[{label}]") } else { label };
+            let measure = |font| rune::text::measure(&label, &[], font, None).0.ceil();
+            let count = item
+                .count
+                .filter(|&n| n > 0)
+                .map_or(0., |n| 5. + rune::text::measure(&n.to_string(), &[], p.tabular(p.tag()), None).0.ceil());
+            measure(p.strong()).max(measure(p.row_title())) + count + 2. * tab_px(style) + if item.icon.is_some() { 18. } else { 0. }
+        };
         // A strip wider than its room scrolls sideways under the wheel, fading at the edge it
         // runs past, instead of pushing its neighbours out of the toolbar. The padding leaves
         // room for a slab's lean and a hard shadow inside the scroll clip.
         let mut strip = row()
             .key(self.key)
             .role("tablist")
+            .focus_group()
+            .focus_group_axis(rune::FocusGroupAxis::Horizontal)
+            .focus_group_active(format!("tab-{}", self.active))
             .gap(gap)
             .center_y()
             .shrink()
@@ -98,9 +111,12 @@ impl TabBar {
             .py(STRIP_PAD)
             .scroll_x()
             .scroll_x_wheel(true)
-            .scroll_edge_fade(18.0);
+            .scroll_fade(surface::edge_fade(p));
 
+        let mut actions = Vec::new();
+        let mut left = STRIP_PAD;
         for item in self.items {
+            let width = width_of(&item);
             let on = item.id == self.active;
             let quiet = (p.muted(), p.faint());
             let (fg, count_fg) = match (on, style) {
@@ -113,81 +129,76 @@ impl TabBar {
             // A tab's own content changes in one frame: its label takes its weight and its count its
             // ink at once, so nothing is ever drawn twice or over its neighbour. Only the
             // indicator, where the direction moves one, travels.
-            let mut tab = row().key(format!("tab-{}", item.id)).role("tab").h(h).px(px).gap(5.0).center_y().instant_changes().motion(rune::Spring::NONE);
-            let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
-            // The active tab's indicator is one shared shape: it flies to the tab you pick.
-            let glide = |shape: El, part: &str| {
-                // A filled indicator flying along the strip blots out the tabs it crosses; only
-                // a line under them travels.
-                // Every indicator cuts with its label. A line still on its way under the tab
-                // between says the wrong thing for as long as it travels.
-                if false && ornament::glides(p) {
-                    shape.matched(format!("{strip_key}-{part}")).matched_in_place()// Quick: the line is under the new tab before the eye has left the old one.
-                        .matched_motion(rune::Spring::new(0.07, 0.0)).animated_changes()
-                } else {
-                    // An indicator that cuts is gone from the old tab in the frame it lands.
-                    shape.transition(rune::Transition::none())
-                }
-            };
-            tab = match (on, style) {
-                (true, TabStyle::Pill) => {
-                    tab.child(glide(p.corner(under("tab-pill"), radius).fill(surface::tint(p, 0.11, 0.07)), "pill"))
-                }
-                (true, TabStyle::Underline) if spec.sketch => {
-                    tab.children(crate::sketch::underline(p, "tab-rule", spec.accent).map(|line| glide(line, "rule")))
-                }
-                (true, TabStyle::Underline) => tab.child(glide(
-                    el().key("tab-rule").absolute(0.0, h - 2.0).w_full().h(2.0).fill(spec.accent).inert().a11y_hidden(),
-                    "rule",
-                )),
-                (true, TabStyle::Invert) => tab.child(glide(p.corner(under("tab-block"), radius).fill(spec.primary_fill), "block")),
+            let mut tab = row()
+                .key(format!("tab-{}", item.id))
+                .role("tab")
+                .a11y_selected(on)
+                .w(width)
+                .h(h)
+                .px(px)
+                .gap(5.0)
+                .center_y()
+                .keyboard_focus_only()
+                .focusable(true)
+                .focus_ring(1.5, 1.0, spec.accent)
+                .instant_changes()
+                .motion(rune::Spring::NONE);
+
+            // One persistent sibling behind the whole strip, never a matched overlay.
+            let plate = el().key("tab-underlay").absolute(left, STRIP_PAD).size(width, h);
+            let plate = match (on, style) {
+                (true, TabStyle::Pill) => p.corner(plate, radius).fill(surface::tint(p, 0.11, 0.07)),
+                (true, TabStyle::Underline) if spec.sketch => plate.children(crate::sketch::underline(p, "tab-rule", spec.accent)),
+                (true, TabStyle::Underline) => plate.absolute(left, STRIP_PAD + h - 2.).h(2.).fill(spec.accent),
+                (true, TabStyle::Invert) => p.corner(plate, radius).fill(spec.primary_fill),
                 (true, TabStyle::Folder) => {
                     // A raised index tab: lit on top and at the sides, open to the page below.
                     let (light, shade) = (spec.bevel_light, spec.bevel_dark);
-                    tab.fill(spec.bg_panel)
+                    plate
+                        .fill(spec.bg_panel)
                         .box_shadow(Shadow { x: 1.0, y: 1.0, blur: 0.0, color: light, inset: true, ..Shadow::default() })
                         .box_shadow(Shadow { x: -1.0, blur: 0.0, color: shade, inset: true, ..Shadow::default() })
                         .border_sides([1.0, 1.0, 0.0, 1.0], spec.border_strong)
                 }
-                (false, TabStyle::Folder) => tab.border_sides([0.0, 0.0, 1.0, 0.0], spec.border_strong),
-                (true, TabStyle::Slab) => tab
-                    .child(glide(under("tab-backing").fill(spec.shadow_color).slant(ornament::LEAN).offset(2.0, 2.0), "backing"))
-                    .child(glide(under("tab-slab").fill(spec.primary_fill).slant(ornament::LEAN), "slab")),
+                (true, TabStyle::Slab) => plate.fill(spec.primary_fill).slant(ornament::LEAN).box_shadow(Shadow {
+                    x: 2.,
+                    y: 2.,
+                    color: spec.shadow_color,
+                    ..Shadow::default()
+                }),
                 (true, TabStyle::Gloss) => {
                     let fill = spec.select_fill;
-                    tab.child(glide(
-                        p.corner(under("tab-gel"), h / 2.0)
-                            .fill(fill)
-                            .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
-                            .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
-                            .box_shadow(Shadow { y: 1.0, blur: 2.0, color: spec.shadow_color.alpha(0.25), ..Shadow::default() }),
-                        "gel",
-                    ))
+                    p.corner(plate, h / 2.0)
+                        .fill(fill)
+                        .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
+                        .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
+                        .box_shadow(Shadow { y: 1.0, blur: 2.0, color: spec.shadow_color.alpha(0.25), ..Shadow::default() })
                 }
                 (true, TabStyle::Boxed) => {
                     let hard = spec.surface_style == SurfaceStyle::HardOffset;
                     let boxed = p
-                        .corner(under("tab-box"), radius)
+                        .corner(plate, radius)
                         .fill(if hard { spec.primary_fill } else { spec.select_fill })
                         .border(spec.border_width.max(1.0), spec.border_strong);
-                    tab.child(glide(
-                        if hard {
-                            boxed.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: spec.shadow_color, ..Shadow::default() })
-                        } else {
-                            boxed
-                        },
-                        "box",
-                    ))
+                    if hard {
+                        boxed.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: spec.shadow_color, ..Shadow::default() })
+                    } else {
+                        boxed
+                    }
                 }
+                _ => plate,
+            };
+            left += width + gap;
+            if on && !matches!(style, TabStyle::Plain | TabStyle::Bracket) {
+                strip = strip.child(crate::motion::underlay(plate, p));
+            }
+            tab = match (on, style) {
+                (false, TabStyle::Folder) => tab.border_sides([0.0, 0.0, 1.0, 0.0], spec.border_strong),
                 (false, TabStyle::Gloss) => p.corner(tab, h / 2.0).hover_fill(p.k.c.hover),
                 (false, TabStyle::Pill | TabStyle::Invert | TabStyle::Boxed) => p.corner(tab, radius).hover_fill(p.k.c.hover),
                 _ => tab,
             };
-            let fg = if on && style == TabStyle::Boxed && spec.surface_style == SurfaceStyle::HardOffset {
-                spec.primary_ink
-            } else {
-                fg
-            };
+            let fg = if on && style == TabStyle::Boxed && spec.surface_style == SurfaceStyle::HardOffset { spec.primary_ink } else { fg };
             // A count in a filled tab is the tab's own ink a step back, never the page's grey.
             let filled = matches!(style, TabStyle::Invert | TabStyle::Slab | TabStyle::Gloss)
                 || style == TabStyle::Boxed && spec.surface_style == SurfaceStyle::HardOffset;
@@ -213,11 +224,17 @@ impl TabBar {
                 tab = tab.child(text(n.to_string()).key("count").font(p.tabular(p.tag())).color(count_fg).nowrap());
             }
             if let Some(ref wire) = self.on_pick {
-                tab = tab.on_press(wire(item.id));
+                let action = wire(item.id);
+                actions.push(action.clone());
+                tab = tab.on_press(action);
             }
             strip = strip.child(tab);
         }
-        strip
+        strip.on_focus_group_move_handler(move |state, mv, tx| {
+            if let Some(action) = actions.get(mv.index) {
+                action.call(state, tx);
+            }
+        })
     }
 }
 
@@ -246,12 +263,8 @@ mod tests {
     #[test]
     fn tab_bar_builds_in_every_surface_style() {
         let items = vec![TabItem::new("all", "All"), TabItem::new("open", "Open").count(4)];
-        for theme in [
-            DirectionTheme::WarmPaper,
-            DirectionTheme::Neobrutalism,
-            DirectionTheme::SwissTypographic,
-            DirectionTheme::RetroWin95,
-        ] {
+        for theme in [DirectionTheme::WarmPaper, DirectionTheme::Neobrutalism, DirectionTheme::SwissTypographic, DirectionTheme::RetroWin95]
+        {
             let p = Paint::themed(theme, false, Density::Standard, 2.0);
             let _ = TabBar::new("tabs", items.clone(), "open").build(p);
         }

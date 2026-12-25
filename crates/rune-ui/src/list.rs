@@ -306,7 +306,20 @@ impl ListRow {
         self
     }
 
+    /// Add this row to a persistent cursor track, sharing the row geometry
+    /// even when a section heading or compact row interrupts the rhythm.
+    pub fn append(self, mut track: ornament::SelectionTrack, p: Paint) -> ornament::SelectionTrack {
+        if self.selected {
+            track = track.selection(p, self.glide.as_deref().unwrap_or("cursor"), row_inset(p).0);
+        }
+        track.push(self.build_inner(p, true))
+    }
+
     pub fn build(self, p: Paint) -> El {
+        self.build_inner(p, false)
+    }
+
+    fn build_inner(self, p: Paint, tracked: bool) -> El {
         let accent = self.accent.unwrap_or(p.spec.accent);
         let row_h = if self.compact { row_height(p) - 6.0 } else { row_height(p) };
         let radius = p.m.radii.md;
@@ -367,7 +380,9 @@ impl ListRow {
         // A pointing cursor needs a gutter of its own before the row's mark.
         let lead_pad = if p.spec.idiom.selection == Selection::Cursor { px + 8.0 } else { px };
         let mut r = row().key(self.key).h(row_h).mx(mx).pl(lead_pad).pr(px).center_y();
-        r = if self.selected {
+        r = if self.selected && tracked {
+            r
+        } else if self.selected {
             ornament::selected_gliding(r, p, radius, self.glide.as_deref())
         } else if self.picked {
             crate::interact::hover_row(r.fill(surface::tint(p, 0.07, 0.045)), p, radius)
