@@ -415,13 +415,6 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
         .placeholder("Filter events")
         .on_change(|s, _| s.stream.filter())
         .build(p);
-    let search = target(search, "filter-input", |e| e.min_h(24.));
-    let search = target(search, "search-clear", |e| {
-        e.size(24., 24.)
-            .role("button")
-            .focusable(true)
-            .label("Clear filter")
-    });
     let toolbar = row()
         .w_full()
         .px(20.)
@@ -450,8 +443,9 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
         .virtual_rows_version((
             stream.revision,
             stream.visible().front().copied(),
-            s.theme.id(),
-            s.dark,
+            p.theme.id(),
+            p.dark(),
+            p.density,
             w > 1080.,
         ))
         .virtual_rows_append_only()
@@ -469,6 +463,12 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
         .scroll(ScrollSpec { stick_bottom: true })
         .on_at_bottom(|s: &mut App, at| s.stream.follow(at))
         .child(rows);
+    let retained = stream.next - stream.first;
+    let capacity = WINDOW + PAGE;
+    let usage = format!("BUFFER · {} / {}", grouped(retained), grouped(capacity));
+    let ring = rune_ui::ProgressRing::new("retention", retained as f32 / capacity as f32)
+        .label("Log buffer utilization")
+        .build(p);
     let footer = row()
         .w_full()
         .px(20.)
@@ -479,6 +479,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
             p,
             format!("{} EVENTS", grouped(stream.visible().len())),
         ))
+        .child(row().center_y().gap(8.).child(ring).child(tag(p, usage)))
         .child(space())
         .child(if sticky.at_bottom {
             text(if s.playing.is_some() {

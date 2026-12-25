@@ -6,10 +6,11 @@ mod trace;
 
 use rune::{AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row, text};
 use rune_ui::{
-    AppShell, Button, CommandPalette, Density, DirectionTheme, ModalPanel, ModalSheet, Paint,
-    PaletteItem, PaletteState, ShellStyle, SidebarState, TabBar, TabItem,
+    AppShell, Button, CommandPalette, DirectionTheme, ModalPanel, ModalSheet, Paint, PaletteItem,
+    TabBar, TabItem, WorkspaceState,
     confirm_button::{HoldButton, HoldState},
     fonts,
+    layers::ModalScope,
     theme::ModalWidth,
 };
 
@@ -21,14 +22,10 @@ enum Incident {
 }
 
 pub struct App {
-    theme: DirectionTheme,
-    dark: bool,
-    rail: SidebarState,
-    palette: PaletteState,
+    ws: WorkspaceState,
     view: &'static str,
     second: usize,
     incident: Incident,
-    decision: bool,
     hold: HoldState,
     playing: Option<f64>,
     elapsed: f64,
@@ -38,23 +35,13 @@ pub struct App {
 }
 impl Default for App {
     fn default() -> Self {
-        let mut rail = SidebarState::new(200.);
-        rail.toggle();
+        let mut ws = WorkspaceState::from_env(DirectionTheme::EvangelionNerv, true);
+        ws.sidebar.open = false;
         Self {
-            theme: std::env::var("RUNE_THEME")
-                .ok()
-                .and_then(|s| DirectionTheme::from_id(&s))
-                .unwrap_or(DirectionTheme::EvangelionNerv),
-            dark: !matches!(
-                std::env::var("RUNE_DARK").as_deref(),
-                Ok("0" | "false" | "light")
-            ),
-            rail,
-            palette: PaletteState::default(),
+            ws,
             view: "overview",
             second: 0,
             incident: Incident::Clear,
-            decision: false,
             hold: Default::default(),
             playing: None,
             elapsed: 0.,
@@ -72,8 +59,8 @@ const VIEWS: [(&str, &str); 3] = [
 impl App {
     /// Pick the appearance before the first frame without changing process-wide environment.
     pub fn appearance(&mut self, theme: DirectionTheme, dark: bool) {
-        self.theme = theme;
-        self.dark = dark;
+        self.ws.set_theme(theme);
+        self.ws.dark = Some(dark);
     }
 
     fn go(&mut self, id: &str) {
@@ -81,12 +68,19 @@ impl App {
             self.view = id;
         }
     }
+    fn reviewing(&self) -> bool {
+        self.ws.layers.hit("decision").is_some()
+    }
     fn review(&mut self, _: &mut Tx) {
-        self.decision = self.incident == Incident::Alarm;
+        if self.incident == Incident::Alarm {
+            self.ws
+                .open_modal("decision", "lag-action", ModalScope::Window);
+        }
     }
     fn dismiss(&mut self, tx: &mut Tx) {
         self.hold.abort(tx);
-        self.decision = false;
+        self.ws
+            .close_modal("decision", tx, |_: &App| "trace".into());
     }
     fn toggle_replay(&mut self, tx: &mut Tx) {
         if let Some(start) = self.playing.take() {
@@ -103,35 +97,32 @@ impl App {
         self.fleet.sort(incident);
     }
 }
-fn command(s: &mut App, id: &str, _: &mut Tx) {
-    match id {
-        "alarm" => {
-            s.set_incident(Incident::Alarm);
-            s.view = "overview";
-        }
-        "reset" => {
-            s.set_incident(Incident::Clear);
-            s.view = "overview";
-        }
-        "mode" => s.dark = !s.dark,
-        _ => {
-            if let Some(theme) = DirectionTheme::from_id(id) {
-                s.theme = theme;
-            } else {
-                s.go(id)
-            }
-        }
+fn command(s: &mut App, id: &str, tx: &mut Tx) {
+    if s.ws.run_builtin(id, tx) {
+        return;
     }
+    let incident = match id {
+        "alarm" => Incident::Alarm,
+        "reset" => Incident::Clear,
+        _ => return s.go(id),
+    };
+    s.set_incident(incident);
+    s.view = "overview";
 }
 fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.decision {
+    // Leave Escape to the active hold, then the modal sheet.
+    if s.reviewing() {
         return false;
     }
-    if ev.is_command('k') {
-        s.palette.toggle();
+    let typing = s.view == "logs" && s.stream.search.open;
+    if s.ws
+        .handle_key::<App>(ev, typing, tx, || "commands".into(), |_, _| {})
+    {
+        // Relay has tabs instead of a navigation rail.
+        s.ws.sidebar.open = false;
         return true;
     }
-    if s.palette.is_open() {
+    if s.ws.palette.is_open() {
         return false;
     }
     if let Key::Text(k) = &ev.key {
@@ -141,7 +132,7 @@ fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.go(VIEWS[index].0);
             return true;
         }
-        if k == "/" && (s.view != "logs" || !s.stream.search.open) {
+        if k == "/" && !typing {
             s.view = "logs";
             s.stream.search.open_and_focus("filter-input", tx);
             return true;
@@ -151,7 +142,7 @@ fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 const REPLAY: rune::WakeKey = rune::WakeKey::new(0x72656c6179);
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    let changed = s.decision && s.hold.tick(now, tx);
+    let changed = s.ws.tick(now, tx, &mut []) | s.hold.tick(now, tx);
     let Some(start) = s.playing else {
         return changed;
     };
@@ -179,7 +170,7 @@ fn sample(index: usize, channel: usize) -> usize {
     (x ^ (x >> 31)) as usize
 }
 // Kit controls don't expose individual target geometry through their builders.
-fn target(mut node: El, key: &str, style: fn(El) -> El) -> El {
+fn target(mut node: El, key: &str, style: impl Fn(El) -> El + Copy) -> El {
     if node.key_ref() == Some(key) {
         return style(node);
     }
@@ -187,6 +178,11 @@ fn target(mut node: El, key: &str, style: fn(El) -> El) -> El {
         *child = target(std::mem::replace(child, el()), key, style);
     }
     node
+}
+// Preserve Relay's automation keys and native shortcut hints alongside the visible caps.
+fn action(p: Paint, button: Button, hint: &'static str, keys: &[&str]) -> El {
+    let button = button.shortcut(keys.join("+")).shortcut_caps(keys).build(p);
+    target(button, "shortcut", |caps| caps.key(hint))
 }
 fn rule(p: Paint) -> El {
     el().h(p.hair.max(1.)).w_full().fill(p.spec.border)
@@ -199,7 +195,7 @@ fn tag(p: Paint, t: impl Into<String>) -> El {
 }
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.keyboard_focus_only();
-    let p = Paint::from_cx_themed(cx, s.theme, Some(s.dark), Density::Compact);
+    let p = s.ws.paint(cx);
     let [w, h] = cx.layout_size("body").unwrap_or([1264., 784.]);
     let tabs = TabBar::new(
         "views",
@@ -208,6 +204,11 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     )
     .on_pick(|s: &mut App, id| s.go(id))
     .build(p);
+    let (play, status) = if s.playing.is_some() {
+        ("Pause", "REPLAY · 1×")
+    } else {
+        ("Play", "REPLAY · PAUSED")
+    };
     let head = row()
         .w_full()
         .px(20.)
@@ -218,35 +219,21 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .children((w > 960.).then(|| tag(p, "EDGE · IAD-03")))
         .child(tabs.shrink().min_w(0.))
         .child(space())
-        .children((w > 980.).then(|| {
-            tag(
-                p,
-                if s.playing.is_some() {
-                    "REPLAY · 1×"
-                } else {
-                    "REPLAY · PAUSED"
-                },
-            )
-        }))
+        .children((w > 980.).then(|| tag(p, status)))
         .child(
-            Button::new(if s.playing.is_some() { "Pause" } else { "Play" })
+            Button::new(play)
                 .key("play")
                 .on_press_tx(App::toggle_replay)
                 .build(p),
         )
-        .child(
+        .child(action(
+            p,
             Button::new("Commands")
                 .key("commands")
-                .shortcut("Ctrl+K")
-                .on_press(|s: &mut App| s.palette.open())
-                .build(p)
-                .child(rune_ui::surface::mini_caps(
-                    p,
-                    "command-hint",
-                    &["Ctrl", "K"],
-                    18.,
-                )),
-        );
+                .on_press(|s: &mut App| s.ws.palette.open()),
+            "command-hint",
+            &["Ctrl", "K"],
+        ));
     let content = match s.view {
         "waterfall" => trace::body(s, p, w, cx.layout_size("split-primary")),
         "logs" => logs::body(s, p, w),
@@ -267,17 +254,17 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     let shell = AppShell::new("Relay", body)
         .fill_body(true)
         .header(false)
-        .style(ShellStyle::FlushHairline)
+        .style(s.ws.shell)
         .sidebar_toggle(false)
-        .sidebar(&s.rail, |s: &mut App| &mut s.rail)
+        .sidebar(&s.ws.sidebar, |s: &mut App| &mut s.ws.sidebar)
         .build(p);
     let mut layers = vec![];
-    if s.decision {
+    if s.reviewing() {
         let halt = HoldButton::new("approve", "Hold to halt writes", s.hold, |s: &mut App| {
             &mut s.hold
         })
         .on_confirm(|s, tx| {
-            if s.decision && s.incident == Incident::Alarm {
+            if s.reviewing() && s.incident == Incident::Alarm {
                 s.set_incident(Incident::Halted);
                 s.dismiss(tx);
             }
@@ -298,22 +285,21 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
                     .color(p.muted())
                     .wrap(),
             )
-            .button(
+            .button(action(
+                p,
                 Button::new("Keep running")
-                    .shortcut("Esc")
                     .key("deny")
-                    .on_press_tx(App::dismiss)
-                    .build(p)
-                    .child(rune_ui::surface::mini_caps(p, "escape-hint", &["Esc"], 18.)),
-            )
+                    .on_press_tx(App::dismiss),
+                "escape-hint",
+                &["Esc"],
+            ))
             .button(halt)
             .build(p);
         ModalSheet::new("decision", card)
             .bounds(rune_ui::ScrimBounds::Window)
             .on_close_tx(App::dismiss)
-            .focus_return("lag-action")
             .mount(p, &mut layers);
-    } else if s.palette.is_open() {
+    } else if s.ws.palette.is_open() {
         let mut items: Vec<_> = VIEWS
             .map(|(id, t)| PaletteItem::new(id, t, "Navigate"))
             .into();
@@ -322,19 +308,16 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         } else {
             PaletteItem::new("reset", "Restore healthy cluster", "Replay")
         });
-        items.push(PaletteItem::new(
-            "mode",
-            "Toggle light / dark",
-            "Appearance",
-        ));
-        items.extend(
-            DirectionTheme::VANGUARD
-                .iter()
-                .map(|t| PaletteItem::new(t.id(), t.label(), "Direction")),
-        );
-        CommandPalette::new(&s.palette, items, |s: &mut App| &mut s.palette, command)
-            .focus_return("commands")
-            .mount(p, &mut layers);
+        items.extend(s.ws.appearance_items());
+        CommandPalette::new(
+            &s.ws.palette,
+            items,
+            |s: &mut App| &mut s.ws.palette,
+            command,
+        )
+        .restore_focus_on_run(true)
+        .focus_return("commands")
+        .mount(p, &mut layers);
     }
     rune_kit::root(shell, layers)
 }
