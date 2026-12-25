@@ -6,8 +6,11 @@ mod trace;
 
 use rune::{AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row, text};
 use rune_ui::{
-    AppShell, CommandPalette, DecisionCard, Density, DirectionTheme, ModalSheet, Paint,
-    PaletteItem, PaletteState, SettleGuard, ShellStyle, SidebarState, TabBar, TabItem, fonts,
+    AppShell, Button, CommandPalette, Density, DirectionTheme, ModalPanel, ModalSheet, Paint,
+    PaletteItem, PaletteState, ShellStyle, SidebarState, TabBar, TabItem,
+    confirm_button::{HoldButton, HoldState},
+    fonts,
+    theme::ModalWidth,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -25,7 +28,10 @@ pub struct App {
     view: &'static str,
     second: usize,
     incident: Incident,
-    decision: Option<SettleGuard>,
+    decision: bool,
+    hold: HoldState,
+    playing: Option<f64>,
+    elapsed: f64,
     fleet: overview::Fleet,
     stream: logs::Stream,
     trace: trace::Trace,
@@ -48,7 +54,10 @@ impl Default for App {
             view: "overview",
             second: 0,
             incident: Incident::Clear,
-            decision: None,
+            decision: false,
+            hold: Default::default(),
+            playing: None,
+            elapsed: 0.,
             fleet: Default::default(),
             stream: Default::default(),
             trace: Default::default(),
@@ -72,30 +81,36 @@ impl App {
             self.view = id;
         }
     }
-    fn review(&mut self, tx: &mut Tx) {
-        if self.incident == Incident::Alarm && self.decision.is_none() {
-            let mut guard = SettleGuard::new();
-            guard.arm_tx(tx);
-            self.decision = Some(guard);
+    fn review(&mut self, _: &mut Tx) {
+        self.decision = self.incident == Incident::Alarm;
+    }
+    fn dismiss(&mut self, tx: &mut Tx) {
+        self.hold.abort(tx);
+        self.decision = false;
+    }
+    fn toggle_replay(&mut self, tx: &mut Tx) {
+        if let Some(start) = self.playing.take() {
+            self.elapsed += tx.clock() - start;
+            tx.cancel_wake(REPLAY);
+        } else {
+            self.playing = Some(tx.clock());
+            tx.wake_at_key(REPLAY, tx.clock() + 1. / 30.);
         }
     }
-    fn halt(&mut self) {
-        if self.incident == Incident::Alarm
-            && self.decision.as_ref().is_some_and(SettleGuard::is_ready)
-        {
-            self.incident = Incident::Halted;
-            self.decision = None;
-        }
+    fn set_incident(&mut self, incident: Incident) {
+        self.incident = incident;
+        self.stream.incident(incident);
+        self.fleet.sort(incident);
     }
 }
 fn command(s: &mut App, id: &str, _: &mut Tx) {
     match id {
         "alarm" => {
-            s.incident = Incident::Alarm;
+            s.set_incident(Incident::Alarm);
             s.view = "overview";
         }
         "reset" => {
-            s.incident = Incident::Clear;
+            s.set_incident(Incident::Clear);
             s.view = "overview";
         }
         "mode" => s.dark = !s.dark,
@@ -109,7 +124,7 @@ fn command(s: &mut App, id: &str, _: &mut Tx) {
     }
 }
 fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.decision.is_some() {
+    if s.decision {
         return false;
     }
     if ev.is_command('k') {
@@ -134,18 +149,44 @@ fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     false
 }
+const REPLAY: rune::WakeKey = rune::WakeKey::new(0x72656c6179);
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    let mut changed = s.decision.as_mut().is_some_and(|g| g.tick(now));
-    let second = now as usize;
-    if s.second != second {
-        s.second = second;
-        changed |= s.view == "overview";
+    let changed = s.decision && s.hold.tick(now, tx);
+    let Some(start) = s.playing else {
+        return changed;
+    };
+    let elapsed = s.elapsed + (now - start).max(0.);
+    let second = elapsed as usize;
+    let advanced = s.second != second;
+    s.second = second;
+    let hz = if s.view == "logs" { 30. } else { 1. };
+    tx.wake_at_key(REPLAY, now + (((elapsed * hz).floor() + 1.) / hz - elapsed));
+    let appended = s.stream.tick(elapsed);
+    changed || (s.view == "overview" && advanced) || (s.view == "logs" && appended)
+}
+fn grouped(n: usize) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{},{:03}", grouped(n / 1000), n % 1000)
     }
-    tx.wake_at((second + 1) as f64);
-    if s.view == "logs" {
-        changed |= s.stream.tick(now, tx);
+}
+// Stable, independently addressable replay samples, including after log eviction.
+fn sample(index: usize, channel: usize) -> usize {
+    let mut x = (index as u64).wrapping_add((channel as u64 + 1).wrapping_mul(0x9e3779b97f4a7c15));
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    (x ^ (x >> 31)) as usize
+}
+// Kit controls don't expose individual target geometry through their builders.
+fn target(mut node: El, key: &str, style: fn(El) -> El) -> El {
+    if node.key_ref() == Some(key) {
+        return style(node);
     }
-    changed
+    for child in &mut node.children {
+        *child = target(std::mem::replace(child, el()), key, style);
+    }
+    node
 }
 fn rule(p: Paint) -> El {
     el().h(p.hair.max(1.)).w_full().fill(p.spec.border)
@@ -155,23 +196,6 @@ fn space() -> El {
 }
 fn tag(p: Paint, t: impl Into<String>) -> El {
     text(t.into()).font(p.label()).color(p.muted()).nowrap()
-}
-fn action(p: Paint, k: &str, t: impl Into<String>, f: impl Fn(&mut App, &mut Tx) + 'static) -> El {
-    let t = t.into();
-    row()
-        .key(k.to_owned())
-        .role("button")
-        .label(t.clone())
-        .focusable(true)
-        .focus_ring(1., 2., p.accent())
-        .center()
-        .px(12.)
-        .h(30.)
-        .border(1., p.spec.border_strong)
-        .hover(p.k.c.hover)
-        .press(p.k.c.pressed)
-        .on_press(f)
-        .child(text(t).font(p.strong()).color(p.accent()))
 }
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.keyboard_focus_only();
@@ -190,14 +214,39 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h(54.)
         .center_y()
         .gap(20.)
-        .child(text("Relay").font(p.title()).color(p.accent()))
-        .children((w > 960.).then(|| tag(p, "EDGE  /  IAD-03")))
-        .child(el().w(410.).child(tabs))
+        .child(text("Relay").font(p.title()).color(p.text()))
+        .children((w > 960.).then(|| tag(p, "EDGE · IAD-03")))
+        .child(tabs.shrink().min_w(0.))
         .child(space())
-        .children((w > 1020.).then(|| tag(p, "SIMULATION")))
-        .child(action(p, "commands", "Commands   Ctrl K", |s, _| {
-            s.palette.open()
-        }));
+        .children((w > 980.).then(|| {
+            tag(
+                p,
+                if s.playing.is_some() {
+                    "REPLAY · 1×"
+                } else {
+                    "REPLAY · PAUSED"
+                },
+            )
+        }))
+        .child(
+            Button::new(if s.playing.is_some() { "Pause" } else { "Play" })
+                .key("play")
+                .on_press_tx(App::toggle_replay)
+                .build(p),
+        )
+        .child(
+            Button::new("Commands")
+                .key("commands")
+                .shortcut("Ctrl+K")
+                .on_press(|s: &mut App| s.palette.open())
+                .build(p)
+                .child(rune_ui::surface::mini_caps(
+                    p,
+                    "command-hint",
+                    &["Ctrl", "K"],
+                    18.,
+                )),
+        );
     let content = match s.view {
         "waterfall" => trace::body(s, p, w, cx.layout_size("split-primary")),
         "logs" => logs::body(s, p, w),
@@ -214,7 +263,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .h_full()
         .child(head)
         .child(rule(p))
-        .child(col().grow(1.).min_h(0.).w_full().child(content));
+        .child(col().grow(1.).min_h(0.).w_full().child(content.key(s.view)));
     let shell = AppShell::new("Relay", body)
         .fill_body(true)
         .header(false)
@@ -223,24 +272,45 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar(&s.rail, |s: &mut App| &mut s.rail)
         .build(p);
     let mut layers = vec![];
-    if let Some(g) = &s.decision {
-        let card = DecisionCard::new("halt", "Halt writes to IAD-03?")
-            .fact("Incident", "INC-4891  /  Replica lag")
-            .fact("Impact", "New writes queue at the edge. Reads stay online.")
-            .fact(
-                "Recovery",
-                "Replay queued batches after storage catches up.",
+    if s.decision {
+        let halt = HoldButton::new("approve", "Hold to halt writes", s.hold, |s: &mut App| {
+            &mut s.hold
+        })
+        .on_confirm(|s, tx| {
+            if s.decision && s.incident == Incident::Alarm {
+                s.set_incident(Incident::Halted);
+                s.dismiss(tx);
+            }
+        })
+        .build(p);
+        let card = ModalPanel::alert("halt", "Halt writes to IAD-03?", ModalWidth::Medium)
+            .description("INC-4891 · Journal replica 07 is 92 s behind the leader.")
+            .body(rule(p))
+            .body(
+                text("New writes will queue at the edge. Reads stay online.")
+                    .font(p.strong())
+                    .color(p.text())
+                    .wrap(),
             )
-            .deny_label("Keep running")
-            .approve_label("Halt writes")
-            .approve_tone(rune_ui::ButtonTone::Danger)
-            .settle_ready(g.is_ready())
-            .on_approve(|s: &mut App, _| s.halt())
-            .on_deny(|s: &mut App, _| s.decision = None)
-            .build_for_sheet(p);
+            .body(
+                text("Replay queued batches once storage catches up.")
+                    .font(p.row_title())
+                    .color(p.muted())
+                    .wrap(),
+            )
+            .button(
+                Button::new("Keep running")
+                    .shortcut("Esc")
+                    .key("deny")
+                    .on_press_tx(App::dismiss)
+                    .build(p)
+                    .child(rune_ui::surface::mini_caps(p, "escape-hint", &["Esc"], 18.)),
+            )
+            .button(halt)
+            .build(p);
         ModalSheet::new("decision", card)
             .bounds(rune_ui::ScrimBounds::Window)
-            .on_close(|s: &mut App| s.decision = None)
+            .on_close_tx(App::dismiss)
             .focus_return("lag-action")
             .mount(p, &mut layers);
     } else if s.palette.is_open() {
@@ -277,11 +347,11 @@ pub fn spec() -> AppSpec<App> {
         on_key: Some(key),
         scenes: &[
             ("rest", |_| {}),
-            ("alarm", |s| s.incident = Incident::Alarm),
+            ("alarm", |s| s.set_incident(Incident::Alarm)),
             ("waterfall", |s| s.view = "waterfall"),
             ("logs", |s| s.view = "logs"),
             ("decision", |s| {
-                s.incident = Incident::Alarm;
+                s.set_incident(Incident::Alarm);
                 s.review(&mut Tx::default());
             }),
         ],

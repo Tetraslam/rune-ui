@@ -6,7 +6,8 @@ use rune_ui::{
 };
 
 // Service, owner, replicas, p99 ms, requests per second, retries per million.
-const SERVICES: [(&str, &str, u32, u32, u32, u32); 8] = [
+type Service = (&'static str, &'static str, usize, usize, usize, usize);
+const SERVICES: [Service; 8] = [
     ("edge-gateway", "network", 12, 84, 18420, 14),
     ("ingest", "pipeline", 24, 68, 16380, 8),
     ("journal", "storage", 9, 42, 8190, 22),
@@ -32,8 +33,55 @@ impl Default for Fleet {
         }
     }
 }
+fn service(i: usize, incident: Incident) -> Service {
+    match (i, incident) {
+        (2, Incident::Alarm) => ("journal", "storage", 8, 116, 2140, 412),
+        (2, Incident::Halted) => ("journal", "storage", 8, 116, 0, 412),
+        _ => SERVICES[i],
+    }
+}
+impl Fleet {
+    pub fn sort(&mut self, incident: Incident) {
+        let Some((col, dir)) = self.table.sort() else {
+            return;
+        };
+        self.order.sort_by(|a, b| {
+            let (x, y) = (service(*a, incident), service(*b, incident));
+            let ord = match col {
+                "service" => x.0.cmp(y.0),
+                "team" => x.1.cmp(y.1),
+                "pods" => x.2.cmp(&y.2),
+                "rate" => x.4.cmp(&y.4),
+                "retry" => x.5.cmp(&y.5),
+                _ => x.3.cmp(&y.3),
+            };
+            if dir == SortDir::Descending {
+                ord.reverse()
+            } else {
+                ord
+            }
+        });
+    }
+}
+fn trend(ix: usize, incident: Incident, second: usize) -> Vec<f32> {
+    let tail = service(ix, incident).3 as f32;
+    let mut data = Vec::with_capacity(96);
+    for i in 0..95 {
+        let k = i + second / 10;
+        let jitter = (sample(k, ix) % 100) as f32 / 500.;
+        let spread = (sample(k / 5, ix + 10) % 100) as f32 / 300.;
+        let base = SERVICES[ix].3 as f32 * (0.68 + jitter + spread);
+        data.push(if ix == 2 && incident != Incident::Clear && i > 86 {
+            tail * (0.86 + jitter)
+        } else {
+            base
+        });
+    }
+    data.push(tail);
+    data
+}
 fn table(s: &App, p: Paint, w: f32) -> El {
-    let unit = (w - 40.) / 100.;
+    let unit = (w - 44.) / 100.;
     let mut table = DataTable::new(
         |s: &App| &s.fleet.table,
         |s| &mut s.fleet.table,
@@ -41,78 +89,86 @@ fn table(s: &App, p: Paint, w: f32) -> El {
         |s, i| SERVICES[s.fleet.order[i]].0.into(),
     );
     for (k, t, n, right) in [
-        ("service", "Service", 19., false),
-        ("team", "Owner", 14., false),
+        ("service", "Service", 17., false),
+        ("team", "Owner", 13., false),
         ("pods", "Replicas", 11., true),
-        ("rate", "Req / s", 12., true),
-        ("tail", "P99 ms", 12., true),
-        ("retry", "Retry ppm", 13., true),
-        ("trend", "Latency", 18., false),
+        ("rate", "Req / s", 10., true),
+        ("tail", "P99 ms", 10., true),
+        ("retry", "Retry ppm", 12., true),
+        ("trend", "Latency", 27., false),
     ] {
         table = table.column(p, k, t, n * unit, right);
     }
-    let alarm = s.incident == Incident::Alarm;
-    table.build(
+    let built = table.build(
         p,
         s,
         move |s, i, col| {
             let ix = s.fleet.order[i];
-            let (name, owner, pods, ms, rps, retries) = SERVICES[ix];
-            match col {
+            let (name, owner, pods, ms, rps, retries) = service(ix, s.incident);
+            let target = SERVICES[ix].2;
+            let fault = pods < target;
+            let cell = match col {
                 "service" => Cell::text(name),
                 "team" => Cell::text(owner),
-                "pods" => data_table::number(format!("{pods} / {pods}")),
-                "rate" => data_table::number(rps),
+                "pods" => data_table::number(format!("{pods} / {target}")),
+                "rate" => data_table::number(grouped(rps)),
                 "tail" => data_table::number(ms),
                 "retry" => data_table::number(retries),
-                _ => {
-                    let values = history(40, ix * 17, alarm && ix == 2, false, 1.);
-                    data_table::trend(
-                        p,
-                        name,
-                        &values,
-                        (26., 126.),
-                        (unit * 18. - 22.).clamp(60., 260.),
-                    )
-                }
-            }
+                _ => data_table::trend_tone(
+                    p,
+                    name,
+                    &trend(ix, s.incident, s.second),
+                    (0., 200.),
+                    unit * 27. - 28.,
+                    if fault {
+                        rune_ui::Tone::Danger
+                    } else {
+                        rune_ui::Tone::Neutral
+                    },
+                ),
+            };
+            if fault { cell.color(p.danger()) } else { cell }
         },
         |s, col, dir, _| {
-            s.fleet.order.sort_by(|a, b| {
-                let (x, y) = (SERVICES[*a], SERVICES[*b]);
-                let ord = match col {
-                    "service" => x.0.cmp(y.0),
-                    "team" => x.1.cmp(y.1),
-                    "pods" => x.2.cmp(&y.2),
-                    "rate" => x.4.cmp(&y.4),
-                    "retry" => x.5.cmp(&y.5),
-                    _ => x.3.cmp(&y.3),
-                };
-                if dir == SortDir::Descending {
-                    ord.reverse()
-                } else {
-                    ord
-                }
-            })
+            s.fleet.table.set_sort(col, dir);
+            s.fleet.sort(s.incident)
         },
-    )
+    );
+    target(built, "resize", |el| {
+        el.w(24.).pin(None, Some(2.), Some(-12.), Some(2.))
+    })
 }
-fn history(n: usize, seed: usize, alarm: bool, rate: bool, step: f32) -> Vec<f32> {
+// Minute-indexed replay: each zoom level ends at the same sample. The
+// two channels share traffic pressure but have independent queueing tails.
+fn history(n: usize, minute: usize, alarm: bool, rate: bool, window: usize) -> Vec<f32> {
+    let load = [
+        16., 15., 12., 9., 7., 7., 8., 9., 11., 15., 18., 19., 17., 16., 18., 21., 19., 18., 16.,
+        14., 16., 20., 19., 18., 16.,
+    ];
     (0..n)
         .map(|i| {
-            let t = 240. + seed as f32 - (n - 1 - i) as f32 * step;
-            let noise = (t * 19.37).sin() * (t * 2.51).cos() * 13.;
-            let plateau = (t / 13.).sin() * 12. + (t / 5.).cos() * 6. + (t / 3.).sin() * 4.;
-            let burst = (t / 8.).cos().max(0.).powi(16) * 40.;
-            let lag = if alarm {
-                (1. - (n - i - 1) as f32 / 18.).max(0.)
+            let age = (n - 1 - i) * window / (n - 1);
+            let t = 1440 + minute - age;
+            let hour = t / 60 % 24;
+            let noise = |channel| (sample(t, channel) % 1000) as f32 / 1000.;
+            let pressure = load[hour] + (load[hour + 1] - load[hour]) * (t % 60) as f32 / 60.;
+            let burst = if sample(t / 12, 18) % 19 == 1 {
+                27. + noise(21) * 32.
             } else {
                 0.
             };
+            if alarm && age <= 15 {
+                let lag = (15 - age) as f32 / 15.;
+                return if rate {
+                    16. - 13.86 * lag
+                } else {
+                    42. + 74. * lag
+                };
+            }
             if rate {
-                18. + plateau / 5. + noise / 8. - lag * 12.
+                pressure + noise(19) * 2.4 - 1.2 - burst * 0.04
             } else {
-                61. + noise + plateau + burst + lag * 74.
+                17. + pressure * 1.25 + noise(20).powi(4) * 26. + burst
             }
         })
         .collect()
@@ -122,19 +178,19 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
     let n = [241, 145, 61][f.range];
     let mut values = history(
         n,
-        s.second / 5,
-        s.incident == Incident::Alarm,
+        s.second / 60,
+        s.incident != Incident::Clear,
         rate,
-        [1., 60. / 144., 10. / 60.][f.range],
+        [1440, 360, 60][f.range],
     );
     if s.incident == Incident::Halted {
         values[n - 1] = if rate { 0. } else { f32::NAN };
     }
     if f.range == 0 {
-        values[129..139].fill(f32::NAN);
+        values[129..131].fill(f32::NAN);
     }
     let index = f.sample.unwrap_or(n - 1).min(n - 1);
-    let ink = if rate { p.success() } else { p.accent() };
+    let ink = if rate { p.success() } else { p.text() };
     let (key, title, unit, ticks) = if rate {
         ("rate", "Throughput", "k req/s", [0., 6., 12., 18., 24.])
     } else {
@@ -150,8 +206,17 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
         ["−6h", "−4h30", "−3h", "−90m", "Now"],
         ["−60m", "−45m", "−30m", "−15m", "Now"],
     ];
+    let threshold = if rate { 5. } else { 100. };
+    let guide = (0..n)
+        .map(|i| if i % 5 < 3 { threshold } else { f32::NAN })
+        .collect();
     let graph = LineChart::new(key, w - 40., h)
-        .series(Series::new(if rate { "IN" } else { "P99" }, values, ink).lead())
+        .series(Series::new(
+            if rate { "5 k/s" } else { "100 ms" },
+            guide,
+            p.muted().alpha(0.62),
+        ))
+        .series(Series::new(if rate { "k/s" } else { "ms" }, values, ink).lead())
         .range(0., ticks[4])
         .y_ticks(&ticks)
         .x_labels(&labels[f.range])
@@ -162,7 +227,7 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
         .w(w)
         .px(20.)
         .gap(10.)
-        .py(12.)
+        .py(8.)
         .child(
             row()
                 .w_full()
@@ -188,6 +253,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         uptime / 60 % 60,
         uptime % 60
     );
+    let clock = if alarm { "01:32".into() } else { clock };
     let cadence = SharedEdgeStrip {
         key: "cadence",
         labels: &["FAST", "NORMAL", "SLOW", "STOP"],
@@ -218,41 +284,87 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
     let status = p.format_title(status);
     let display = p.display();
     let natural = rune::text::measure(&status, &[], display, None).0.max(1.);
+    let nerv = s.theme == DirectionTheme::EvangelionNerv;
+    let squeeze = if nerv { 0.78 } else { 1. };
     let large = rune::TextStyle {
         size: (w * 0.045)
             .min(60.)
-            .min((w * 0.39 - 30.) * display.size / natural),
+            .min((w * 0.32 - 30.) * display.size / natural)
+            * squeeze,
         line_height: 68.,
         ..p.display()
     };
     let hero = row()
         .w_full()
         .px(20.)
-        .h(if h < 700. { 96. } else { 118. })
+        .h(if h < 700. || alarm { 92. } else { 112. })
         .center_y()
         .gap(24.)
         .child(
             col()
-                .grow(1.)
-                .min_w(0.)
+                .w(rune::text::measure(&status, &[], large, None)
+                    .0
+                    .ceil()
+                    .max(128.)
+                    + 16.)
                 .child(tag(p, "CLUSTER STATE"))
-                .child(text(status).font(large).color(p.accent()).nowrap()),
+                .child(
+                    text(status)
+                        .font(large)
+                        .scale_xy(1., 1. / squeeze)
+                        .color(if alarm || halted {
+                            p.danger()
+                        } else if nerv {
+                            p.accent()
+                        } else {
+                            p.text()
+                        })
+                        .nowrap(),
+                ),
+        )
+        .child(
+            col().grow(1.).min_w(0.).gap(9.).child(cadence).child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(14.)
+                    .child(el().grow(1.).child(votes))
+                    .children((w > 1000.).then(|| {
+                        text(if alarm {
+                            "ACTION REQUIRED"
+                        } else if halted {
+                            "WRITES HALTED"
+                        } else {
+                            "ALL CLEAR"
+                        })
+                        .font(p.label())
+                        .color(if alarm || halted {
+                            p.danger()
+                        } else {
+                            p.success()
+                        })
+                    })),
+            ),
         )
         .child(
             col()
-                .w((w * 0.34).min(480.))
-                .gap(9.)
-                .child(cadence)
-                .child(votes),
-        )
-        .child(
-            col().gap(8.).child(tag(p, "UPTIME   /   HH:MM:SS")).child(
-                SevenSeg {
-                    value: &clock,
-                    height: (w * 0.044).min(54.),
-                }
-                .build(p),
-            ),
+                .gap(8.)
+                .child(tag(
+                    p,
+                    if alarm {
+                        "REPLICA LAG · MM:SS"
+                    } else {
+                        "UPTIME · HH:MM:SS"
+                    },
+                ))
+                .child(
+                    SevenSeg {
+                        value: &clock,
+                        height: (w * 0.044).min(54.),
+                    }
+                    .alarm(alarm)
+                    .build(p),
+                ),
         );
     let range = SharedEdgeStrip {
         key: "range",
@@ -263,25 +375,35 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         s.fleet.range = i;
         s.fleet.sample = None;
     });
+    let range = ["range-0", "range-1", "range-2"]
+        .into_iter()
+        .fold(range, |strip, id| {
+            target(strip, id, |cell| cell.focusable(true))
+        });
+    let heading = |label| {
+        let title = text(label).font(p.label()).color(p.text());
+        if nerv {
+            row()
+                .px(8.)
+                .h(24.)
+                .center_y()
+                .border(1., p.spec.border)
+                .child(title)
+        } else {
+            title
+        }
+    };
     let toolbar = row()
         .px(20.)
         .w_full()
-        .h(46.)
-        .gap(20.)
+        .h(40.)
+        .gap(16.)
         .center_y()
-        .child(tag(p, "WRITE PATH"))
-        .child(tag(
-            p,
-            if s.fleet.range == 0 {
-                "24H   /   DOTTED = MISSING SAMPLES"
-            } else {
-                "ROLLING WINDOW"
-            },
-        ))
+        .child(heading("WRITE PATH"))
+        .child(tag(p, ["24H · 1 GAP (12 MIN)", "6H", "1H"][s.fleet.range]))
         .child(space())
         .child(el().w(216.).child(range));
-    // Keep the last visible row legible even when the incident text wraps.
-    let plot_h = (h - if alarm { 494. + alert_h } else { 594. }).clamp(84., 260.);
+    let plot_h = (h - if alarm { 562. + alert_h } else { 582. }).clamp(76., 320.);
     let charts = row()
         .w_full()
         .child(chart(s, p, (w - 1.) / 2., plot_h, false))
@@ -289,7 +411,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         .child(chart(s, p, (w - 1.) / 2., plot_h, true));
     let request = ActionBand {
         title: "REPLICA LAG",
-        cause: "INC-4891   /   Journal replica 07 is 92 s behind the leader. The safe limit is 30 s.",
+        cause: "INC-4891 · Journal replica 07 is 92 s behind the leader. The safe limit is 30 s.",
         remedy: "Pause writes before the replay buffer fills. Reads can continue.",
         action: "Review write halt",
     };
@@ -307,11 +429,33 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         .w_full()
         .px(20.)
         .center_y()
-        .child(tag(p, "SERVICES   /   08"))
+        .child(heading("SERVICES"))
+        .gap(16.)
+        .child(tag(
+            p,
+            if alarm || halted {
+                "8 SERVICES · 1 DEGRADED"
+            } else {
+                "8 SERVICES · HEALTHY"
+            },
+        ))
         .child(space())
-        .child(action(p, "trace", "Inspect write trace", |s, _| {
-            s.go("waterfall")
-        }));
+        .child(
+            Button::new("Inspect write trace")
+                .key("trace")
+                .shortcut("Ctrl+2")
+                .on_press(|s: &mut App| {
+                    s.trace.write_path();
+                    s.go("waterfall")
+                })
+                .build(p)
+                .child(rune_ui::surface::mini_caps(
+                    p,
+                    "trace-hint",
+                    &["Ctrl", "2"],
+                    18.,
+                )),
+        );
     col().w_full().h_full().child(top).child(services).child(
         col()
             .grow(1.)
@@ -319,4 +463,29 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
             .px(20.)
             .child(table(s, p, w).grow(1.).min_h(0.)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_trends_and_alarm_readouts_end_on_the_reported_sample() {
+        for incident in [Incident::Clear, Incident::Alarm, Incident::Halted] {
+            for i in 0..SERVICES.len() {
+                let values = trend(i, incident, 87);
+                assert_eq!(values.last().copied(), Some(service(i, incident).3 as f32));
+                assert!(values.iter().all(|v| (0.0..=200.).contains(v)));
+            }
+        }
+        let (_, _, pods, p99, rps, retries) = service(2, Incident::Alarm);
+        assert_eq!((pods, p99, rps, retries), (8, 116, 2140, 412));
+        for (n, window) in [(241, 1440), (145, 360), (61, 60)] {
+            assert_eq!(history(n, 0, true, false, window)[n - 1], p99 as f32);
+            assert_eq!(
+                (history(n, 0, true, true, window)[n - 1] * 1000.).round() as usize,
+                rps
+            );
+        }
+    }
 }
