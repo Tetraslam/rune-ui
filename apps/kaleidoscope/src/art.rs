@@ -4,7 +4,11 @@
 use super::COUNT;
 use rune::{El, Pixels, el, text, tok::TextStyle};
 use rune_ui::{color::srgb, fonts};
-use std::{cell::RefCell, sync::OnceLock};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+    sync::OnceLock,
+};
 static PRINTS: [[OnceLock<Pixels>; COUNT]; 2] = [const { [const { OnceLock::new() }; COUNT] }; 2];
 const PALETTES: [[u32; 4]; 12] = [
     [0x131824, 0xbe3926, 0xff9758, 0xffefb0],
@@ -33,10 +37,24 @@ fn ridge(x: f32) -> f32 {
     noise(x) * 0.17 + noise(x * 4.) * 0.065 + noise(x * 19.) * 0.024 + noise(x * 87.) * 0.011
 }
 fn print(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
+    // Dispatch once per print so each scanline has a single illustration and
+    // the compiler can lift its constant colours and geometry out of the loop.
+    macro_rules! draw {
+        ($($kind:literal),*) => {
+            match (id + id / 12 * 3) % 12 {
+                $($kind => render::<$kind>(id, wide, w, h),)*
+                _ => unreachable!(),
+            }
+        };
+    }
+    draw!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+}
+
+fn render<const KIND: usize>(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
     let mut data = vec![255; w * h * 4];
     let [black, shade, mid, light] = PALETTES[(id + id / 12 * 5) % 12];
     let phase = id as f32 * 13.77;
-    let kind = (id + id / 12 * 3) % 12;
+    let kind = KIND;
     // Mountain profiles depend on the column, not the pixel. The six layers
     // used to evaluate 24 octaves of noise for every scanline.
     let mut profiles = vec![[0.; 7]; w];
@@ -62,6 +80,16 @@ fn print(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
             }
         }
     }
+    if kind == 6 {
+        for (i, profile) in profiles.iter_mut().enumerate() {
+            let x = i as f32 / w as f32;
+            for (k, top) in profile[..4].iter_mut().enumerate() {
+                let f = k as f32;
+                let z = x * (20. - 3. * f) + f * 7. + phase;
+                *top = 0.52 + 0.12 * f + hash(z.floor() as u32) * 0.37;
+            }
+        }
+    }
     for (j, row) in data.chunks_exact_mut(w * 4).enumerate() {
         let y = (j as f32 - h as f32 / 2.) / w as f32
             + if wide && matches!(kind, 0 | 4 | 10) {
@@ -81,6 +109,12 @@ fn print(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
         } else {
             0.
         };
+        let ripple_y = if kind == 1 && y > 0.88 {
+            noise(y * 270.) * 0.17
+        } else {
+            0.
+        };
+        let dark = (fade * 256.) as i32;
         for (i, (profile, pixel)) in profiles.iter().zip(row.as_chunks_mut::<4>().0).enumerate() {
             let x = i as f32 / w as f32;
             let u = x - 0.5;
@@ -175,8 +209,7 @@ fn print(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
                     let dx = x - 0.54;
                     let dy = 0.88 - y;
                     if dy < 0. {
-                        let ripple =
-                            noise(y * 270.) * 0.17 + noise(x * 9. + (y * 170.).floor()) * 0.13;
+                        let ripple = ripple_y + noise(x * 9. + (y * 170.).floor()) * 0.13;
                         if dx.abs() + ripple < 0.23 && dy > -0.35 {
                             (light, mid, -dy * 3.)
                         } else {
@@ -238,22 +271,22 @@ fn print(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
                     } else {
                         (shade, mid, y)
                     };
-                    for k in 0..4 {
+                    for (k, &top) in profile[..4].iter().enumerate().rev() {
+                        if y <= top {
+                            continue;
+                        }
                         let f = k as f32;
                         let z = x * (20. - 3. * f) + f * 7. + phase;
-                        let top = 0.52 + 0.12 * f + hash(z.floor() as u32) * 0.37;
-                        if y > top {
-                            c = if z.fract() < 0.82
-                                && (z * 6.).fract() < 0.33
-                                && (y * 62.).fract() < 0.48
-                                && hash((z * 6.).floor() as u32 + (y * 62.).floor() as u32 * 57)
-                                    > 0.61
-                            {
-                                (light, mid, f * 0.26)
-                            } else {
-                                (shade, black, 0.27 * f + 0.1)
-                            }
-                        }
+                        c = if z.fract() < 0.82
+                            && (z * 6.).fract() < 0.33
+                            && (y * 62.).fract() < 0.48
+                            && hash((z * 6.).floor() as u32 + (y * 62.).floor() as u32 * 57) > 0.61
+                        {
+                            (light, mid, f * 0.26)
+                        } else {
+                            (shade, black, 0.27 * f + 0.1)
+                        };
+                        break;
                     }
                     c
                 }
@@ -267,7 +300,6 @@ fn print(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
                 }
             };
             // Fixed-point weights sum to 256. Quantize once for all three inks.
-            let dark = (fade * 256.) as i32;
             let hi = (t.clamp(0., 1.) * (256 - dark) as f32) as i32;
             let lo = 256 - dark - hi;
             let grain = ((grain - 0.5) * 6912.) as i32;
@@ -280,6 +312,41 @@ fn print(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
     }
     data
 }
+#[derive(Clone, Copy)]
+struct Negative {
+    id: usize,
+    wide: bool,
+    image: &'static Pixels,
+}
+
+fn expose(batch: &[Negative]) {
+    let draw = |group: &[Negative]| {
+        for &Negative { id, wide, image } in group {
+            let (w, h) = if wide { (320, 180) } else { (192, 288) };
+            image.set(w as u32, h as u32, print(id, wide, w, h));
+        }
+    };
+    if batch.len() < 3 || cfg!(target_arch = "wasm32") {
+        return draw(batch);
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(6);
+    std::thread::scope(|scope| {
+        let mut groups = batch.chunks(batch.len().div_ceil(workers));
+        let first = groups.next().unwrap_or_default();
+        for group in groups {
+            if std::thread::Builder::new()
+                .spawn_scoped(scope, move || draw(group))
+                .is_err()
+            {
+                draw(group);
+            }
+        }
+        draw(first);
+    });
+}
+
 // Virtualization probes rows against an estimated viewport before it clips to
 // the shelf. Bind the handle now, expose the negative only on actual mount.
 pub fn still(id: usize, wide: bool) -> El {
@@ -292,11 +359,32 @@ pub fn still(id: usize, wide: bool) -> El {
         return still;
     }
     still.on_mount_any(move |tx| {
-        if image.size().0 == 0 {
-            let (w, h) = if wide { (320, 180) } else { (192, 288) };
-            image.set(w as u32, h as u32, print(id, wide, w, h));
-        }
         tx.live_only();
+        if image.size().0 != 0 {
+            return;
+        }
+        // Rune delivers a round of mounts together, then resolves their layout
+        // reads before painting. The callback owns this batch; dropping a
+        // cancelled transaction cannot strand negatives in the next round.
+        thread_local! {
+            static PENDING: RefCell<Weak<RefCell<Vec<Negative>>>> = const { RefCell::new(Weak::new()) };
+        }
+        PENDING.with_borrow_mut(|pending| {
+            let negative = Negative { id, wide, image };
+            if let Some(batch) = pending.upgrade() {
+                let mut batch = batch.borrow_mut();
+                if !batch.iter().any(|n| n.id == id && n.wide == wide) {
+                    batch.push(negative);
+                }
+            } else {
+                let batch = Rc::new(RefCell::new(vec![negative]));
+                *pending = Rc::downgrade(&batch);
+                tx.read_layout_erased(format!("print-{id}-{wide}"), move |_, _, tx| {
+                    expose(&batch.borrow());
+                    tx.live_only();
+                });
+            }
+        });
     })
 }
 // Keep only the current full-size gallery negative, independent of thumbnail cache.
@@ -360,9 +448,7 @@ fn opening_shelf_only_exposes_visible_negatives() {
     s.ws.set_theme(rune_ui::DirectionTheme::Lens);
     s.ws.dark = Some(true);
     let mut rt = rune::Runtime::new(s, spec.view, spec.size, rune::Env::new(true, 1.5));
-    for i in 0..3 {
-        rt.frame(i as f64 / 120.);
-    }
+    rt.frame(0.);
     let cold: Vec<_> = PRINTS[0]
         .iter()
         .enumerate()

@@ -5,14 +5,27 @@ use crate::{
     reactive_field::Stock,
     theme::{Atmosphere, Paint},
 };
-use rune::{El, Live, Pixels, el};
+use rune::{El, Live, Pixels, RendererKind, el};
 
 fn plane() -> El {
     el().absolute(0., 0.).w_full().h_full().inert().a11y_hidden()
 }
 
+/// Renderer-agnostic callers keep the complete unshaded source.
 pub fn layer(p: Paint) -> Option<El> {
-    let print = |texture, strength| material::overlay(Print::new(texture, p.spec.accent, strength), p.hair, 0.);
+    layer_for(p, RendererKind::Cpu)
+}
+
+/// Use `cx.renderer_kind()` when known. The stock shaders generate their own
+/// pixels; only software rendering needs a bitmap in the source subtree.
+pub fn layer_for(p: Paint, renderer: RendererKind) -> Option<El> {
+    let print = |texture, strength| {
+        if renderer.is_cpu() {
+            material::overlay(Print::new(texture, p.spec.accent, strength), p.hair, 0.)
+        } else {
+            None
+        }
+    };
     let art = match p.spec.atmosphere {
         Atmosphere::None => return None,
         Atmosphere::Wash => wash(p).shader(Stock::Wash.shader(p.dark())),
@@ -23,8 +36,8 @@ pub fn layer(p: Paint) -> Option<El> {
         Atmosphere::Aurora => plane()
             .gradient(p.spec.bg_window, p.spec.bg_sidebar)
             .shader(Stock::Aurora.shader(p.dark())),
-        Atmosphere::Risograph => plane()
-            .children(print(Texture::Halftone, 0.08))
+        Atmosphere::Risograph => print(Texture::Halftone, 0.08)
+            .map_or_else(|| plane().fill(p.spec.accent.alpha(0.01)), |dots| plane().child(dots))
             .shader(Stock::Riso.shader(p.dark()).uniform_f32(0.)),
         Atmosphere::Cyanotype => plane()
             .fill(p.spec.bg_window)
@@ -56,7 +69,7 @@ pub fn layer(p: Paint) -> Option<El> {
                         (1., sun.alpha(0.)),
                     ],
                 )
-                .child(window_light(p))
+                .children(renderer.is_cpu().then(|| window_light(p)))
                 .shader(Stock::Lens.shader(p.dark()))
         }
     };
@@ -105,7 +118,8 @@ fn wash(p: Paint) -> El {
 fn window_light(p: Paint) -> El {
     thread_local! {
         static PANE: Pixels = {
-            let mut rgba = Vec::with_capacity(256 * 160 * 4);
+            // Skip fully transparent scanlines below the sill.
+            let mut rgba = vec![255; 256 * 160 * 4];
             for y in 0..160 {
                 let v = y as f32 / 160.;
                 let spread = 0.023 + 0.065 * v;
@@ -114,13 +128,23 @@ fn window_light(p: Paint) -> El {
                     t*t*(3.-2.*t)
                 };
                 let row = pane(v - 0.065, 0.14) + pane(v - 0.39, 0.135);
+                if row == 0. && v > 0.21 + 0.041 + spread {
+                    for pixel in rgba[y * 1024..(y + 1) * 1024].as_chunks_mut::<4>().0 {
+                        pixel[3] = 0;
+                    }
+                    continue;
+                }
                 for x in 0..256 {
                     let u = x as f32 / 256. - 0.44 * v;
                     let col = pane(u - 0.075, 0.097) + pane(u - 0.31, 0.105);
-                    let orb = |x: f32, y: f32, r: f32| pane(((u + 0.44*v - x)*1.6_f32).hypot(v-y), r);
+                    let orb = |x: f32, y: f32, r: f32| {
+                        let dx = (u + 0.44 * v - x) * 1.6_f32;
+                        let dy = v - y;
+                        if dx.abs().max(dy.abs()) >= r + spread { 0. } else { pane(dx.hypot(dy), r) }
+                    };
                     let bloom = 0.18 * orb(0.49, 0.14, 0.041) + 0.12 * orb(0.56, 0.21, 0.024);
                     let transmission = (row*col*(1.-v).powi(2) + bloom).clamp(0.,1.);
-                    rgba.extend([255,255,255,(255.*transmission) as u8]);
+                    rgba[(y * 256 + x) * 4 + 3] = (255.*transmission) as u8;
                 }
             }
             Pixels::from_rgba(256,160,rgba)
@@ -171,7 +195,11 @@ mod tests {
                 }
                 let mut rt = Runtime::new(
                     p,
-                    |&p, _| el().size(320., 200.).fill(p.spec.bg_window).children(layer(p)),
+                    |&p, cx| {
+                        el().size(320., 200.)
+                            .fill(p.spec.bg_window)
+                            .children(layer_for(p, cx.renderer_kind()))
+                    },
                     (320., 200.),
                     Env::new(dark, 1.),
                 );
@@ -199,9 +227,11 @@ mod tests {
             "Window stocks",
             (640., 400.),
             || (LiveDither, false),
-            |&(theme, dark), _| {
+            |&(theme, dark), cx| {
                 let p = Paint::themed(theme, dark, Density::Standard, 1.25);
-                el().size(640., 400.).fill(p.spec.bg_window).children(layer(p))
+                el().size(640., 400.)
+                    .fill(p.spec.bg_window)
+                    .children(layer_for(p, cx.renderer_kind()))
             },
         );
         let mut gpu = App::new(spec).prewarm_shaders(shaders()).headless_stepper(

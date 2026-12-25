@@ -101,7 +101,10 @@ impl Texture {
 
     /// Patterns made of whole device pixels, sampled without filtering.
     const fn pixel_exact(self) -> bool {
-        matches!(self, Self::Checker | Self::Pinstripe | Self::Scanline | Self::Lcd | Self::Dither | Self::Warp)
+        matches!(
+            self,
+            Self::Checker | Self::Pinstripe | Self::Scanline | Self::Lcd | Self::Dither | Self::Warp
+        )
     }
 }
 
@@ -137,13 +140,81 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+// Sample each octave at the pixel centres once per axis. The lattice has
+// a duplicate closing row and column, so interpolation never needs a modulo.
+#[derive(Clone, Copy)]
+struct Sample(usize, f32);
+
+struct Lattice {
+    side: usize,
+    knots: Vec<f32>,
+}
+
+impl Lattice {
+    fn new(period: i32, seed: i32) -> Self {
+        let side = period as usize + 1;
+        let mut knots = Vec::with_capacity(side * side);
+        for y in 0..=period {
+            for x in 0..=period {
+                knots.push(hash2(x % period + seed * 131, y % period - seed * 71));
+            }
+        }
+        Self { side, knots }
+    }
+
+    fn axis(&self, x: f32, cell: f32) -> Sample {
+        let f = x / cell;
+        let i = f.floor();
+        Sample((i as i32).rem_euclid(self.side as i32 - 1) as usize, smooth(f - i))
+    }
+
+    fn at(&self, Sample(x, tx): Sample, Sample(y, ty): Sample) -> f32 {
+        let row = |i| self.knots[i] + (self.knots[i + 1] - self.knots[i]) * tx;
+        let top = row(y * self.side + x);
+        top + (row((y + 1) * self.side + x) - top) * ty
+    }
+}
+
+// Same interpolation order as fbm, including fractional offsets and wrap.
+fn field(
+    n: usize,
+    scale: f32,
+    tile: f32,
+    cells: i32,
+    seed: i32,
+    transform: fn(f32) -> (f32, f32),
+) -> impl Fn(usize, usize) -> f32 {
+    let octaves = [0, 1, 2].map(|octave| {
+        let period = cells << octave;
+        let grid = Lattice::new(period, seed + octave);
+        let cell = tile / period as f32;
+        let (xs, ys): (Vec<_>, Vec<_>) = (0..n)
+            .map(|p| {
+                let (x, y) = transform((p as f32 + 0.5) / scale);
+                (grid.axis(x, cell), grid.axis(y, cell))
+            })
+            .unzip();
+        (grid, xs, ys)
+    });
+    move |x, y| {
+        let value = |i: usize| {
+            let (grid, xs, ys) = &octaves[i];
+            grid.at(xs[x], ys[y])
+        };
+        (0.5 * value(0) + 0.25 * value(1) + 0.125 * value(2)) / 0.875
+    }
+}
+
 /// Value noise on a lattice `cell` points wide that wraps every `period` cells.
 fn noise(x: f32, y: f32, cell: f32, period: i32, seed: i32) -> f32 {
     let (fx, fy) = (x / cell, y / cell);
     let (ix, iy) = (fx.floor(), fy.floor());
     let (tx, ty) = (smooth(fx - ix), smooth(fy - iy));
     let at = |dx: i32, dy: i32| {
-        hash2((ix as i32 + dx).rem_euclid(period) + seed * 131, (iy as i32 + dy).rem_euclid(period) - seed * 71)
+        hash2(
+            (ix as i32 + dx).rem_euclid(period) + seed * 131,
+            (iy as i32 + dy).rem_euclid(period) - seed * 71,
+        )
     };
     let top = at(0, 0) + (at(1, 0) - at(0, 0)) * tx;
     let bottom = at(0, 1) + (at(1, 1) - at(0, 1)) * tx;
@@ -192,27 +263,14 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
     let tile = texture.tile();
     match texture {
         Texture::None => 0.0,
-        Texture::Rag => {
-            let relief = |x, y| fbm(x, y, tile, 44, 31);
-            let slope = relief(x - 0.6, y - 0.45) - relief(x + 0.6, y + 0.45);
-            let fibres = fbm(x, y * 5., tile, 17, 8);
-            (0.15 + slope * 1.25 + 0.23 * hash2(px, py) + (fibres - 0.58).max(0.)).clamp(0., 1.)
-        }
-        Texture::Grain => {
-            let fine = hash2(px, py);
-            let soft = fbm(x, y, tile, 24, 3);
-            (0.55 * fine + 0.45 * soft).powf(1.6)
-        }
-        Texture::Fiber => {
-            // Integer shears keep the strands continuous at both tile seams.
-            let strand = |u, v, seed| {
-                let ridge = noise(u, v, 6., 64, seed);
-                let taper = noise(v, u, 12., 32, seed + 1);
-                (1. - (ridge - 0.5).abs() * 18.).max(0.) * edge(taper - 0.53, 0.16)
-            };
-            let strands = strand(x + y, y, 11).max(strand(x, y - x, 17)).max(strand(y, x, 23));
-            0.06 * hash2(px, py) + 0.24 * strands
-        }
+        Texture::Rag
+        | Texture::Grain
+        | Texture::Fiber
+        | Texture::Dither
+        | Texture::Warp
+        | Texture::Stipple
+        | Texture::Blotch
+        | Texture::Woodgrain => unreachable!("prepared in render"),
         Texture::Laid => {
             let wires = stripe(y, 1.5, 0.5, aa) * 0.55;
             let chain = stripe(x, 24.0, 0.75, aa) * 0.5;
@@ -226,29 +284,34 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
             let over = ((x / 2.0).floor() as i32 + (y / 2.0).floor() as i32) & 1 == 0;
             (if over { warp } else { weft }) * slub
         }
-        Texture::Dither | Texture::Warp => {
-            let field = fbm(x, y, tile, 3, 7);
-            let field = ((field - 0.2) / 0.6).clamp(0.0, 1.0);
-            let threshold = (BAYER[py.rem_euclid(8) as usize][px.rem_euclid(8) as usize] as f32 + 0.5) / 64.0;
-            if field > threshold { 1.0 } else { 0.0 }
-        }
         Texture::Grid => {
             let (x, y) = ((x - 16.).rem_euclid(tile), (y - 16.).rem_euclid(tile));
             let grid = |step: f32| stripe(x + step * 0.5, step, aa, aa).max(stripe(y + step * 0.5, step, aa, aa));
             let (dx, dy) = (x.min(tile - x), y.min(tile - y));
             let datum = edge(0.8 - dx.min(dy), aa) * edge(5. - dx.max(dy), aa);
-            (grid(8.) * 0.11).max(grid(40.) * 0.24).max(grid(200.) * 0.40).max(datum)
+            (grid(8.) * 0.11)
+                .max(grid(40.) * 0.24)
+                .max(grid(200.) * 0.40)
+                .max(datum)
         }
         Texture::Dots => {
             let (dx, dy) = (x.rem_euclid(12.0) - 6.0, y.rem_euclid(12.0) - 6.0);
             edge(0.6 - (dx * dx + dy * dy).sqrt(), aa)
         }
         Texture::Scanline => {
-            if py.rem_euclid((3.0 / aa).round().max(2.0) as i32) == 0 { 1.0 } else { 0.0 }
+            if py.rem_euclid((3.0 / aa).round().max(2.0) as i32) == 0 {
+                1.0
+            } else {
+                0.0
+            }
         }
         Texture::Lcd => {
             let n = (3.0 / aa).round().max(2.0) as i32;
-            if px.rem_euclid(n) == 0 || py.rem_euclid(n) == 0 { 1.0 } else { 0.0 }
+            if px.rem_euclid(n) == 0 || py.rem_euclid(n) == 0 {
+                1.0
+            } else {
+                0.0
+            }
         }
         Texture::Pinstripe => {
             let n = (2.0 / aa).round().max(2.0) as i32;
@@ -256,7 +319,11 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
         }
         Texture::Checker => {
             let n = (1.0 / aa).round().max(1.0) as i32;
-            if (px.div_euclid(n) + py.div_euclid(n)) & 1 == 0 { 1.0 } else { 0.0 }
+            if (px.div_euclid(n) + py.div_euclid(n)) & 1 == 0 {
+                1.0
+            } else {
+                0.0
+            }
         }
         Texture::Halftone | Texture::Overprint { .. } => {
             let (u, v) = ((x + y) * R2, (x - y) * R2);
@@ -270,30 +337,16 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
             let fine = hash2(px.div_euclid(6), py);
             (0.6 * streak + 0.4 * fine).powf(1.4)
         }
-        Texture::Stipple => {
-            let clump = fbm(x, y, tile, 6, 13);
-            let speck = hash2(px, py);
-            if speck < 0.10 + 0.34 * clump { 1.0 } else { 0.0 }
-        }
-        Texture::Blotch => {
-            let pool = fbm(x, y, tile, 2, 21);
-            let bloom = fbm(x + 60.0, y + 20.0, tile, 5, 23);
-            let tooth = hash2(px, py);
-            (0.62 * pool + 0.28 * bloom + 0.10 * tooth).powf(1.8)
-        }
-        Texture::Woodgrain => {
-            let wander = fbm(x * 0.25, y, tile, 4, 29) * 34.0;
-            let rings = stripe(y + wander, 256.0 / 44.0, 0.9, aa * 1.5);
-            let pores = 0.25 * hash2(px.div_euclid(5), py);
-            (rings * 0.8 + pores).min(1.0)
-        }
         Texture::Scribble => scribble(x, y, tile, 3, aa),
         Texture::ScribbleAlt => scribble(x, y, tile, 11, aa),
         Texture::ScribbleV => scribble(y, x, tile, 5, aa),
         Texture::ScribbleVAlt => scribble(y, x, tile, 17, aa),
         Texture::DotRule => edge(0.75 - (x.rem_euclid(4.0) - 1.0).abs(), aa),
         Texture::DashRule => edge(1.75 - (x.rem_euclid(6.0) - 2.0).abs(), aa),
-        Texture::Hazard => edge(tile * R2 * 0.25 - (((x + y) * R2).rem_euclid(tile * R2) - tile * R2 * 0.5).abs(), aa),
+        Texture::Hazard => edge(
+            tile * R2 * 0.25 - (((x + y) * R2).rem_euclid(tile * R2) - tile * R2 * 0.5).abs(),
+            aa,
+        ),
         Texture::Terrazzo => {
             let cell = 16.0;
             let cells = (tile / cell) as i32;
@@ -322,21 +375,103 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
     }
 }
 
+fn raster(n: usize, sample: impl Fn(usize, usize) -> f32) -> Vec<u8> {
+    let mut out = vec![255; n * n * 4];
+    for (y, row) in out.chunks_exact_mut(n * 4).enumerate() {
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            pixel[3] = (sample(x, y) * 255. + 0.5) as u8;
+        }
+    }
+    out
+}
+
+fn fiber(n: usize, scale: f32) -> Vec<u8> {
+    let grids = [11, 17, 23].map(|seed| (Lattice::new(64, seed), Lattice::new(32, seed + 1)));
+    // The two integer shears hit whole coordinates at native scale. Tabulate
+    // those and the half-pixel centres, retaining negative seam coordinates.
+    let axis = |u| (grids[0].0.axis(u, 6.), grids[0].1.axis(u, 12.));
+    let centers: Vec<_> = (0..n).map(|i| axis((i as f32 + 0.5) / scale)).collect();
+    let shear: Vec<_> = if scale == 1. {
+        (0..3 * n).map(|i| axis(i as f32 - n as f32)).collect()
+    } else {
+        Vec::new()
+    };
+    raster(n, |x, y| {
+        let (sum, diff) = if shear.is_empty() {
+            let u = (x as f32 + 0.5) / scale;
+            let v = (y as f32 + 0.5) / scale;
+            (axis(u + v), axis(v - u))
+        } else {
+            (shear[n + x + y + 1], shear[n + y - x])
+        };
+        let strand = |i: usize, (u, ut), (v, vt)| {
+            let ridge = 1. - (grids[i].0.at(u, v) - 0.5).abs() * 18.;
+            if ridge <= 0. {
+                return 0.;
+            }
+            ridge * edge(grids[i].1.at(vt, ut) - 0.53, 0.16)
+        };
+        let strands = strand(0, sum, centers[y])
+            .max(strand(1, centers[x], diff))
+            .max(strand(2, centers[y], centers[x]));
+        0.06 * hash2(x as i32, y as i32) + 0.24 * strands
+    })
+}
+
 /// Renders `texture` as a white tile whose alpha is its coverage, at `scale` device pixels per
 /// point. Returns `(width, height, straight-alpha RGBA)`.
 pub fn render(texture: Texture, scale: f32) -> (u32, u32, Vec<u8>) {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
     let n = (texture.tile() * scale).round().max(1.0) as u32;
     let aa = 1.0 / scale;
-    let mut out = vec![255u8; (n * n * 4) as usize];
-    for py in 0..n {
-        let y = (py as f32 + 0.5) / scale;
-        for px in 0..n {
-            let x = (px as f32 + 0.5) / scale;
-            let cov = coverage(texture, x, y, px as i32, py as i32, aa).clamp(0.0, 1.0);
-            out[((py * n + px) * 4 + 3) as usize] = (cov * 255.0 + 0.5) as u8;
+    let size = n as usize;
+    let prepare = |cells, seed, transform| field(size, scale, texture.tile(), cells, seed, transform);
+    let point = |i: usize| (i as f32 + 0.5) / scale;
+    let tooth = |x, y| hash2(x as i32, y as i32);
+    let out = match texture {
+        Texture::Fiber => fiber(size, scale),
+        Texture::Rag => {
+            let left = prepare(44, 31, |v| (v - 0.6, v - 0.45));
+            let right = prepare(44, 31, |v| (v + 0.6, v + 0.45));
+            let fibres = prepare(17, 8, |v| (v, v * 5.));
+            raster(size, |x, y| {
+                let slope = left(x, y) - right(x, y);
+                0.15 + slope * 1.25 + 0.23 * tooth(x, y) + (fibres(x, y) - 0.58).max(0.)
+            })
         }
-    }
+        Texture::Grain => {
+            let soft = prepare(24, 3, |v| (v, v));
+            raster(size, |x, y| (0.55 * tooth(x, y) + 0.45 * soft(x, y)).powf(1.6))
+        }
+        Texture::Dither | Texture::Warp => {
+            let field = prepare(3, 7, |v| (v, v));
+            raster(size, |x, y| {
+                let threshold = (BAYER[y % 8][x % 8] as f32 + 0.5) / 64.;
+                f32::from((field(x, y) - 0.2) / 0.6 > threshold)
+            })
+        }
+        Texture::Stipple => {
+            let clump = prepare(6, 13, |v| (v, v));
+            raster(size, |x, y| f32::from(tooth(x, y) < 0.10 + 0.34 * clump(x, y)))
+        }
+        Texture::Blotch => {
+            let pool = prepare(2, 21, |v| (v, v));
+            let bloom = prepare(5, 23, |v| (v + 60., v + 20.));
+            raster(size, |x, y| {
+                (0.62 * pool(x, y) + 0.28 * bloom(x, y) + 0.10 * tooth(x, y)).powf(1.8)
+            })
+        }
+        Texture::Woodgrain => {
+            let wander = prepare(4, 29, |v| (v * 0.25, v));
+            raster(size, |x, y| {
+                let rings = stripe(point(y) + wander(x, y) * 34., 256. / 44., 0.9, aa * 1.5);
+                rings * 0.8 + 0.25 * tooth(x / 5, y)
+            })
+        }
+        _ => raster(size, |x, y| {
+            coverage(texture, point(x), point(y), x as i32, y as i32, aa)
+        }),
+    };
     (n, n, out)
 }
 
@@ -376,7 +511,11 @@ pub struct Print {
 }
 
 impl Print {
-    pub const NONE: Self = Self { texture: Texture::None, ink: Color::TRANSPARENT, strength: 0.0 };
+    pub const NONE: Self = Self {
+        texture: Texture::None,
+        ink: Color::TRANSPARENT,
+        strength: 0.0,
+    };
 
     pub const fn new(texture: Texture, ink: Color, strength: f32) -> Self {
         Self { texture, ink, strength }
@@ -388,7 +527,10 @@ impl Print {
 
     /// This print at `factor` of its strength (quieter behind text).
     pub fn scaled(self, factor: f32) -> Self {
-        Self { strength: (self.strength * factor).clamp(0.0, 1.0), ..self }
+        Self {
+            strength: (self.strength * factor).clamp(0.0, 1.0),
+            ..self
+        }
     }
 }
 
@@ -422,7 +564,11 @@ pub fn overlay(print: Print, hair: f32, radius: f32) -> Option<El> {
         layer = layer.shader(crate::reactive_field::warp_print(print));
     }
     if let Texture::Overprint { dark } = print.texture {
-        layer = layer.shader(crate::reactive_field::Stock::Riso.shader(dark).uniform_f32(print.strength));
+        layer = layer.shader(
+            crate::reactive_field::Stock::Riso
+                .shader(dark)
+                .uniform_f32(print.strength),
+        );
     }
     Some(layer)
 }
@@ -505,6 +651,31 @@ mod tests {
         assert_eq!((w, h), (384, 384));
         let peak = rgba.as_chunks::<4>().0.iter().map(|px| px[3]).max().unwrap();
         assert!((56..=77).contains(&peak));
+    }
+
+    #[test]
+    fn prepared_fields_preserve_cotton_tooth_and_sheared_strands() {
+        for (texture, scale) in [(Texture::Rag, 1.), (Texture::Fiber, 1.), (Texture::Fiber, 1.25)] {
+            let (w, _, bytes) = render(texture, scale);
+            for (index, pixel) in bytes.as_chunks::<4>().0.iter().enumerate().step_by(11) {
+                let (px, py) = (index as i32 % w as i32, index as i32 / w as i32);
+                let (x, y) = ((px as f32 + 0.5) / scale, (py as f32 + 0.5) / scale);
+                let expected = if texture == Texture::Rag {
+                    let relief = |x, y| fbm(x, y, 160., 44, 31);
+                    let slope = relief(x - 0.6, y - 0.45) - relief(x + 0.6, y + 0.45);
+                    0.15 + slope * 1.25 + 0.23 * hash2(px, py) + (fbm(x, y * 5., 160., 17, 8) - 0.58).max(0.)
+                } else {
+                    let strand = |u, v, seed| {
+                        let ridge = noise(u, v, 6., 64, seed);
+                        let taper = noise(v, u, 12., 32, seed + 1);
+                        (1. - (ridge - 0.5).abs() * 18.).max(0.) * edge(taper - 0.53, 0.16)
+                    };
+                    let strands = strand(x + y, y, 11).max(strand(x, y - x, 17)).max(strand(y, x, 23));
+                    0.06 * hash2(px, py) + 0.24 * strands
+                };
+                assert_eq!(pixel[3], (expected * 255. + 0.5) as u8, "{texture:?} at {x},{y}");
+            }
+        }
     }
 
     #[test]
