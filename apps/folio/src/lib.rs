@@ -58,7 +58,7 @@ impl Default for Folio {
             tree,
             page: "essay".into(),
             palette: PaletteState::default(),
-            path: HoverPath::default(),
+            path: HoverPath::default().open_delay(0.),
             now: 0.,
             sample: None,
             journal: ComposerState::default(),

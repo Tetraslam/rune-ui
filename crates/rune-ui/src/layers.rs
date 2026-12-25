@@ -79,7 +79,10 @@ pub struct Layer {
 }
 impl Layer {
     pub fn new(key: impl Into<String>, kind: LayerKind) -> Self {
-        let transient = matches!(kind, LayerKind::Popover { .. } | LayerKind::HoverCard { .. });
+        let transient = matches!(
+            kind,
+            LayerKind::Popover { .. } | LayerKind::HoverCard { .. }
+        );
         Self {
             key: key.into(),
             kind,
@@ -103,6 +106,7 @@ pub struct LayerEntry {
     pub parent: Option<LayerId>,
     pub layer: Layer,
     unlock: Option<f64>,
+    in_content: bool,
 }
 #[derive(Debug, Default)]
 pub struct Transaction {
@@ -132,19 +136,39 @@ impl LayerStack {
     }
     /// Reject detached owners, duplicate keys, and new transients behind a modal.
     pub fn push(&mut self, parent: Option<LayerId>, layer: Layer) -> Option<LayerId> {
+        let in_content = parent
+            .and_then(|id| self.entry(id))
+            .is_none_or(|e| e.in_content);
+        self.push_in(parent, layer, in_content)
+    }
+    /// Set `in_content` false for window chrome outside a content-inset scrim.
+    pub fn push_in(
+        &mut self,
+        parent: Option<LayerId>,
+        layer: Layer,
+        in_content: bool,
+    ) -> Option<LayerId> {
         let persistent = layer.kind == LayerKind::Persistent;
         if self.entries.iter().any(|e| e.layer.key == layer.key)
-            || parent.is_some_and(|id| self.entry(id).is_none_or(|e| e.layer.kind == LayerKind::Persistent))
-            || (!persistent && !matches!(layer.kind, LayerKind::Modal { .. }) && !self.focus_allowed(parent, true))
+            || parent.is_some_and(|id| self.entry(id).is_none())
+            || (!persistent
+                && !matches!(layer.kind, LayerKind::Modal { .. })
+                && !self.focus_allowed(parent, in_content))
         {
             return None;
         }
         self.next = self.next.checked_add(1)?;
         let id = LayerId(self.next);
-        let index = if persistent {
+        let index = if persistent
+            || parent.and_then(|id| self.entry(id)).is_some_and(|e| {
+                e.layer.kind == LayerKind::Persistent || self.has_persistent_owner(e.id)
+            }) {
             self.entries.len()
         } else {
-            self.entries.partition_point(|e| e.layer.kind != LayerKind::Persistent)
+            self.entries
+                .iter()
+                .position(|e| e.layer.kind == LayerKind::Persistent)
+                .unwrap_or(self.entries.len())
         };
         self.entries.insert(
             index,
@@ -153,9 +177,15 @@ impl LayerStack {
                 parent,
                 layer,
                 unlock: None,
+                in_content,
             },
         );
         Some(id)
+    }
+    fn has_persistent_owner(&self, id: LayerId) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.layer.kind == LayerKind::Persistent && self.is_within(Some(id), e.id))
     }
     pub fn is_within(&self, mut target: Option<LayerId>, ancestor: LayerId) -> bool {
         while let Some(e) = target.and_then(|id| self.entry(id)) {
@@ -173,10 +203,35 @@ impl LayerStack {
             .find(|e| e.layer.key == key || e.layer.anchor_keys.iter().any(|k| k == key))
             .map(|e| e.id)
     }
+    /// Prefer the deepest complete element segment, never a string prefix.
+    pub fn hit_path(&self, path: &str) -> Option<LayerId> {
+        let mut prefix = path.trim_matches('/');
+        loop {
+            let mut suffix = prefix;
+            loop {
+                if let Some(id) = self.hit(suffix) {
+                    return Some(id);
+                }
+                let Some((_, shorter)) = suffix.split_once('/') else {
+                    break;
+                };
+                suffix = shorter;
+            }
+            prefix = prefix.rsplit_once('/')?.0;
+        }
+    }
+    pub fn resolve_hit<'a>(
+        &self,
+        front_to_back: impl IntoIterator<Item = &'a str>,
+    ) -> Option<LayerId> {
+        front_to_back.into_iter().find_map(|p| self.hit_path(p))
+    }
     pub fn focus_allowed(&self, target: Option<LayerId>, in_content: bool) -> bool {
         if let Some(id) = target {
-            let Some(e) = self.entry(id) else { return false };
-            if e.layer.kind == LayerKind::Persistent {
+            let Some(e) = self.entry(id) else {
+                return false;
+            };
+            if e.layer.kind == LayerKind::Persistent || self.has_persistent_owner(id) {
                 return true;
             }
         }
@@ -203,8 +258,12 @@ impl LayerStack {
     }
     pub fn close(&mut self, id: LayerId, reason: DismissReason, now: f64) -> Transaction {
         let mut tx = Transaction::default();
-        let Some(root) = self.entry(id) else { return tx };
-        if self.os_dialog_depth > 0 && matches!(reason, DismissReason::WindowBlur | DismissReason::FocusOut) {
+        let Some(root) = self.entry(id) else {
+            return tx;
+        };
+        if self.os_dialog_depth > 0
+            && matches!(reason, DismissReason::WindowBlur | DismissReason::FocusOut)
+        {
             return tx;
         }
         tx.consumed = true;
@@ -239,7 +298,10 @@ impl LayerStack {
             }
         });
         tx.closed.reverse();
-        if self.drag_started_inside.is_some_and(|i| removed.contains(&i)) {
+        if self
+            .drag_started_inside
+            .is_some_and(|i| removed.contains(&i))
+        {
             self.drag_started_inside = None
         }
         tx
@@ -259,15 +321,57 @@ impl LayerStack {
         }
         self.close(e.id, DismissReason::EscapeKey, now)
     }
+    // A single subtree removal keeps locks atomic and restores focus only once.
+    fn outside_root(
+        &self,
+        mut id: LayerId,
+        target: Option<LayerId>,
+        press: bool,
+    ) -> (LayerId, bool) {
+        let mut consume = false;
+        while let Some(e) = self.entry(id) {
+            consume |= matches!(
+                e.layer.kind,
+                LayerKind::Popover {
+                    eat_outside_press: true
+                }
+            );
+            if !matches!(
+                e.layer.kind,
+                LayerKind::Popover { .. } | LayerKind::HoverCard { .. }
+            ) {
+                break;
+            }
+            let Some(parent) = e.parent.and_then(|i| self.entry(i)) else {
+                break;
+            };
+            if !matches!(
+                parent.layer.kind,
+                LayerKind::Popover { .. } | LayerKind::HoverCard { .. }
+            ) || self.is_within(target, parent.id)
+                || (press && !parent.layer.close_on_outside_press)
+            {
+                break;
+            }
+            id = parent.id;
+        }
+        (id, consume)
+    }
     /// One decision on down. Never re-target a release into a newly exposed layer.
-    pub fn pointer_down(&mut self, target: Option<LayerId>, in_content: bool, now: f64) -> Transaction {
+    pub fn pointer_down(
+        &mut self,
+        target: Option<LayerId>,
+        in_content: bool,
+        now: f64,
+    ) -> Transaction {
         self.drag_started_inside = target;
         let Some(e) = self.top() else {
             return Transaction::default();
         };
-        if target
-            .and_then(|i| self.entry(i))
-            .is_some_and(|t| t.layer.kind == LayerKind::Persistent)
+        if (matches!(e.layer.kind, LayerKind::Modal { .. })
+            && target
+                .and_then(|i| self.entry(i))
+                .is_some_and(|t| t.layer.kind == LayerKind::Persistent))
             || self.is_within(target, e.id)
             || (!in_content
                 && matches!(
@@ -292,8 +396,9 @@ impl LayerStack {
                 ..Default::default()
             };
         }
-        let mut tx = self.close(e.id, DismissReason::OutsidePress, now);
-        tx.consumed = eat || tx.closed.is_empty();
+        let (root, consume) = self.outside_root(e.id, target, true);
+        let mut tx = self.close(root, DismissReason::OutsidePress, now);
+        tx.consumed = consume || eat || tx.closed.is_empty();
         if !tx.consumed {
             tx.focus = FocusReturn::None
         }
@@ -304,15 +409,18 @@ impl LayerStack {
         let Some(top) = self.top() else {
             return Transaction::default();
         };
-        if !matches!(top.layer.kind, LayerKind::Popover { .. } | LayerKind::HoverCard { .. })
-            || self.is_within(target, top.id)
-            || target
-                .and_then(|id| self.entry(id))
-                .is_some_and(|e| e.layer.kind == LayerKind::Persistent)
+        if !matches!(
+            top.layer.kind,
+            LayerKind::Popover { .. } | LayerKind::HoverCard { .. }
+        ) || self.is_within(target, top.id)
         {
             return Transaction::default();
         }
-        self.close(top.id, DismissReason::FocusOut, now)
+        self.close(
+            self.outside_root(top.id, target, false).0,
+            DismissReason::FocusOut,
+            now,
+        )
     }
     pub fn pointer_up(&mut self) -> Option<LayerId> {
         self.drag_started_inside.take()
@@ -353,7 +461,10 @@ impl LayerStack {
 }
 impl Tickable for LayerStack {
     fn deadline(&self) -> Option<f64> {
-        self.entries.iter().filter_map(|e| e.unlock).min_by(f64::total_cmp)
+        self.entries
+            .iter()
+            .filter_map(|e| e.unlock)
+            .min_by(f64::total_cmp)
     }
     fn advance(&mut self, now: f64) -> bool {
         let mut changed = false;
@@ -366,6 +477,121 @@ impl Tickable for LayerStack {
         changed
     }
 }
+/// View-local binding of one window's mounted surfaces. Build a fresh host each
+/// view and pass it to `mount_in` / `build_in` from back to front. Callbacks
+/// retain only this frame's routing table, never a widget or a borrow of state.
+#[derive(Default, Clone)]
+pub struct LayerHost(std::rc::Rc<std::cell::RefCell<Mounted>>, bool);
+#[derive(Default)]
+struct Mounted {
+    stack: LayerStack,
+    close: std::collections::HashMap<LayerId, rune::TxHandler>,
+}
+impl LayerHost {
+    /// A view of this same host for controls outside a content-inset scrim.
+    pub fn chrome(&self) -> Self {
+        Self(self.0.clone(), true)
+    }
+    pub fn stack(&self) -> std::cell::Ref<'_, LayerStack> {
+        std::cell::Ref::map(self.0.borrow(), |m| &m.stack)
+    }
+    pub fn stack_mut(&self) -> std::cell::RefMut<'_, LayerStack> {
+        std::cell::RefMut::map(self.0.borrow_mut(), |m| &mut m.stack)
+    }
+    fn route(&self, id: LayerId, escape: bool) -> rune::TxHandler {
+        let host = self.clone();
+        rune::TxHandler(std::rc::Rc::new(move |mut state, tx| {
+            let (effects, callbacks) = {
+                let mut m = host.0.borrow_mut();
+                if m.stack.top().map(|e| e.id) != Some(id) {
+                    return;
+                }
+                let effects = if escape {
+                    m.stack.escape(false, tx.clock())
+                } else {
+                    let target = m
+                        .stack
+                        .entries()
+                        .iter()
+                        .rev()
+                        .find(|e| {
+                            e.id != id
+                                && (tx.is_hovered(&e.layer.key)
+                                    || e.layer.anchor_keys.iter().any(|key| tx.is_hovered(key)))
+                        })
+                        .map(|e| e.id);
+                    m.stack.pointer_down(target, true, tx.clock())
+                };
+                let callbacks = effects
+                    .closed
+                    .iter()
+                    .filter_map(|(id, _)| m.close.remove(id))
+                    .collect::<Vec<_>>();
+                (effects, callbacks)
+            };
+            for f in callbacks {
+                (f.0)(state.reborrow(), tx);
+            }
+            if let Some(key) = effects.focus.resolve(|_| true) {
+                tx.focus(key.to_owned(), true);
+            }
+        }))
+    }
+    /// Adapt native modal or Escape handlers without changing their state lenses,
+    /// focus trap or IME handling. Returns None for a rejected owner or absent body.
+    pub fn bind(
+        &self,
+        parent: Option<LayerId>,
+        mut layer: Layer,
+        body: &mut rune::El,
+    ) -> Option<LayerId> {
+        fn surface(e: &mut rune::El) -> Option<&mut rune::El> {
+            if e.handlers.modal.is_some() || e.handlers.on_escape.is_some() {
+                return Some(e);
+            }
+            e.children.iter_mut().find_map(surface)
+        }
+        let node = surface(body)?;
+        let modal = node.handlers.modal.as_ref();
+        if let Some(m) = modal {
+            layer.close_on_outside_press = m.outside;
+            layer.close_on_escape = m.dismiss.is_some();
+        }
+        let close = modal
+            .and_then(|m| m.dismiss.clone())
+            .or_else(|| node.handlers.on_escape.clone());
+        let id = if self.1 {
+            self.stack_mut().push_in(parent, layer, false)
+        } else {
+            self.stack_mut().push(parent, layer)
+        }?;
+        if let Some(close) = close {
+            self.0.borrow_mut().close.insert(id, rune::TxHandler(close));
+            if let Some(m) = node.handlers.modal.as_mut() {
+                m.dismiss = Some(self.route(id, false).0);
+            }
+            node.handlers.on_escape = Some(self.route(id, true).0);
+        }
+        Some(id)
+    }
+    pub(crate) fn popup(
+        &self,
+        parent: Option<LayerId>,
+        key: String,
+        anchor: String,
+        body: &mut rune::El,
+    ) -> Option<LayerId> {
+        let mut layer = Layer::new(
+            key,
+            LayerKind::Popover {
+                eat_outside_press: true,
+            },
+        );
+        layer.anchor_keys.push(anchor.clone());
+        layer.focus_return = FocusReturn::Key(anchor);
+        self.bind(parent, layer, body)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +602,39 @@ mod tests {
                 eat_outside_press: true,
             },
         )
+    }
+    #[test]
+    fn chain_unwinds_and_stops_at_target() {
+        for focus in [true, false] {
+            let mut s = LayerStack::default();
+            let panel = s.push(None, Layer::alert("modal", ModalScope::ContentInset));
+            assert_eq!(s.hit_path("window/modal/compose/input"), panel);
+            assert_eq!(s.hit_path("window/modal2"), None);
+            let a = s.push_in(None, menu("sidebar"), false).unwrap();
+            let b = s.push(Some(a), menu("b")).unwrap();
+            let c = s.push(Some(b), menu("c")).unwrap();
+            let tx = if focus {
+                s.focus_changed(Some(a), 1.)
+            } else {
+                s.pointer_down(Some(a), false, 1.)
+            };
+            assert_eq!(tx.closed.iter().map(|x| x.0).collect::<Vec<_>>(), [c, b]);
+            s.push(Some(a), menu("b"));
+            let tx = if focus {
+                s.focus_changed(None, 2.)
+            } else {
+                s.pointer_down(None, false, 2.)
+            };
+            assert_eq!(tx.closed.len(), 2);
+            let bar = s.push(None, Layer::new("bar", LayerKind::Persistent));
+            assert!(s.push(bar, menu("quality")).is_some());
+            assert_eq!(
+                s.close(bar.unwrap(), DismissReason::OwnerLost, 3.)
+                    .closed
+                    .len(),
+                2
+            );
+        }
     }
     #[test]
     fn nested() {
@@ -393,7 +652,10 @@ mod tests {
         assert!(!s.pointer_down(child, true, 0.).consumed);
         assert_eq!(s.pointer_up(), child);
         assert!(!s.escape(true, 0.).consumed);
-        assert_eq!(s.escape(false, 0.).closed, [(child.unwrap(), DismissReason::EscapeKey)]);
+        assert_eq!(
+            s.escape(false, 0.).closed,
+            [(child.unwrap(), DismissReason::EscapeKey)]
+        );
         assert_eq!(s.entries().len(), 2)
     }
     #[test]
@@ -463,6 +725,11 @@ mod tests {
         assert!(!tx.consumed);
         assert_eq!(tx.closed, [(id, DismissReason::OutsidePress)]);
         assert_eq!(stack.deadline(), None);
-        assert!(stack.close(id, DismissReason::Imperative, 1.).closed.is_empty());
+        assert!(
+            stack
+                .close(id, DismissReason::Imperative, 1.)
+                .closed
+                .is_empty()
+        );
     }
 }

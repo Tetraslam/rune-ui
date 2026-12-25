@@ -163,6 +163,26 @@ impl<'a, S: 'static> Picker<'a, S> {
         })
     }
 
+    /// Route native dismissals through this view's shared layer host.
+    pub fn build_in(
+        self,
+        p: Paint,
+        layer: &mut Vec<El>,
+        host: &crate::layers::LayerHost,
+        parent: Option<crate::layers::LayerId>,
+    ) -> El {
+        let key = self.listbox_key();
+        let trigger = self.trigger_key();
+        let mut mounted = vec![];
+        let button = self.build(p, &mut mounted);
+        if let Some(mut body) = mounted.pop()
+            && host.popup(parent, key, trigger, &mut body).is_some()
+        {
+            layer.push(body);
+        }
+        button
+    }
+
     pub fn build(self, p: Paint, layer: &mut Vec<El>) -> El {
         let options: Rc<[PickerOption]> = self.options.into();
         let current: Option<Rc<str>> = self.current.map(Rc::from);

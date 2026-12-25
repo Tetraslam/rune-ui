@@ -8,6 +8,7 @@ pub struct ShellLayout {
     pub compact_nav: bool,
     /// Pane body width `< 520` pt: settings rows stack controls neatly beneath copy.
     pub stacked_rows: bool,
+    pub breakpoint: crate::prefs::Breakpoint,
 }
 
 impl ShellLayout {
@@ -17,8 +18,17 @@ impl ShellLayout {
     /// Measures breakpoints from `cx` using zero-capturing `layout_with` reads so normal resizing
     /// within a bucket causes zero view rebuilds.
     pub fn measure<S>(cx: &rune::Cx<S>) -> Self {
-        let compact_nav = cx.layout_with("window", |r| r[2] < Self::COMPACT_NAV_WIDTH).unwrap_or(false);
-        let stacked_rows = cx.layout_with("body", |r| r[2] < Self::STACKED_ROW_WIDTH).unwrap_or(false);
-        Self { compact_nav, stacked_rows }
+        let breakpoint = cx
+            .layout_with("window", |r| crate::prefs::Breakpoint::of(r[2]))
+            .unwrap_or_default();
+        let compact_nav = breakpoint == crate::prefs::Breakpoint::Compact;
+        let stacked_rows = cx
+            .layout_with("body", |r| r[2] < Self::STACKED_ROW_WIDTH)
+            .unwrap_or(false);
+        Self {
+            compact_nav,
+            stacked_rows,
+            breakpoint,
+        }
     }
 }

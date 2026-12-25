@@ -184,6 +184,10 @@ impl<S: 'static> CommandPalette<S> {
                 tx.live_only();
                 false
             });
+        let icons: std::collections::HashSet<_> = hits.iter()
+            .filter(|h| active_items[h.item].icon.is_some())
+            .map(|h| h.section.as_str())
+            .collect();
         let mut section = None;
         let mut headings = 0usize;
         for (at, hit) in hits.iter().enumerate() {
@@ -192,7 +196,7 @@ impl<S: 'static> CommandPalette<S> {
                 headings += 1;
                 rows = rows.child(heading(p, &hit.section, self.sticky_headings));
             }
-            rows = rows.child(self.row(p, active_items, at, hit, selected == Some(at)));
+            rows = rows.child(self.row(p, active_items, at, hit, selected == Some(at), icons.contains(hit.section.as_str())));
         }
         if hits.is_empty() {
             rows = rows.child(empty(p, in_step));
@@ -330,7 +334,7 @@ impl<S: 'static> CommandPalette<S> {
         head.child(search).child(surface::mini_caps(p, "esc-hint", &["esc"], CAP_H))
     }
 
-    fn row(&self, p: Paint, active_items: &[PaletteItem], at: usize, hit: &Hit, on: bool) -> El {
+    fn row(&self, p: Paint, active_items: &[PaletteItem], at: usize, hit: &Hit, on: bool, has_icons: bool) -> El {
         let k = p.k;
         let c = &k.c;
         let item = &active_items[hit.item];
@@ -384,6 +388,9 @@ impl<S: 'static> CommandPalette<S> {
             .center_y();
         if on {
             built = crate::ornament::highlighted(built, p);
+            if !p.dark() && !knocked {
+                built = built.fill(crate::color::mix_srgb(p.spec.bg_card, p.text(), 0.15));
+            }
         }
         let mut built = built
             // The highlight lands on the row in the next frame; it never fades between rows.
@@ -406,12 +413,12 @@ impl<S: 'static> CommandPalette<S> {
                 run(s, &id, tx);
                 landing.ran(after(s).is_open(), tx);
             })
-            .child(match item.icon {
+            .children(has_icons.then(|| match item.icon {
                 Some(glyph) => {
                     icon(glyph, ICON).key("icon").color(if knocked { lit } else if on { c.icon_base } else { c.icon_muted }).a11y_hidden()
                 }
                 None => el().key("icon").size(ICON, ICON).a11y_hidden(),
-            })
+            }))
             .child(
                 row()
                     .key("words")
@@ -432,6 +439,31 @@ impl<S: 'static> CommandPalette<S> {
         built
     }
 
+    /// Route native dismissals through this view's shared layer host.
+    pub fn mount_in(
+        self,
+        p: Paint,
+        layer: &mut Vec<El>,
+        host: &crate::layers::LayerHost,
+        parent: Option<crate::layers::LayerId>,
+    ) -> Option<crate::layers::LayerId> {
+        use crate::layers::*;
+        let mut mounted = vec![];
+        self.mount(p, &mut mounted);
+        let id = host.bind(
+            parent,
+            Layer::new(
+                "palette-layer",
+                LayerKind::Modal {
+                    scope: ModalScope::Window,
+                },
+            ),
+            mounted.last_mut()?,
+        )?;
+        layer.extend(mounted);
+        Some(id)
+    }
+
     /// Mounts the frame on `layer` over a light scrim, near the top of the window. A press
     /// outside or Escape closes it. Both appear and leave in the same frame, whatever the
     /// commit that opened it: the layer mounts everything it holds whole, and nothing in it
@@ -444,7 +476,7 @@ impl<S: 'static> CommandPalette<S> {
             el().key("palette-scrim")
                 .role("none")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .fill(scrim.alpha(scrim.a * if p.dark() { 0.7 } else { 0.35 }))
+                .fill(scrim.alpha(if p.dark() { scrim.a * 0.7 } else { scrim.a.max(0.32) }))
                 .transition(motion::shortcut_overlay())
                 .a11y_hidden(),
         );
