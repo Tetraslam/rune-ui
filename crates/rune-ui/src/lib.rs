@@ -1,42 +1,61 @@
 //! # rune-ui
 //!
-//! A personal desktop UI kit on [Rune](https://github.com/anomalyco/rune).
+//! Native desktop components for [Rune](https://github.com/anomalyco/rune).
+//! [`DirectionTheme::VANGUARD`] holds 17 flagship directions (34 Light/Dark themes).
+//! [`DirectionTheme::EXPERIMENTAL`] adds 10 directions, for 54 themes in total.
+//! [`DirectionTheme::tier`] reports [`surface::ThemeTier::Vanguard`] or
+//! [`surface::ThemeTier::Experimental`].
 //!
-//! - **43 design directions** in light and dark ([`DirectionTheme`]). Each one sets its own
-//!   typefaces ([`TypeVoice`]), the shapes its states and labels take ([`Idiom`]), what its
-//!   surfaces are printed with ([`material`]), its surface physics ([`SurfaceStyle`]) and how it
-//!   moves ([`MotionProfile`]).
-//! - **One [`Paint`]** that every component draws from: type roles, inks, corners, and the
-//!   direction's [`ornament`]s (section labels, dividers, selection shapes, tags, the window
-//!   backdrop).
-//! - **Headless interaction**: compose [`behaviors`] and [`physics`] in app state, route
-//!   floating surfaces through [`layers::LayerStack`], and store validated values in
-//!   [`prefs::Slot`]. [`TickGroup`] drives timed behavior without a wall clock.
-//! - **Workspace components**: [`SettingsShell`] (`AppShell`), [`SplitPane`], [`ListRow`],
-//!   [`TabBar`], [`SearchBar`], [`Composer`], [`Badge`], [`StatusBar`], [`KeyHintBar`], and the
-//!   controls, overlays and settings rows around them.
+//! ## One-shot desktop app
 //!
-//! ```ignore
-//! use rune_ui::{DirectionTheme, ListRow, Paint, Tone};
+//! [`lens!`] builds a [`Lens`] into host state. Poll both the workspace and its
+//! [`Tickable`] layer stack so neither clock starves when the other changes.
 //!
-//! const THEME: DirectionTheme = DirectionTheme::MuseumArchive;
-//!
-//! fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
-//!     let p = Paint::from_cx_themed(cx, THEME, s.dark, THEME.recommended_density());
-//!     rune::col()
-//!         .child(p.section_label("Today"))
-//!         .child(
-//!             ListRow::new("row-1", "Ada Lovelace")
-//!                 .secondary("Kernel timings")
-//!                 .tag("Review", Tone::Accent)
-//!                 .selected(true)
-//!                 .glide("cursor")
-//!                 .build(p),
-//!         )
-//!         .child(p.divider())
-//!         .child(rune::text("The new scheduler removes the stall.").font(p.reading()).color(p.text()))
+//! ```no_run
+//! use rune::{App, AppSpec, Cx, El};
+//! use rune_ui::{AppFrame, Button, DirectionTheme, Tickable, WorkspaceState, fonts, lens};
+//! struct Desk { ws: WorkspaceState }
+//! fn view(s: &Desk, cx: &mut Cx<Desk>) -> El {
+//!     let body = Button::new("Toggle appearance").key("appearance")
+//!         .on_press_tx(|s: &mut Desk, tx| s.ws.toggle_dark(tx)).build(s.ws.paint(cx));
+//!     AppFrame::new("Desk", s, lens!(Desk => ws), body).no_sidebar().build(cx)
+//! }
+//! fn main() {
+//!     let init = || Desk { ws: WorkspaceState::new(DirectionTheme::WarmPaper, false) };
+//!     let mut spec = AppSpec::new("Desk", (960., 640.), init, view);
+//!     (spec.fonts, spec.families) = (fonts::FONTS, fonts::FAMILIES);
+//!     spec.poll = Some(|s, t, tx| s.ws.tick(t, tx, &mut []) | s.ws.layers.tick(t, tx));
+//!     App::new(spec).run();
 //! }
 //! ```
+//!
+//! ## Four layers
+//!
+//! 1. [`behaviors`], [`physics`] and [`prefs`] own interaction rules, time and validated state.
+//!    Drive disjoint controllers with [`TickGroup`].
+//! 2. [`reactive_field`] and [`atmosphere`] draw WGSL materials on Vulkan. Keep CPU art
+//!    in the source subtree and mount readable content above it.
+//! 3. [`WorkspaceState`] routes commands and overlays. [`AppFrame`] composes desktop chrome
+//!    around views such as [`PosterGrid`], [`DataTable`] and [`TimeScrubber`].
+//! 4. Each Vanguard system resolves a [`ThemeSpec`] for each appearance. Draw with
+//!    [`Paint`] so typography, selection and [`MotionProfile`] change together.
+//!
+//! ## Workspace examples
+//!
+//! See `apps/showcase` for mail and commands, `kaleidoscope` for media transport,
+//! `telemetry` for instruments, `folio` for reading and reactive fields, `meridian`
+//! for code review and `atelier` for direct manipulation.
+//!
+//! `tools/rune-ui-lab` runs headlessly. Use `gate` and `fuzz` for input sequences,
+//! `audit-gpu` and `shader-proof` for rendered pixels, and `gallery`, `loupe` or
+//! `filmstrip` for visual inspection.
+//!
+//! ## Benchmarks
+//!
+//! `bench --app showcase --theme lens --runs 3 --jobs 1` in release mode on Intel ARL
+//! Vulkan measured warm CPU/GPU p99 of 7.397/4.147 ms at 1.25× and 8.174/5.470 ms
+//! at 1.5× (Light, 1280 × 800). Both met the 120 Hz budget of < 8.33 ms.
+//! The separate `shader-proof` live uniform and pointer probes recorded zero rebuilds.
 
 #![forbid(unsafe_code)]
 
