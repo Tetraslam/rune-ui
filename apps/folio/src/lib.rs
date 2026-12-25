@@ -267,6 +267,7 @@ mod tests {
             WarmPaper,
             TufteDataInk,
             Painterly,
+            FrutigerAero,
             Lens,
             LiveDither,
             BraunFunctionalism,
@@ -281,6 +282,15 @@ mod tests {
                     let mut rt =
                         rune::Runtime::new(state, view, (1280., 800.), rune::Env::new(dark, 2.));
                     rt.frame(0.);
+                    if name == "essay" && matches!(theme, FrutigerAero | Lens) {
+                        assert!(
+                            rt.elements()
+                                .iter()
+                                .any(|e| e.path.contains("/reading-sheet/read-essay/")
+                                    && e.path.contains("/lead/")),
+                            "{theme:?} dark={dark}: prose outside sheet"
+                        );
+                    }
                     let key = match name {
                         "citation-popover" => "entropy-card",
                         "essay" => "shannon-trigger",

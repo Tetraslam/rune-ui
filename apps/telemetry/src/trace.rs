@@ -209,6 +209,12 @@ fn inspector(t: &Trace, p: Paint) -> El {
         )
         .child(rule(p));
     if let Some(node) = t.tree.get(id) {
+        let duration = ink(p, span.service);
+        let duration = if rune_ui::color::wcag(duration, p.spec.bg_panel) >= 4.5 {
+            duration
+        } else {
+            p.text()
+        };
         panel = panel.child(
             col()
                 .w_full()
@@ -228,7 +234,8 @@ fn inspector(t: &Trace, p: Paint) -> El {
                         100. * span.len as f32 / t.duration as f32
                     ))
                     .font(p.strong())
-                    .color(ink(p, span.service)),
+                    .key("span-duration")
+                    .color(duration),
                 ),
         );
     }
@@ -265,7 +272,9 @@ fn inspector(t: &Trace, p: Paint) -> El {
         if key == "span.id" {
             fact = fact.copy(&t.copy, |s: &mut App| &mut s.trace.copy, value);
         }
-        panel = panel.child(rule(p)).child(fact.build(p).px(20.));
+        panel = panel
+            .child(rule(p))
+            .child(fact.build(p).px(20.).py(5.).min_h(48.));
     }
     panel = panel.child(rule(p)).child(
         row()
@@ -325,7 +334,8 @@ fn grid(p: Paint, w: f32, h: f32, cursor: Option<f32>) -> El {
     }
     lane
 }
-pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El {
+pub(super) fn body(s: &App, p: Paint, w: f32, cx: &Cx<App>) -> El {
+    let measured = cx.layout_size("split-primary");
     let t = &s.trace;
     let bp = Breakpoint::of(w);
     let pane = t.panes.get(bp);
@@ -334,6 +344,12 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
     // The trailing column uses 62 pt, 4 pt of row gap and a 12 pt inset.
     let plot = (width - names - 78.).max(84.);
     let extent = t.duration.div_ceil(6) * 6;
+    let stride = match p.density {
+        rune_ui::Density::Compact => 25.,
+        rune_ui::Density::Standard => 31.,
+        rune_ui::Density::Roomy => 39.,
+    };
+    let trim = row_trim(cx, p, "span-slot", stride, 0.);
     let tree = TreeView::new(|s: &App| &s.trace.tree, |s| &mut s.trace.tree)
         .configure(|tree| {
             tree.row(|node, r| {
@@ -426,7 +442,14 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
             track.build(p).w(plot).ml(names)
         }))
         .child(rule(p))
-        .child(tree);
+        .child(
+            col()
+                .key("span-slot")
+                .grow(1.)
+                .min_h(0.)
+                .pb(trim)
+                .child(tree),
+        );
     let split = SplitPane::new("trace", left, inspector(t, p), pane, move |s: &mut App| {
         &mut s.trace.panes.0[bp as usize]
     })

@@ -83,17 +83,6 @@ fn trend(ix: usize, incident: Incident, second: usize) -> Vec<f32> {
     data.push(tail);
     data
 }
-fn latency_range(values: &[f32]) -> (f32, f32) {
-    let Some(&first) = values.first() else {
-        return (0., 1.);
-    };
-    let (lo, hi) = values
-        .iter()
-        .fold((first, first), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-    let pad = ((hi - lo) * 0.1).max(0.1);
-    (lo - pad, hi + pad)
-}
-
 fn table(s: &App, p: Paint, w: f32) -> El {
     let curves = s.fleet.curves(s.second, s.incident);
     let unit = (w - 44.) / 100.;
@@ -133,7 +122,7 @@ fn table(s: &App, p: Paint, w: f32) -> El {
                     p,
                     name,
                     &curves.services[ix],
-                    latency_range(&curves.services[ix]),
+                    (0., 0.),
                     unit * 27. - 28.,
                     if fault {
                         rune_ui::Tone::Danger
@@ -274,7 +263,7 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
         )
         .child(graph)
 }
-pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
+pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
     let alarm = s.incident == Incident::Alarm;
     let halted = s.incident == Incident::Halted;
     use Vote::{Approve, Refuse, Unknown};
@@ -415,7 +404,16 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         .child(tag(p, ["24H · 1 GAP (12 MIN)", "6H", "1H"][s.fleet.range]))
         .child(space())
         .child(el().w(216.).child(range));
-    let plot_h = (h - if alarm { 562. + alert_h } else { 582. }).clamp(76., 320.);
+    let alert_h = cx.layout_size("lag").map_or(156., |size| size[1]);
+    // Reserve the full fleet when space permits, then scroll by whole rows.
+    let (stride, header) = match p.density {
+        rune_ui::Density::Compact => (26., 30.),
+        rune_ui::Density::Standard => (34., 36.),
+        rune_ui::Density::Roomy => (42., 44.),
+    };
+    let table_h = header + stride * SERVICES.len() as f32;
+    let plot_h = (h - if alarm { 318. + alert_h } else { 338. } - table_h).clamp(100., 320.);
+    let trim = row_trim(cx, p, "fleet-slot", stride, header);
     // Hold-to-confirm and the uptime clock should not tessellate either plot.
     let version = (
         p.theme,
@@ -480,8 +478,10 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         ));
     col().w_full().h_full().child(top).child(services).child(
         col()
+            .key("fleet-slot")
             .grow(1.)
             .min_h(0.)
+            .pb(trim)
             .px(20.)
             .child(table(s, p, w).grow(1.).min_h(0.)),
     )
@@ -510,8 +510,7 @@ mod tests {
             for i in 0..SERVICES.len() {
                 let values = trend(i, incident, 87);
                 assert_eq!(values.last().copied(), Some(service(i, incident).3 as f32));
-                let (lo, hi) = latency_range(&values);
-                assert!(values.iter().all(|v| lo < *v && *v < hi));
+                assert!(values.windows(2).any(|pair| pair[0] != pair[1]));
                 assert!(values.iter().all(|v| (0.0..=200.).contains(v)));
             }
         }

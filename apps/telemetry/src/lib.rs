@@ -184,6 +184,17 @@ fn action(p: Paint, button: Button, hint: &'static str, keys: &[&str]) -> El {
     let button = button.shortcut(keys.join("+")).shortcut_caps(keys).build(p);
     target(button, "shortcut", |caps| caps.key(hint))
 }
+// Measure the fixed parent, not the trimmed viewport, so the remainder stays
+// constant on relayout. Recessed controls also reserve the bevel and inset.
+fn row_trim(cx: &Cx<App>, p: Paint, slot: &str, stride: f32, header: f32) -> f32 {
+    let well = if p.spec.bg_well.is_some() {
+        2. * rune_ui::surface::WELL_INSET + 4.
+    } else {
+        0.
+    };
+    cx.layout_with(slot, move |r| (r[3] - well - header).max(0.) % stride)
+        .unwrap_or_default()
+}
 fn rule(p: Paint) -> El {
     el().h(p.hair.max(1.)).w_full().fill(p.spec.border)
 }
@@ -235,15 +246,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             &["Ctrl", "K"],
         ));
     let content = match s.view {
-        "waterfall" => trace::body(s, p, w, cx.layout_size("split-primary")),
+        "waterfall" => trace::body(s, p, w, cx),
         "logs" => logs::body(s, p, w),
-        _ => overview::body(
-            s,
-            p,
-            w,
-            h,
-            cx.layout_size("lag").map_or(156., |size| size[1]),
-        ),
+        _ => overview::body(s, p, w, h, cx),
     };
     let body = col()
         .w_full()
