@@ -16,7 +16,13 @@ const CHANNELS: [(&str, Spring); 9] = [
     ("lead", LEAD),
     ("trail", TRAIL),
 ];
-fn track(scale: f32, hz: usize, drop: bool, reverse: Option<usize>) -> Result<Vec<f32>> {
+fn track(
+    scale: f32,
+    hz: usize,
+    drop: bool,
+    reverse: Option<usize>,
+    reduced: bool,
+) -> Result<Vec<[f32; 4]>> {
     let mut rt = Runtime::new(
         false,
         |on: &bool, _| {
@@ -47,6 +53,7 @@ fn track(scale: f32, hz: usize, drop: bool, reverse: Option<usize>) -> Result<Ve
         (200., 220.),
         Env::new(false, scale),
     );
+    rt.set_system_reduced_motion(reduced);
     rt.frame(0.);
     rt.settle_all();
     rt.frame(0.016);
@@ -61,16 +68,25 @@ fn track(scale: f32, hz: usize, drop: bool, reverse: Option<usize>) -> Result<Ve
     let mut turned = None;
     for tick in 0..=hz {
         if reverse == Some(tick) {
+            let before = geometry(&rt)?;
             turned = Some(elapsed);
             rt.update(|on, tx| {
                 *on = false;
                 tx.animated()
             });
             rt.frame(0.);
+            // No clock advance: both edges of the elastic underlay and every
+            // spring must retain position. Reduced motion places immediately.
+            let after = geometry(&rt)?;
+            if !reduced && before != after {
+                return Err(format!("C0 snap @{tick}: {before:?} -> {after:?}"));
+            }
         }
         for (i, (k, spring)) in CHANNELS.iter().copied().enumerate() {
             let [x, y, _, _] = rt.presented(k).ok_or(k)?.0;
-            let expected = if let Some(at) = turned {
+            let expected = if reduced {
+                if turned.is_some() { 0. } else { 120. }
+            } else if let Some(at) = turned {
                 let (p, v) = spring.sample(0., 0., 120., at);
                 spring.sample(p, v, 0., elapsed - at).0
             } else {
@@ -91,7 +107,9 @@ fn track(scale: f32, hz: usize, drop: bool, reverse: Option<usize>) -> Result<Ve
             previous[i] = x;
         }
         let [x, y, w, _] = rt.presented("underlay").ok_or("missing underlay")?.0;
-        let (left, right) = if let Some(at) = turned {
+        let (left, right) = if reduced {
+            (previous[8], previous[7])
+        } else if let Some(at) = turned {
             let reverse_edge = |out: Spring, back: Spring| {
                 let (p, v) = out.sample(0., 0., 120., at);
                 back.sample(p, v, 0., elapsed - at).0
@@ -120,12 +138,22 @@ fn track(scale: f32, hz: usize, drop: bool, reverse: Option<usize>) -> Result<Ve
         rt.frame(dt);
         elapsed += dt as f32;
     }
-    if !stretched {
+    if !reduced && !stretched {
         return Err("underlay never stretched".into());
     }
-    let mut end = previous.to_vec();
-    end.extend(rt.presented("underlay").ok_or("missing underlay")?.0);
-    Ok(end)
+    geometry(&rt)
+}
+fn geometry(rt: &Runtime<bool>) -> Result<Vec<[f32; 4]>> {
+    CHANNELS
+        .iter()
+        .map(|&(key, _)| key)
+        .chain(["underlay"])
+        .map(|key| {
+            rt.presented(key)
+                .map(|p| p.0)
+                .ok_or_else(|| format!("missing {key}"))
+        })
+        .collect()
 }
 fn press(scale: f32) -> Result {
     let mut rt = Runtime::new(
@@ -178,15 +206,17 @@ fn press(scale: f32) -> Result {
 }
 pub fn curves(scale: f32) -> Result {
     press(scale)?;
-    let baseline = track(scale, 120, false, None)?;
+    let baseline = track(scale, 120, false, None, false)?;
     for (hz, drop) in [(60, false), (120, true)] {
-        if track(scale, hz, drop, None)? != baseline {
+        if track(scale, hz, drop, None, false)? != baseline {
             return Err(format!("settled geometry mismatch {hz}Hz drop={drop}"));
         }
     }
-    for tick in 6..=12 {
-        let end = track(scale, 120, false, Some(tick))?;
-        if end[..10].iter().any(|x| x.abs() * scale > 0.25) {
+    for tick in [3, 6, 7, 8, 9, 10, 11, 12, 14] {
+        let end = track(scale, 120, false, Some(tick), false)?;
+        if end != track(scale, 120, false, Some(tick), true)?
+            || end.iter().any(|rect| rect[0] != 0.)
+        {
             return Err(format!("retarget failed @{tick}: {end:?}"));
         }
     }
