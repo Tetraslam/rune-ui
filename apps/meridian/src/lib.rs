@@ -5,7 +5,7 @@ mod diff;
 use rune::{AppSpec, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_ui::{
     confirm_button::{HoldButton, HoldState},
-    tree::{Node, TreeModel},
+    tree::{TreeItem, TreeModel},
     *,
 };
 
@@ -86,10 +86,14 @@ enum Overlay {
     Plate,
     Merge,
 }
+struct PathEntry {
+    name: &'static str,
+    changes: Option<(usize, usize)>,
+}
 pub struct Meridian {
     ws: WorkspaceState,
     pane: SplitState,
-    tree: TreeModel<Node>,
+    tree: TreeModel<PathEntry>,
     search: SearchBarState,
     files: Vec<File>,
     file: usize,
@@ -137,11 +141,44 @@ impl Meridian {
             if !f.path.to_lowercase().contains(&q) {
                 continue;
             }
-            let group = (f.path != "Cargo.toml").then_some("src");
-            if group.is_some() && !tree.contains("src") {
-                tree.insert_branch(None, "src", Node::new("src"));
+            let mut group = None;
+            if f.path != "Cargo.toml" {
+                if !tree.contains("src") {
+                    tree.insert_branch(
+                        None,
+                        "src",
+                        PathEntry {
+                            name: "src",
+                            changes: None,
+                        },
+                    );
+                }
+                group = Some("src");
             }
-            tree.insert(group, f.path, Node::new(f.path));
+            let name = if let Some((dir, name)) = f.path.split_once('/') {
+                if !tree.contains(dir) {
+                    tree.insert_branch(
+                        group,
+                        dir,
+                        PathEntry {
+                            name: dir,
+                            changes: None,
+                        },
+                    );
+                }
+                group = Some(dir);
+                name
+            } else {
+                f.path
+            };
+            tree.insert(
+                group,
+                f.path,
+                PathEntry {
+                    name,
+                    changes: Some((f.plus, f.minus)),
+                },
+            );
         }
         tree.expand_all();
         tree.select(self.files[self.file].path);
@@ -238,18 +275,31 @@ fn action(k: &str, t: &str) -> Button {
         .size(ButtonSize::Small)
         .tone(ButtonTone::GhostMuted)
 }
-fn stats(p: Paint, a: usize, d: usize, selected: Option<rune::Color>) -> El {
+fn selected_stat(p: Paint, ink: rune::Color) -> rune::Color {
+    if p.theme == DirectionTheme::EvangelionNerv {
+        return p.accent_on();
+    }
+    if matches!(p.spec.idiom.selection, Selection::Invert | Selection::Gloss) {
+        return ornament::selected_inks(p).0;
+    }
+    // Allow for the tree's contrast-enhanced selection wash.
+    rune_kit::legible_on_all(ink, &[p.spec.bg_sidebar], 6.5)
+}
+fn stats(p: Paint, a: usize, d: usize, selected: bool) -> El {
     let count = |label: String, c| {
-        row().w(36.).justify_end().child(
-            text(label)
-                .font(p.tabular(p.meta()))
-                .color(selected.unwrap_or_else(|| diff::ink(c, p.spec.bg_panel))),
-        )
+        row()
+            .w(36.)
+            .justify_end()
+            .child(text(label).font(p.tabular(p.meta())).color(if selected {
+                selected_stat(p, c)
+            } else {
+                diff::ink(c, p.spec.bg_panel)
+            }))
     };
     row()
         .center_y()
-        .child(count(format!("+{a}"), p.success()))
-        .child(count(format!("−{d}"), p.danger()))
+        .children((a > 0).then(|| count(format!("+{a}"), p.success())))
+        .children((d > 0).then(|| count(format!("−{d}"), p.danger())))
 }
 // TagInput currently exposes no per-token target configuration.
 fn labels(s: &Meridian, p: Paint) -> El {
@@ -278,6 +328,7 @@ fn labels(s: &Meridian, p: Paint) -> El {
     field
 }
 fn sidebar(s: &Meridian, p: Paint) -> El {
+    let roomy = p.density == Density::Roomy;
     let search = SearchBar::new("filter", &s.search, |s: &mut Meridian| &mut s.search)
         .always_open(true)
         .placeholder("Filter changed files")
@@ -285,38 +336,37 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
         .on_change(|s, q| s.filter(q))
         .width(s.pane.width - 40.)
         .build(p);
-    let tree = TreeView::new(|s: &Meridian| &s.tree, |s| &mut s.tree)
-        .configure(|tree| {
-            tree.row_el(move |s, _, r, base| {
-                let Some(f) = s.files.iter().find(|f| f.path == r.id) else {
-                    return base;
-                };
-                let mark = if f.plus == 0 {
-                    "D"
-                } else if f.minus == 0 {
-                    "A"
-                } else {
-                    "M"
-                };
-                // TreeView resolves a direction-specific selection surface and ink.
-                let selected = base
-                    .children
-                    .iter()
-                    .find(|c| r.selected && c.key_ref() == Some("label"))
-                    .and_then(|c| c.text.as_ref())
-                    .map(|t| t.color);
-                base.label(format!("{} +{} −{} {mark}", f.path, f.plus, f.minus))
-                    .pr(16.)
-                    .child(stats(p, f.plus, f.minus, selected))
+    let tree = TreeView::from_model(lens!(Meridian=>tree), |n| n.name)
+        .row(move |n, r| {
+            let item = TreeItem::new(n.name);
+            let Some((plus, minus)) = n.changes else {
+                return item.icon(&icons::FOLDER);
+            };
+            let mark = match (plus, minus) {
+                (0, _) => "D",
+                (_, 0) => "A",
+                _ => "M",
+            };
+            item.icon(&icons::FILE).trailing(
+                row()
+                    .role("group")
+                    .label(format!("{plus} additions, {minus} deletions, {mark}"))
+                    .center_y()
+                    .gap(6.)
+                    .child(stats(p, plus, minus, r.selected).a11y_hidden())
                     .child(
                         text(mark)
+                            .a11y_hidden()
                             .font(p.mono())
-                            .color(selected.unwrap_or_else(|| p.muted()))
-                            .ml(6.),
-                    )
-            })
-            .on_select(|s, id, tx| s.go(id, tx))
+                            .color(if r.selected {
+                                selected_stat(p, p.muted())
+                            } else {
+                                p.muted()
+                            }),
+                    ),
+            )
         })
+        .configure(|t| t.on_select(|s, id, tx| s.go(id, tx)))
         .build(p, s);
     let matches = s.files.iter().filter(|f| s.tree.contains(f.path)).count();
     let plus = s.files.iter().map(|f| f.plus).sum::<usize>();
@@ -326,14 +376,6 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
         .height(5.)
         .segment("Added", plus as f32, p.success())
         .segment("Removed", minus as f32, p.danger())
-        .segment(
-            "Context",
-            s.files
-                .iter()
-                .map(|f| f.lines.len() - f.plus - f.minus)
-                .sum::<usize>() as f32,
-            p.spec.border_strong,
-        )
         .build(p);
     col()
         .w_full()
@@ -343,39 +385,51 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
             col()
                 .w_full()
                 .px(18.)
-                .py(12.)
+                .py(if roomy { 8. } else { 12. })
                 .gap(10.)
                 .child(
                     row()
                         .w_full()
                         .center_y()
+                        .child(text("Changed files").font(p.strong()).color(p.text()))
                         .child(
-                            text(format!("Changed files  {matches}"))
-                                .font(p.strong())
-                                .color(p.text()),
+                            row()
+                                .ml(8.)
+                                .px(6.)
+                                .h(20.)
+                                .center()
+                                .radius(p.round(10.))
+                                .border(p.hair, p.spec.border)
+                                .fill(p.spec.bg_control)
+                                .child(
+                                    text(matches.to_string())
+                                        .key("file-count")
+                                        .font(p.tabular(p.meta()))
+                                        .color(p.muted()),
+                                ),
                         )
                         .child(space())
-                        .child(stats(p, plus, minus, None)),
+                        .child(stats(p, plus, minus, false)),
                 )
                 .child(track)
                 .child(search),
         )
         .children((matches == 0).then(|| meta(p, "No matching paths").ml(18.)))
-        .child(tree.grow(1.).min_h(0.))
+        .child(col().px(8.).grow(1.).min_h(0.).child(tree))
         .child(rule(p))
         .child(
             col()
                 .w_full()
                 .px(18.)
-                .py(14.)
-                .gap(11.)
+                .py(if roomy { 10. } else { 14. })
+                .gap(if roomy { 7. } else { 11. })
                 .child(p.section_label("Labels"))
                 .child(labels(s, p))
                 .child(
                     row()
                         .w_full()
                         .center_y()
-                        .child(p.section_label("Attachment"))
+                        .child(meta(p, "Attachment"))
                         .child(space())
                         .child(
                             action("plate", "wash-diff.png")
@@ -391,6 +445,7 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
                         .gap(10.)
                         .child(
                             ProgressRing::new("ci", 11. / 12.)
+                                .accent(p.spec.status.warning.signal)
                                 .label("11 of 12 checks passed")
                                 .build(p),
                         )
@@ -605,4 +660,21 @@ pub fn spec() -> AppSpec<Meridian> {
 }
 pub fn app() -> rune::App<Meridian> {
     rune::App::new(spec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtering_preserves_the_shader_path_and_only_its_ancestors() {
+        let mut review = Meridian::default();
+        review.filter("SHADER");
+        assert_eq!(review.tree.parent("gpu/shader.rs"), Some("gpu"));
+        assert_eq!(review.tree.parent("gpu"), Some("src"));
+        assert_eq!(review.tree.visible_len(), 3);
+        review.filter("cargo");
+        assert_eq!(review.tree.visible_len(), 1);
+        assert!(review.tree.contains("Cargo.toml"));
+    }
 }

@@ -65,10 +65,15 @@ fn table<const N: usize>(
         s,
         move |_, r, c| {
             let v = rows[r][c.parse::<usize>().unwrap_or_default()];
-            if v == "Passed" {
-                Cell::text(v).color(p.success())
-            } else {
-                Cell::text(v)
+            match v {
+                "Pending" => Cell::text("•  Pending").color(p.spec.status.warning.ink),
+                "Passed" => Cell::text(v).color(p.success()),
+                delta if delta.ends_with('%') => Cell::text(v).color(if delta.starts_with('−') {
+                    p.success()
+                } else {
+                    p.spec.status.warning.ink
+                }),
+                _ => Cell::text(v),
             }
         },
         |_, _, _, _| {},
@@ -101,7 +106,7 @@ pub(super) fn view(s: &Meridian, p: Paint, w: f32, cx: &Cx<Meridian>) -> El {
                 .label("11 passed, 1 pending")
                 .height(5.)
                 .segment("Passed", 11., p.success())
-                .segment("Pending", 1., p.spec.border_strong)
+                .segment("Pending", 1., p.spec.status.warning.signal)
                 .build(p),
         )
         .child(

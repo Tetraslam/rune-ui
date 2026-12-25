@@ -172,7 +172,12 @@ fn search_limits_navigation() {
     type_in(&mut r, "/");
     assert_eq!(r.presented_focus_key(), Some("filter-input"));
     type_in(&mut r, "shader");
-    assert!(has(&r, "Changed files  1"));
+    assert!(has(&r, "Changed files"));
+    assert!(
+        r.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("file-count") && e.text.as_deref() == Some("1"))
+    );
     click(&mut r, "tab-unified");
     type_in(&mut r, "j");
     assert!(r.presented("path-gpu/shader.rs").is_some());
