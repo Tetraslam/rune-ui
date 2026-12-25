@@ -13,6 +13,7 @@ pub use controls::DISCLOSURE_SPRING;
 pub use controls::SettingsDisclosure;
 pub use controls::SettingsSelect;
 pub use nav::NavItem;
+pub use nav::SidebarSection;
 pub use nav::nav_group;
 pub use shell::SettingsShell;
 pub use shell::scroll_body;
@@ -80,7 +81,7 @@ fn switch_look(p: Paint) -> SwitchLook {
 /// The frame every drawn switch stands in: a hit row with the direction's keyboard ring.
 fn switch_root(p: Paint, face: El) -> El {
     let (width, _, color) = crate::interact::ring(p);
-    row().key("check-root").h(22.0).center_y().focus_ring(width, crate::interact::ring_offset(p, 1.0), color).child(face.a11y_hidden())
+    row().key("check-root").focus_ring(width, crate::interact::ring_offset(p, 1.0), color).child(face.a11y_hidden())
 }
 
 /// A square check box in the direction's own field: sunk into a bevel, ruled in pixels, or
@@ -356,7 +357,7 @@ impl SettingsRow {
                 if let Some(said) = said.clone() {
                     switch = switch.description(said);
                 }
-                controls.push(switch);
+                controls.push(controls::switch_slot(switch));
                 None
             }
             RowKind::Press { role, chevron, handler } => {

@@ -8,7 +8,7 @@ use crate::physics::{Detent, DragDeadband, DragOutcome, Hitstop, Input};
 use crate::theme::{Paint, SurfaceStyle};
 
 /// How wide the seam's hit area is. It lies over the seam and takes no room of its own.
-pub const HIT_W: f32 = 9.0;
+pub const HIT_W: f32 = 24.0;
 
 /// The least width the primary pane keeps while the detail pane still has room to give.
 pub const PRIMARY_MIN: f32 = 320.0;
@@ -211,9 +211,8 @@ impl SplitPane {
             el().key("split-divider")
                 // It hangs off the detail pane's leading edge, so it stays on the seam when a
                 // narrow window squeezes the pane below the width it was dragged to.
-                .absolute(-(seam.width() / 2.0 + HIT_W / 2.0), 0.0)
+                .pin(Some(-(seam.width() + HIT_W) / 2.0), Some(0.), None, Some(0.))
                 .w(HIT_W)
-                .h_full()
                 .cursor(Cursor::ResizeEw)
                 .hover_group()
                 .hover_motion(enter, exit)
@@ -346,6 +345,38 @@ impl SplitPane {
 mod tests {
     use super::*;
     use crate::theme::{Density, DirectionTheme, Paint};
+
+    #[test]
+    fn divider_spans_the_detail_without_consuming_layout_width() {
+        use rune::{App, AppSpec, Cx, Env};
+        let size = (960., 460.);
+        let spec = AppSpec::new(
+            "split",
+            size,
+            || SplitState::new(360., 200., 500.),
+            |s: &SplitState, _: &mut Cx<SplitState>| {
+                SplitPane::new("split", el(), el(), s, |s: &mut SplitState| s).build(Paint::new(
+                    false,
+                    Density::Standard,
+                    1.,
+                ))
+            },
+        );
+        let mut rt = App::new(spec).headless_runtime(size, Env::new(false, 1.));
+        rt.frame(0.);
+        let [x, y, w, h] = rt.presented("split-divider").unwrap().0;
+        let [left, top, _, height] = rt.presented("split-detail").unwrap().0;
+        assert!(
+            w >= 24. && h >= 400. && h == height && y == top,
+            "{w} × {h}"
+        );
+        let seam = Seam::of(Paint::new(false, Density::Standard, 1.));
+        assert!((x + w / 2. - left + seam.width() / 2.).abs() <= 1.);
+        rt.pointer_down(x + 1., y + h - 5.);
+        rt.pointer_move(x - 40., y + h - 5.);
+        rt.frame(0.02);
+        assert!(rt.state.width > 360.);
+    }
 
     #[test]
     fn split_state_clamps_and_toggles() {

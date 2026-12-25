@@ -10,6 +10,30 @@ use crate::theme::{Paint, Selection};
 /// The gap between the compact top bar's tabs.
 pub(crate) const TAB_GAP: f32 = 2.0;
 
+/// A group of destinations. Compact windows keep the tabs and omit the heading.
+pub struct SidebarSection {
+    key: String,
+    title: String,
+    items: Vec<NavItem>,
+}
+
+impl SidebarSection {
+    pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { key: key.into(), title: title.into(), items: Vec::new() }
+    }
+
+    pub fn item(mut self, item: NavItem) -> Self {
+        self.items.push(item);
+        self
+    }
+
+    pub fn build(self, p: Paint, style: ShellStyle) -> impl Iterator<Item = El> {
+        let heading = (!self.items.is_empty() && !self.title.is_empty() && !p.layout.compact_nav)
+            .then(|| nav_group(p, self.key, &self.title));
+        heading.into_iter().chain(self.items.into_iter().map(move |item| item.shell(style).build(p)))
+    }
+}
+
 /// One navigation item in the shell's sidebar (or a compact pill in the `< 800` pt top bar).
 ///
 /// Selection lands at once. Hover follows the direction’s release curve. In the
@@ -20,6 +44,8 @@ pub struct NavItem {
     icon: &'static Icon,
     selected: bool,
     trailing: Option<El>,
+    count: Option<usize>,
+    shortcut: Vec<String>,
     press: Option<TxHandler>,
     shell: ShellStyle,
     utility: bool,
@@ -33,6 +59,8 @@ impl NavItem {
             icon,
             selected: false,
             trailing: None,
+            count: None,
+            shortcut: Vec::new(),
             press: None,
             shell: ShellStyle::default(),
             utility: false,
@@ -59,7 +87,18 @@ impl NavItem {
         self
     }
 
-    /// A count, badge or keybind at the item's end.
+    /// A tabular figure, including zero, spoken as part of the destination.
+    pub fn count(mut self, n: usize) -> Self {
+        self.count = Some(n);
+        self
+    }
+
+    pub fn shortcut(mut self, keys: &[&str]) -> Self {
+        self.shortcut = keys.iter().map(|k| k.to_string()).collect();
+        self
+    }
+
+    /// Custom content at the item's end.
     pub fn trailing(mut self, trailing: El) -> Self {
         self.trailing = Some(trailing);
         self
@@ -88,7 +127,7 @@ impl NavItem {
         let look = self.shell.nav(p);
         // A solid selection knocks the item's copy and glyph out of it.
         let knocked = on && ornament::selection_is_solid(p);
-        let (on_ink, _) = ornament::selected_inks(p);
+        let (on_ink, secondary) = ornament::selected_inks(p);
         let glyph = match (knocked, look.accent_icons, on) {
             (true, _, _) => on_ink,
             (false, true, _) => c.icon_accent,
@@ -128,6 +167,17 @@ impl NavItem {
             })
             .child(title)
             .children(self.trailing);
+        let mut label = self.title;
+        if let Some(n) = self.count {
+            label.push_str(&format!(" {n}"));
+            let ink = if knocked { secondary } else if on { p.text() } else { p.faint() };
+            pill = pill.child(text(n.to_string()).key("count").font(p.tabular(p.meta())).color(ink).nowrap().a11y_hidden());
+        }
+        if !self.shortcut.is_empty() {
+            label.push_str(", ");
+            label.push_str(&self.shortcut.join(" "));
+            pill = pill.child(crate::surface::mini_caps(p, "shortcut", &self.shortcut, 17.0));
+        }
         if !compact {
             pill = pill.w_full();
         }
@@ -137,7 +187,7 @@ impl NavItem {
         let mut item = col()
             .key(self.key)
             .role("button")
-            .label(self.title)
+            .label(label)
             .h(look.height + 2.0 * half)
             .py(half)
             .hover_group()
@@ -180,4 +230,49 @@ pub fn nav_group(p: Paint, key: impl Into<String>, label: &str) -> El {
         .pt(12.0)
         .pb(5.0)
         .child(ornament::section_label(p, "group-label", label, 3).grow(1.0).shrink().min_w(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{App, AppSpec, Cx, Env};
+    #[test]
+    fn compact_tabs_keep_their_spoken_suffixes() {
+        for width in [600., 960.] {
+            let size = (width, 200.);
+            let spec = AppSpec::new(
+                "nav",
+                size,
+                || (),
+                |_: &(), cx: &mut Cx<()>| {
+                    let p = Paint::from_cx(cx, Some(false), crate::Density::Standard);
+                    col().key("window").w_full().children(
+                        SidebarSection::new("group", "Mail")
+                            .item(
+                                NavItem::new("inbox", &crate::icons::INBOX, "Inbox")
+                                    .count(0)
+                                    .selected(true),
+                            )
+                            .item(
+                                NavItem::new("find", &crate::icons::SEARCH, "Find")
+                                    .shortcut(&["Ctrl", "K"]),
+                            )
+                            .build(p, ShellStyle::default()),
+                    )
+                },
+            );
+            let mut rt = App::new(spec).headless_runtime(size, Env::new(false, 1.));
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.02);
+            for label in ["Inbox 0", "Find, Ctrl K"] {
+                assert!(
+                    rt.elements()
+                        .iter()
+                        .any(|e| e.role == "button" && e.label.as_deref() == Some(label))
+                );
+            }
+            assert_eq!(rt.find("group").is_some(), width >= 800.);
+        }
+    }
 }

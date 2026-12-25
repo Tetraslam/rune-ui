@@ -91,6 +91,7 @@ pub mod settings;
 pub mod sketch;
 pub mod settings_search;
 pub mod shortcut_recorder;
+pub mod shortcut_sheet;
 pub mod split_pane;
 pub mod status_bar;
 pub mod status_pill;
@@ -100,6 +101,11 @@ pub mod theme;
 pub mod toast;
 pub mod tree;
 pub mod wizard;
+pub mod workspace;
+
+pub use settings::SidebarSection;
+pub use shortcut_sheet::ShortcutSheet;
+pub use workspace::{AppFrame, WorkspaceState};
 
 pub use about::AboutLink;
 pub use about::AboutPane;
