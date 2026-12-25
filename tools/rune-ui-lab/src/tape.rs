@@ -352,7 +352,8 @@ const OPS: &[Case] = &[
         tape: &[
             (6, Tap("lag-action")),
             (14, Tap("approve")),
-            (142, Tap("approve")),
+            (142, Down("approve")),
+            (210, Up("approve")),
         ],
     },
 ];
