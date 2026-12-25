@@ -134,7 +134,7 @@ fn list_pane(s: &App, p: Paint) -> El {
         .min_h(0.0)
         .child(toolbar(s, p))
         .child(p.divider())
-        .child(surface::well(rows.key("mail-scroll").scroll(ScrollSpec::default()), p).grow(1.0).min_h(0.0))
+        .child(surface::well(rows.key("mail-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
 }
 
 /// The list's empty state: what is not here, and the one thing to do about it.

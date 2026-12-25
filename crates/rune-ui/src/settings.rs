@@ -64,6 +64,9 @@ enum SwitchLook {
 }
 
 fn switch_look(p: Paint) -> SwitchLook {
+    if matches!(p.theme, crate::DirectionTheme::BraunFunctionalism | crate::DirectionTheme::FrutigerAero) {
+        return SwitchLook::Slide;
+    }
     use crate::theme::SurfaceStyle;
     if surface::KeyLook::of(p) == surface::KeyLook::Written {
         return SwitchLook::Written;
@@ -106,16 +109,29 @@ fn slide(p: Paint, on: bool) -> El {
     const H: f32 = 18.0;
     let s = p.spec;
     let bw = s.border_width.clamp(1.0, 2.0);
-    let r = p.m.radii.sm.min(3.0);
+    let gel = s.surface_style == crate::theme::SurfaceStyle::AquaGloss;
+    let r = if gel { H / 2.0 } else { p.m.radii.sm.min(3.0) };
+    let signal = if on { s.accent } else { s.border_strong };
     let knob = H - 2.0 * bw - 4.0;
     // The knob is laid out, not placed: centred in the track's height, at one end or the other.
-    let mut track = p.corner(row().key("slide-track").size(W, H).px(bw + 2.0).center_y(), r).fill(if on { s.ink } else { s.bg_control }).border(bw, s.ink);
+    let mut track = p.corner(row().key("slide-track").size(W, H).px(bw + 2.0).center_y(), r).fill(if on { signal } else { s.bg_control }).border(bw, signal);
+    if gel {
+        let base = if on { signal } else { s.bg_control };
+        track = track.gradient(crate::color::mix_srgb(base, rune::Color::WHITE, 0.45), base);
+    }
     if s.surface_style == crate::theme::SurfaceStyle::HardOffset {
         track = track.box_shadow(rune::Shadow { x: 2.0, y: 2.0, blur: 0.0, color: s.shadow_color, ..rune::Shadow::default() });
     }
     let track = if on { track.justify_end() } else { track };
     let thumb = p.corner(el().key("slide-knob").size(knob, knob), (r - 1.0).max(0.0)).fill(if on { s.bg_control } else { s.ink });
-    switch_root(p, track.child(thumb))
+    let thumb = if gel {
+        thumb.radius(knob / 2.0)
+            .gradient(rune::Color::WHITE, crate::color::srgb(0xbadcf4))
+            .border(0.5, crate::color::srgb(0x24577c).alpha(0.65))
+            .box_shadow(rune::Shadow { y: 1.0, blur: 2.0, color: rune::Color::BLACK.alpha(0.48), ..rune::Shadow::default() })
+    } else { thumb };
+    let tick = on.then(|| icon(&crate::icons::CHECK, 11.0).absolute(4.0, 3.5).color(s.accent_on).a11y_hidden());
+    switch_root(p, track.children(tick).child(thumb))
 }
 
 /// `[x]` or `[ ]`, as a plain-text document writes a choice.

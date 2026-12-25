@@ -97,7 +97,7 @@ impl<S: 'static> TextField<S> {
             row().key(format!("{}-box", self.key)).w_full().h(34.0).px(10.0).gap(8.0).center_y(),
             p,
             p.m.radii.md,
-            false,
+            self.value.focused,
         );
         if let Some(glyph) = self.icon {
             field = field.child(icon(glyph, 14.0).color(p.muted()).a11y_hidden());
@@ -109,10 +109,7 @@ impl<S: 'static> TextField<S> {
             wrap = wrap.child(text(p.format_label(&lbl)).font(p.label()).color(p.muted()));
         }
         wrap = wrap.child(field);
-        if let Some(err) = self.error {
-            wrap = wrap.child(field_error(p, format!("{}-err", self.key), Some(err.as_str())));
-        }
-        wrap
+        wrap.child(field_error(p, format!("{}-err", self.key), self.error.as_deref()))
     }
 }
 
@@ -239,7 +236,7 @@ impl<S: 'static> Composer<S> {
             .py(10.0)
             .on_edit(move |s: &mut S| &mut access_edit(s).body)
             .on_input_key(move |s: &mut S, ev, tx| {
-                if ev.mods.cmd && ev.key == Key::Enter {
+                if (ev.mods.cmd || ev.mods.ctrl) && ev.key == Key::Enter {
                     if let Some(ref cb) = on_submit_key {
                         cb(s, tx);
                     }

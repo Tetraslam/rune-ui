@@ -258,7 +258,7 @@ impl SettingsShell {
             .center_y()
             .scroll_x()
             .scroll_x_wheel(true)
-            .scroll_edge_fade(NAV_FADE)
+            .scroll_edge_fade(if crate::surface::edge_fade(p) == ScrollFade::strength(0.0) { 0.0 } else { NAV_FADE })
             .scroll_margin(NAV_FADE)
             .focus_group()
             .focus_follows()

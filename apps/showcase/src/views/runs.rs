@@ -75,7 +75,7 @@ fn insets(p: Paint) -> (f32, f32) {
 
 fn head(s: &App, p: Paint) -> El {
     let (mx, lead) = insets(p);
-    let label = |copy: &str| text(p.format_label(copy)).font(p.meta()).color(p.faint()).truncate();
+    let label = |copy: &str| text(p.format_label(copy)).font(p.tabular(p.label())).color(p.label_ink()).truncate();
     let mut head = row()
         .key("runs-head")
         .w_full()
@@ -111,7 +111,7 @@ fn table(s: &App, p: Paint) -> El {
         .child(toolbar(s, p))
         .child(p.divider())
         .child(head(s, p))
-        .child(surface::well(rows.key("runs-scroll").scroll(ScrollSpec::default()), p).grow(1.0).min_h(0.0))
+        .child(surface::well(rows.key("runs-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
 }
 
 fn run_row(s: &App, p: Paint, index: usize) -> El {
@@ -123,22 +123,26 @@ fn run_row(s: &App, p: Paint, index: usize) -> El {
     let ink = if on { on_ink } else { p.text() };
     let muted = if on { on_muted } else { p.muted() };
     let faint = if on { on_muted } else { p.faint() };
+    let prose = if p.theme == rune_ui::DirectionTheme::EvangelionNerv { ink } else { muted };
     let (mx, lead) = insets(p);
     let figure = p.tabular(p.row_title());
 
     // The one mark in the table: a run that is training right now.
     let live = matches!(outcome, Outcome::Running { .. });
     let mark = if live {
-        ornament::marker(p, if knocked { on_ink } else { p.spec.accent }, true).w(18.0)
+        ornament::marker(p, if knocked { on_ink } else { p.success() }, true).w(18.0)
     } else {
         row().key("marker").w(18.0).h(16.0).a11y_hidden()
     };
 
     let figures = match outcome {
-        Outcome::Running { step } => row().w(COL_FIG + COL_DELTA).justify_end().child(
-            // Not a measurement: where the run has got to, said as that.
-            text(format!("at {:.0}%", 100.0 * step as f32 / run.steps as f32)).font(p.row_title()).color(muted).nowrap(),
-        ),
+        Outcome::Running { step } => {
+            let progress = step as f32 / run.steps.max(1) as f32;
+            let signal = if knocked { on_ink } else { p.success() };
+            row().w(COL_FIG + COL_DELTA).justify_end().center_y().gap(6.0)
+                .child(el().w(42.0).h(3.0).fill(signal.alpha(0.18)).child(el().w(42.0 * progress).h_full().fill(signal)))
+                .child(text(format!("{:.0}%", 100.0 * progress)).font(figure).color(signal).nowrap())
+        }
         Outcome::Diverged { .. } => row()
             .w(COL_FIG + COL_DELTA)
             .justify_end()
@@ -187,7 +191,7 @@ fn run_row(s: &App, p: Paint, index: usize) -> El {
         .on_press(move |s: &mut App| s.run = index)
         .child(mark)
         .child(row().w(COL_RUN).pr(12.0).child(text(run.id).font(name_font).color(ink).truncate()))
-        .child(row().grow(1.0).shrink().min_w(0.0).pr(12.0).child(text(run.change).font(p.row_title()).color(muted).truncate()))
+        .child(row().grow(1.0).shrink().min_w(0.0).pr(12.0).child(text(run.change).font(p.row_title()).color(prose).truncate().help(run.change)))
         .child(figures)
         .child(row().w(COL_CURVE + CURVE_GAP).justify_end().child(curve));
     if !s.report.open {
@@ -274,7 +278,23 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
                 )
                 .child(action),
         )
-        .child(if p.spec.idiom.catalogue {
+        .child(if p.theme == rune_ui::DirectionTheme::EvangelionNerv {
+            let (at, step) = match outcome {
+                Outcome::Running { step } => (0, step),
+                Outcome::Finished => (1, run.steps),
+                Outcome::Diverged { step } => (2, step),
+            };
+            let status = rune_ui::SharedEdgeStrip {
+                key: "run-status", labels: &["Training", "Finished", "Diverged"], active: Some(at),
+            };
+            let counter = rune_ui::SevenSeg { value: &step.to_string(), height: 28.0 }.build(p);
+            col().key("run-state").gap(10.0).w_full()
+                .child(status.readout(p))
+                .child(row().w_full().center_y().gap(10.0)
+                    .child(text(format!("Started {} · {}", run.started, run.wall)).font(p.description()).color(p.muted()).wrap().grow(1.0).min_w(0.0))
+                    .child(text("STEP").font(p.label()).color(p.accent()))
+                    .child(counter))
+        } else if p.spec.idiom.catalogue {
             ornament::register(p, "run-state", &[("Started", run.started.to_owned()), ("Steps", thousands(run.steps)), ("Duration", run.wall.to_owned()), ("Against", BASELINE.to_owned())])
         } else {
             text(format!("Started {}. {state}.", run.started)).key("run-state").font(p.description()).color(p.muted()).wrap().w_full()
@@ -329,6 +349,13 @@ fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
             },
         ],
     };
+    if p.spec.idiom.chart == rune_ui::theme::ChartStyle::Cells {
+        return row().key("figures").w_full().mt(18.0).border(1.0, p.spec.border_strong)
+            .children(cells.into_iter().enumerate().map(|(i, cell)| {
+                cell.w(0.0).px(10.0).py(12.0).fill(p.spec.bg_card)
+                    .border_sides([0.0, 0.0, 0.0, if i > 0 { 1.0 } else { 0.0 }], p.spec.border_strong)
+            }));
+    }
     if surface::blocks(p) {
         // Three blocks of unequal span: the finding takes the room, the two that support it share the rest.
         let [lead, a, b] = cells;

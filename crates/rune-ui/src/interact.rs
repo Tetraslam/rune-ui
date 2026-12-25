@@ -107,11 +107,7 @@ pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
     let row = p.corner(row, radius).hover_motion(arrive, leave);
     match s.idiom.selection {
         // Selection is a wash of the accent; hover is the paper going a shade toward the ink.
-        // (A hairline ring, so it is a boundary and not a second, paler selection.)
-        Selection::Wash => row.child(lit(
-            p.corner(under("hover-ring"), radius).fill(s.ink.alpha(if p.dark() { 0.03 } else { 0.015 })).border(1.0, s.ink.alpha(if p.dark() { 0.22 } else { 0.16 })),
-            1.0,
-        )),
+        Selection::Wash => row.child(lit(p.corner(under("hover-wash"), radius).fill(tint), 1.0)),
         // Selection reverses the row; hover only points at it from the margin.
         // (With the faintest tint behind it, so the row is found on pale grounds too.)
         Selection::Invert => row
@@ -122,7 +118,7 @@ pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
         // Selection is the key line; hover is a flat tint inside where the line would be.
         Selection::Outline => {
             let inset = s.border_width.max(1.0) + 1.0;
-            row.child(lit(p.corner(el().key("hover-tint").pin(Some(inset), Some(inset), Some(inset), Some(inset)).a11y_hidden(), (radius - inset).max(0.0)).fill(tint), 1.6))
+            row.child(lit(p.corner(el().key("hover-tint").pin(Some(inset), Some(inset), Some(inset), Some(inset)).a11y_hidden(), (radius - inset).max(0.0)).fill(s.accent.alpha(0.10)), 1.0))
         }
         // The slab's own backing, come forward on its lean before the slab does.
         // (As an outline, so it shows on the red rail and the white page alike and never covers copy.)

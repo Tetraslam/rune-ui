@@ -105,7 +105,7 @@ impl Callout {
             .children(self.description.map(|copy| {
                 text(copy).key("description").font(description_style).color(p.muted()).wrap().w_full()
             }));
-        use crate::theme::{DirectionTheme, SurfaceStyle};
+        use crate::theme::SurfaceStyle;
         let signal = p.state(self.tone).map_or(p.spec.border_strong, |state| state.icon);
         let base = row()
             .key(self.key)
@@ -118,7 +118,6 @@ impl Callout {
             // Icon to copy as in a settings row, so the title lands on the rows' title rail.
             .gap(m.icon_lead - m.icon);
         let style = p.spec.surface_style;
-        let urgent = matches!(self.tone, Tone::Danger | Tone::Warning);
         let note = match style {
             // Hard-edged directions cut a note from the same stock as a card: their own line,
             // their own lift, the tone as a wash.
@@ -126,19 +125,8 @@ impl Callout {
                 surface::apply_fill(base, p, SurfaceLevel::Card, m.radii.lg, rune_kit::over(fill, p.spec.bg_card))
             }
             SurfaceStyle::TechnicalHairline => {
-                // A ruled note with its tone on the leading edge. On an operations screen an
-                // urgent one earns a warning band there, and only there.
-                let band = if p.theme == DirectionTheme::EvangelionNerv && urgent {
-                    el().key("band").absolute(0.0, 0.0).w(10.0).h_full().inert().a11y_hidden().children(
-                        crate::material::overlay(
-                            crate::material::Print::new(crate::material::Texture::Hazard, signal, 1.0),
-                            p.hair,
-                            0.0,
-                        ),
-                    )
-                } else {
-                    el().key("band").absolute(0.0, 0.0).w(3.0).h_full().fill(signal).inert().a11y_hidden()
-                };
+                // A local note never escalates into an intervention band.
+                let band = el().key("band").absolute(0.0, 0.0).w(3.0).h_full().fill(signal).inert().a11y_hidden();
                 p.corner(base, m.radii.lg).fill(fill).border(p.spec.border_width.max(surface::RIM), top).child(band)
             }
             _ => base

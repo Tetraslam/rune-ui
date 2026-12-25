@@ -229,7 +229,7 @@ pub fn block(el: El, p: Paint, seed: usize) -> El {
 /// letters. Only a page inside a sunken well is clipped hard: there the well's own edge is the
 /// boundary, as in the list boxes of the systems that have them.
 pub fn edge_fade(p: Paint) -> rune::ScrollFade {
-    if p.spec.bg_well.is_some() {
+    if p.spec.bg_well.is_some() || matches!(p.spec.surface_style, SurfaceStyle::PixelStep | SurfaceStyle::BevelClassic) {
         return rune::ScrollFade::strength(0.0);
     }
     let line = p.reading().line_height;
@@ -280,7 +280,10 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
             el = bevel(el, p, level != SurfaceLevel::Card);
         }
         SurfaceStyle::AquaGloss => {
-            let sheen = Color::WHITE.alpha(if p.dark() { 0.14 } else { 0.55 });
+            if matches!(level, SurfaceLevel::Card | SurfaceLevel::Panel) {
+                el = el.gradient(fill.alpha(0.93), mix_srgb(fill, p.spec.accent, 0.08).alpha(0.81));
+            }
+            let sheen = Color::WHITE.alpha(if p.dark() { 0.24 } else { 0.82 });
             el = el.box_shadow(Shadow {
                 y: 1.5,
                 blur: 3.0,
