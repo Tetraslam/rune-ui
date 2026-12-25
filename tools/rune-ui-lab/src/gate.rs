@@ -164,6 +164,7 @@ fn cell(c: Case, appearance: Appearance) -> Result<usize> {
         r.dt = if tick == 0 { 0. } else { dt };
         let mut actions = c.actions(tick, 120).peekable();
         if actions.peek().is_some() {
+            let archiving = matches!(actions.peek(), Some(Action::Char("e")));
             let navigating = matches!(
                 actions.peek(),
                 Some(Action::Next | Action::Tap("tab-notices" | "tab-people") | Action::Char("e"))
@@ -179,12 +180,14 @@ fn cell(c: Case, appearance: Appearance) -> Result<usize> {
                 for (kind, element) in before.replacements(after) {
                     swaps.insert((tick, kind, element));
                 }
-                if r.rt.state.theme.spec(appearance.dark).motion == rune_ui::MotionProfile::Instant
+                if archiving
+                    && r.rt.state.theme.spec(appearance.dark).motion == rune_ui::MotionProfile::Instant
                     && before.split == after.split
                     && let Some((old, _)) = before.thread
                     && after.thread.is_some_and(|(new, _)| new != old)
                 {
                     let root = format!("tracks-{}", before.split);
+                    swaps.insert((tick, "jump", format!("mail-scroll/{root}")));
                     swaps.insert((tick, "pop-out", format!("{root}/row-{old}")));
                     for e in r.rt.elements() {
                         if let Some(k) = e.key.as_deref()
