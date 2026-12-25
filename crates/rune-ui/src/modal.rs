@@ -537,6 +537,31 @@ impl ModalSheet {
         self
     }
 
+    /// Route native dismissals through this view's shared layer host.
+    pub fn mount_in(
+        self,
+        p: Paint,
+        layer: &mut Vec<El>,
+        host: &crate::layers::LayerHost,
+        parent: Option<crate::layers::LayerId>,
+    ) -> Option<crate::layers::LayerId> {
+        use crate::layers::*;
+        let scope = if self.bounds == ScrimBounds::ContentInset && !p.layout.compact_nav {
+            ModalScope::ContentInset
+        } else {
+            ModalScope::Window
+        };
+        let mut entry = Layer::new(format!("{}-layer", self.key), LayerKind::Modal { scope });
+        if let Some(key) = &self.focus_return {
+            entry.focus_return = FocusReturn::Key(key.clone());
+        }
+        let mut mounted = vec![];
+        self.mount(p, &mut mounted);
+        let id = host.bind(parent, entry, mounted.last_mut()?)?;
+        layer.extend(mounted);
+        Some(id)
+    }
+
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
         let m = p.m;
         let outside = self.click_outside && self.panel.role_name() != "alertdialog";

@@ -6,41 +6,137 @@ pub use rune_kit::{Cell, SortDir, TableColumn, TableState};
 use rune_kit::{Table, TableStyle};
 use std::borrow::Cow;
 
-pub struct DataTable<S>(Table<S>);
+use std::rc::Rc;
+type RowSelected<S> = Rc<dyn Fn(&S, usize) -> bool>;
+type HeaderKey = (crate::DirectionTheme, Density, bool, String);
+thread_local! {
+    static WIDTHS: std::cell::RefCell<std::collections::HashMap<HeaderKey, f32>> = std::cell::RefCell::default();
+}
+fn header_width(p: Paint, label: &str) -> f32 {
+    WIDTHS.with_borrow_mut(|cache| {
+        let key = (p.theme, p.density, p.dark(), label.to_owned());
+        if let Some(w) = cache.get(&key) {
+            return *w;
+        }
+        let w = rune::text::measure(label, &[], p.label(), None).0.ceil();
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(key, w);
+        w
+    })
+}
+#[derive(Clone, Copy)]
+pub struct ColumnOptions {
+    pub sortable: bool,
+    pub resizable: bool,
+    pub numeric: bool,
+}
+pub struct DataTable<S> {
+    table: Table<S>,
+    selected: RowSelected<S>,
+    len: Rc<dyn Fn(&S) -> usize>,
+    empty: Option<El>,
+    loading: Option<El>,
+}
 impl<S: 'static> DataTable<S> {
     pub fn state(key: impl Into<String>) -> TableState {
         TableState::new().key(key).multi_select(true)
     }
-    pub fn new(
-        get: fn(&S) -> &TableState,
-        edit: fn(&mut S) -> &mut TableState,
+    pub fn from_lens(
+        lens: crate::Lens<S, TableState>,
         len: impl Fn(&S) -> usize + 'static,
         id: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
     ) -> Self {
-        Self(
-            Table::new(get, edit, len, id)
-                .scroll_wide(true)
-                .keyboard_resize(true)
-                .cursor_outline(true),
-        )
+        Self::new(lens.get, lens.get_mut, len, id)
+    }
+    pub fn new(
+        get: impl Fn(&S) -> &TableState + 'static,
+        edit: impl Fn(&mut S) -> &mut TableState + 'static,
+        len: impl Fn(&S) -> usize + 'static,
+        id: impl for<'a> Fn(&'a S, usize) -> Cow<'a, str> + 'static,
+    ) -> Self {
+        let len = Rc::new(len);
+        let count = len.clone();
+        let get = Rc::new(get);
+        let state = get.clone();
+        let id = Rc::new(id);
+        let row = id.clone();
+        Self {
+            table: Table::new(
+                move |s| state(s),
+                edit,
+                move |s| count(s),
+                move |s, i| row(s, i),
+            )
+            .scroll_wide(true)
+            .keyboard_resize(true)
+            .cursor_outline(true),
+            selected: Rc::new(move |s, i| get(s).is_selected(&id(s, i))),
+            len,
+            empty: None,
+            loading: None,
+        }
     }
     /// Include the sort arrow and divider hit area even after a manual resize. Overfull
     /// layouts scroll horizontally instead of borrowing space from the next header.
-    pub fn column(mut self, p: Paint, id: &str, title: &str, width: f32, numeric: bool) -> Self {
+    pub fn column(self, p: Paint, id: &str, title: &str, width: f32, numeric: bool) -> Self {
+        self.column_with(
+            p,
+            id,
+            title,
+            width,
+            ColumnOptions {
+                sortable: true,
+                resizable: true,
+                numeric,
+            },
+        )
+    }
+    pub fn empty(mut self, slot: El) -> Self {
+        self.empty = Some(slot);
+        self
+    }
+    pub fn loading(mut self, slot: El) -> Self {
+        self.loading = Some(slot);
+        self
+    }
+    pub fn column_with(
+        mut self,
+        p: Paint,
+        id: &str,
+        title: &str,
+        width: f32,
+        options: ColumnOptions,
+    ) -> Self {
         let label = p.format_label(title);
-        let min = rune::text::measure(&label, &[], p.label(), None).0.ceil() + 48.;
-        let col = TableColumn::new(id, label)
+        let min = if label.is_empty() {
+            1.
+        } else {
+            header_width(p, &label) + if options.sortable { 52. } else { 32. }
+        };
+        let mut col = TableColumn::new(id, label)
             .min(min)
             .width(width.max(min))
-            .sortable()
-            .resizable(true)
-            .align(if numeric { Align::End } else { Align::Start });
-        self.0 = self.0.column(col);
+            .resizable(options.resizable)
+            .align(if options.numeric {
+                Align::End
+            } else {
+                Align::Start
+            });
+        if options.sortable {
+            col = col.sortable();
+        }
+        if !options.resizable {
+            col = col.max(width.max(min));
+        }
+        self.table = self.table.column(col);
         self
     }
     /// Extend with the native row, cell, open, sort and reorder handlers before building.
-    pub fn configure(self, f: impl FnOnce(Table<S>) -> Table<S>) -> Self {
-        Self(f(self.0))
+    pub fn configure(mut self, f: impl FnOnce(Table<S>) -> Table<S>) -> Self {
+        self.table = f(self.table);
+        self
     }
     /// Bound the virtual viewport: use `.h(height)` or, in a bounded column,
     /// `.grow(1.).min_h(0.)`. Virtual rows don't contribute an intrinsic height.
@@ -51,11 +147,22 @@ impl<S: 'static> DataTable<S> {
         cell: impl Fn(&S, usize, &str) -> Cell + 'static,
         sort: impl Fn(&mut S, &str, SortDir, &mut Tx) + 'static,
     ) -> El {
-        let compact = p.density == Density::Compact;
+        if let Some(slot) = self
+            .loading
+            .or_else(|| if (self.len)(s) == 0 { self.empty } else { None })
+        {
+            return crate::surface::well(slot, p);
+        }
+        let (row_height, header_height, cell_pad) = match p.density {
+            Density::Compact => (26., 30., 10.),
+            Density::Standard => (34., 36., 13.),
+            Density::Roomy => (42., 44., 16.),
+        };
+        let (selected, ink) = crate::tree::selection(p);
         let style = TableStyle {
-            row_height: if compact { 26. } else { 34. },
-            header_height: if compact { 30. } else { 36. },
-            cell_pad: if compact { 7. } else { 10. },
+            row_height,
+            header_height,
+            cell_pad,
             font: p.row_title(),
             mono: p.tabular(p.row_title()),
             header_font: p.label(),
@@ -63,15 +170,24 @@ impl<S: 'static> DataTable<S> {
             muted: p.muted(),
             header_text: p.label_ink(),
             rule: p.spec.border,
-            selected: p.spec.accent.alpha(if p.dark() { 0.17 } else { 0.09 }),
+            selected,
             ..TableStyle::from_kit(p.k)
         };
-        self.0
-            .cell(cell)
+        let table = self
+            .table
+            .cell(move |s, i, key| {
+                let c = cell(s, i, key);
+                if (self.selected)(s, i) {
+                    c.color(ink)
+                } else {
+                    c
+                }
+            })
             .on_sort(sort)
             .style(style)
             .scroll_fade(crate::surface::edge_fade(p))
-            .build(s, p.k)
+            .build(s, p.k);
+        crate::surface::well(table, p)
     }
 }
 
@@ -82,13 +198,23 @@ pub fn status(p: Paint, label: &str, tone: Tone) -> Cell {
     Cell::el(crate::Badge::new(label).tone(tone).build(p)).label(label)
 }
 pub fn trend(p: Paint, label: &str, values: &[f32], range: (f32, f32), width: f32) -> Cell {
+    trend_tone(p, label, values, range, width, Tone::Accent)
+}
+pub fn trend_tone(
+    p: Paint,
+    label: &str,
+    values: &[f32],
+    range: (f32, f32),
+    width: f32,
+    tone: Tone,
+) -> Cell {
     Cell::el(crate::sparkline(
         p,
         values,
         values.len(),
         range,
         (width.max(12.), 16.),
-        p.accent(),
+        p.tone(tone),
     ))
     .label(label)
 }
@@ -127,6 +253,47 @@ mod tests {
             )
             .h(240.),
         )
+    }
+    #[test]
+    fn cached_headers_and_empty_slots() {
+        WIDTHS.with_borrow_mut(|c| c.clear());
+        let p = Paint::new(false, Density::Roomy, 1.);
+        for _ in 0..100 {
+            assert!(header_width(p, "Latency") > 0.);
+        }
+        assert_eq!(WIDTHS.with_borrow(|c| c.len()), 1);
+        let state = Host {
+            table: DataTable::<Host>::state("grid"),
+            ids: vec![],
+            painted: Default::default(),
+        };
+        let build = || {
+            DataTable::from_lens(
+                crate::lens!(Host=>table),
+                |s| s.ids.len(),
+                |s, i| s.ids[i].as_str().into(),
+            )
+            .column_with(
+                p,
+                "action",
+                "",
+                28.,
+                ColumnOptions {
+                    sortable: false,
+                    resizable: false,
+                    numeric: false,
+                },
+            )
+            .empty(col().key("empty"))
+        };
+        let render = |table: DataTable<Host>| {
+            table.build(p, &state, |_, _, _| panic!("empty"), |_, _, _, _| {})
+        };
+        assert_eq!(render(build()).key_ref(), Some("empty"));
+        assert_eq!(
+            render(build().loading(col().key("loading"))).key_ref(),
+            Some("loading")
+        );
     }
     #[test]
     fn wide_header_virtual_body_and_stable_selection() {

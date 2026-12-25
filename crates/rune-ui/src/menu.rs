@@ -162,6 +162,24 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
         if open { button.controls(self.menu_key()) } else { button }
     }
 
+    /// Route native dismissals through this view's shared layer host.
+    pub fn mount_in(
+        self,
+        p: Paint,
+        trigger: &str,
+        layer: &mut Vec<El>,
+        host: &crate::layers::LayerHost,
+        parent: Option<crate::layers::LayerId>,
+    ) -> Option<crate::layers::LayerId> {
+        if !self.state.is_open() {
+            return None;
+        }
+        let mut body = self.surface(p, trigger);
+        let id = host.popup(parent, self.menu_key(), trigger.into(), &mut body)?;
+        layer.push(body);
+        Some(id)
+    }
+
     /// Pushes the open menu onto `layer`, anchored to the element keyed `trigger_key`. A closed
     /// menu pushes nothing.
     pub fn mount(self, p: Paint, trigger_key: &str, layer: &mut Vec<El>) {

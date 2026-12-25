@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use rune::{Cursor, Drag, El, Phase, Tx, col, el, row};
 
+use crate::physics::{Detent, DragDeadband, DragOutcome, Hitstop, Input};
 use crate::theme::{Paint, SurfaceStyle};
-use crate::physics::{Detent, DragDeadband, DragOutcome, Input};
 
 /// How wide the seam's hit area is. It lies over the seam and takes no room of its own.
 pub const HIT_W: f32 = 9.0;
@@ -53,9 +53,16 @@ impl Seam {
 pub fn rule_weight(p: Paint) -> f32 {
     let line = matches!(
         p.spec.surface_style,
-        SurfaceStyle::TechnicalHairline | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline
+        SurfaceStyle::TechnicalHairline
+            | SurfaceStyle::HardOffset
+            | SurfaceStyle::PixelStep
+            | SurfaceStyle::PrintOutline
     );
-    if line { p.spec.border_width.max(1.0) } else { p.hair.max(0.5) }
+    if line {
+        p.spec.border_width.max(1.0)
+    } else {
+        p.hair.max(0.5)
+    }
 }
 
 /// Host-owned split pane state: secondary pane width, bounds, and visibility.
@@ -67,14 +74,27 @@ pub struct SplitState {
     pub open: bool,
     drag_start: Option<DragDeadband>,
     reset_width: f32,
+    stop: Hitstop,
 }
 
 impl SplitState {
     pub fn new(width: f32, min: f32, max: f32) -> Self {
         let lo = min.min(max).max(160.0);
         let hi = max.max(lo);
-        let width = if width.is_finite() { width.clamp(lo, hi) } else { lo };
-        Self { width, min: lo, max: hi, open: true, drag_start: None, reset_width: width }
+        let width = if width.is_finite() {
+            width.clamp(lo, hi)
+        } else {
+            lo
+        };
+        Self {
+            width,
+            min: lo,
+            max: hi,
+            open: true,
+            drag_start: None,
+            reset_width: width,
+            stop: Hitstop::default(),
+        }
     }
 
     pub fn set_width(&mut self, width: f32) {
@@ -94,22 +114,36 @@ impl SplitState {
     /// Updates width while dragging a divider on the leading edge of a right-hand detail pane
     /// (dragging left widens the detail pane, dragging right narrows it).
     pub fn drag_right_pane(&mut self, drag: &Drag) {
+        self.drag_at(drag, drag.press_mods, drag.time, false);
+    }
+    fn drag_at(&mut self, drag: &Drag, mods: rune::Mods, now: f64, reduced: bool) {
         match drag.phase {
             Phase::Down => {
-                let input = if drag.touch { Input::Touch } else { Input::Mouse };
+                self.stop = Hitstop::default();
+                let input = Input::from_drag(drag);
                 self.drag_start = Some(DragDeadband::start(self.width, input));
             }
             Phase::Move => {
-                let home = Detent { value: self.reset_width, capture_pt: 2.0, label: "Default" };
+                let home = Detent {
+                    value: self.reset_width,
+                    capture_pt: 6.0,
+                    label: "Default",
+                };
                 if let Some(gesture) = &mut self.drag_start
-                    && let Some(DragOutcome::Drag(width)) = gesture.update(-drag.dx, drag.press_mods.shift, &[home], drag.press_mods.alt) {
-                    self.set_width(width);
+                    && let Some(DragOutcome::Drag(_)) =
+                        gesture.update(-drag.dx, mods.shift, &[], true)
+                {
+                    let width = gesture.handle_value();
+                    let snap = self.stop.evaluate(width, &[home], mods.alt, now, reduced);
+                    self.set_width(snap.value);
                 }
             }
             Phase::Up => {
                 let reset = (drag.clicks == 2).then_some(self.reset_width);
                 if let Some(gesture) = self.drag_start.take()
-                    && let DragOutcome::Rollback(width) | DragOutcome::Reset(width) = gesture.finish(drag.cancelled(), reset) {
+                    && let DragOutcome::Rollback(width) | DragOutcome::Reset(width) =
+                        gesture.finish(drag.cancelled(), reset)
+                {
                     self.set_width(width);
                 }
             }
@@ -117,6 +151,14 @@ impl SplitState {
     }
 }
 
+impl crate::Tickable for SplitState {
+    fn advance(&mut self, now: f64) -> bool {
+        self.stop.advance(now)
+    }
+    fn deadline(&self) -> Option<f64> {
+        self.stop.deadline()
+    }
+}
 type Access<S> = Rc<dyn Fn(&mut S) -> &mut SplitState>;
 
 /// A two-pane horizontal split: a flexible primary pane on the left, a draggable theme-styled
@@ -154,8 +196,15 @@ impl SplitPane {
                 .center()
                 .a11y_hidden()
                 .child(
-                    p.corner(el().w(GRIP_W).h(GRIP_H), GRIP_W / 2.0)
-                        .fill(if dragging { p.spec.accent } else { p.spec.border_strong }),
+                    p.corner(
+                        el().w(GRIP_W).h(GRIP_H + 10. * state.stop.pulse),
+                        GRIP_W / 2.0,
+                    )
+                    .fill(if dragging {
+                        p.spec.accent
+                    } else {
+                        p.spec.border_strong
+                    }),
                 )
                 .group_opacity(if dragging { 1.0 } else { 0.0 }, 1.0);
             let (enter, exit) = crate::interact::hover_curves(p);
@@ -170,7 +219,10 @@ impl SplitPane {
                 .hover_motion(enter, exit)
                 .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
                     tx.instant();
-                    access(s).drag_right_pane(d);
+                    access(s).drag_at(d, tx.mods(), tx.clock(), p.reduced_motion);
+                    if access(s).stop.pulse > 0. {
+                        tx.drag_repeat_next_frame();
+                    }
                 })
                 .child(grip)
         });
@@ -197,7 +249,8 @@ impl SplitPane {
         let tile = |pane: El| {
             if tiled {
                 let r = p.m.radii.xl;
-                crate::surface::apply(pane, p, crate::surface::SurfaceLevel::Card, r).clip_rounded(p.round(r))
+                crate::surface::apply(pane, p, crate::surface::SurfaceLevel::Card, r)
+                    .clip_rounded(p.round(r))
             } else {
                 pane
             }
@@ -206,7 +259,15 @@ impl SplitPane {
         // In a narrow window the detail pane gives way first, down to its own minimum; only
         // then does the primary pane go below the width a list can be read at.
         let primary_min = if show_detail { PRIMARY_MIN } else { 0.0 };
-        let primary = tile(col().key("split-primary").grow(1.0).shrink().min_w(primary_min).h_full().child(self.primary));
+        let primary = tile(
+            col()
+                .key("split-primary")
+                .grow(1.0)
+                .shrink()
+                .min_w(primary_min)
+                .h_full()
+                .child(self.primary),
+        );
         let mut root = row().key(self.key).w_full().h_full().min_w(0.0).min_h(0.0);
         // Wells stand half a gutter in from their pane; the split adds the other half outside,
         // so the outer margin and the gap between two wells are the same.
@@ -231,7 +292,11 @@ impl SplitPane {
                     .key("split-rule")
                     .w(w)
                     .h_full()
-                    .fill(if self.state.is_dragging() { p.spec.accent } else { p.spec.border })
+                    .fill(if self.state.is_dragging() {
+                        p.spec.accent
+                    } else {
+                        p.spec.border
+                    })
                     .a11y_hidden(),
                 Seam::Gutter(w) => el().key("split-gutter").w(w).h_full().a11y_hidden(),
             });
@@ -247,12 +312,26 @@ impl SplitPane {
                 let r = p.m.radii.xl;
                 // The tile clips its content, not itself: the divider hangs outside it.
                 detail = crate::surface::apply(
-                    col().key("split-detail").w(self.state.width).shrink_by(1000.0).min_w(self.state.min).h_full().min_h(0.0),
+                    col()
+                        .key("split-detail")
+                        .w(self.state.width)
+                        .shrink_by(1000.0)
+                        .min_w(self.state.min)
+                        .h_full()
+                        .min_h(0.0),
                     p,
                     crate::surface::SurfaceLevel::Card,
                     r,
                 )
-                .child(col().key("split-detail-clip").w_full().h_full().min_h(0.0).clip_rounded(p.round(r)).child(detail.key("split-detail-body").w_full()));
+                .child(
+                    col()
+                        .key("split-detail-clip")
+                        .w_full()
+                        .h_full()
+                        .min_h(0.0)
+                        .clip_rounded(p.round(r))
+                        .child(detail.key("split-detail-body").w_full()),
+                );
             }
             if let Some(div) = self.divider.take() {
                 detail = detail.child(div(p));
@@ -288,7 +367,11 @@ mod tests {
             split: SplitState,
         }
         let s = SplitState::new(380.0, 260.0, 540.0);
-        for theme in [DirectionTheme::BraunFunctionalism, DirectionTheme::Neobrutalism, DirectionTheme::RetroWin95] {
+        for theme in [
+            DirectionTheme::BraunFunctionalism,
+            DirectionTheme::Neobrutalism,
+            DirectionTheme::RetroWin95,
+        ] {
             let p = Paint::themed(theme, false, Density::Standard, 2.0);
             let _ = SplitPane::new("sp", el(), el(), &s, |h: &mut Host| &mut h.split).build(p);
         }

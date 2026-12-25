@@ -173,3 +173,58 @@ fn search_field_releases_focus_without_reflow() {
     rt.frame(0.02);
     assert!(!rt.state.open);
 }
+
+#[test]
+fn shared_host_routes_one_escape_and_one_outside_press() {
+    use crate::layers::{Layer, LayerHost, LayerKind};
+    for escape in [false, true] {
+        let mut rt = mount(Vec::<usize>::new(), |_, _| {
+            let host = LayerHost::default();
+            let mut root = col().size(800., 600.);
+            let mut parent = None;
+            for i in 0..3 {
+                let id = format!("popup-{i}");
+                let mut body = col().key(id.clone()).role("menu").absolute(100. * i as f32, 0.)
+                    .size(80., 100.).focusable(true)
+                    .modal_tx(true, move |log: &mut Vec<usize>, _| log.push(i));
+                parent = host.bind(parent, Layer::new(id, LayerKind::Popover { eat_outside_press: true }), &mut body);
+                assert!(parent.is_some());
+                root = root.child(body);
+            }
+            root
+        });
+        if escape {
+            rt.key(key(Key::Escape));
+        } else {
+            rt.pointer_down(700., 500.);
+            rt.pointer_up(700., 500.);
+        }
+        rt.frame(0.02);
+        assert_eq!(rt.state, if escape { vec![2] } else { vec![2, 1, 0] });
+    }
+}
+
+#[test]
+fn slider_capture_and_rating_have_one_accessible_owner_each() {
+    use crate::{Slider, Rating};
+    let mut rt = mount((0.5_f32, 1_u8), |s, _| {
+        col().size(300., 100.)
+            .child(Slider::new("gain", s.0).label("Gain").hide_label().step(0.1)
+                .on_change(|s: &mut (f32, u8), v, _| s.0 = v).build_themed(paint()))
+            .child(Rating(s.1).build(paint(), "stars", |s: &mut (f32, u8), v| s.1 = v))
+    });
+    assert_eq!(rt.elements().iter().filter(|e| e.role == "slider").count(), 2);
+    let [x,y,w,h] = rt.presented("gain").unwrap().0;
+    rt.pointer_down(x + w/2., y+h/2.);
+    rt.pointer_move(x+w-1.,y+h/2.);
+    rt.frame(0.02);
+    assert!(rt.state.0 > 0.5);
+    rt.cancel_pointer();
+    rt.frame(0.02);
+    assert_eq!(rt.state.0,0.5);
+    let [x,y,_,h]=rt.presented("stars").unwrap().0;
+    rt.pointer_down(x+84.,y+h/2.);
+    rt.pointer_up(x+84.,y+h/2.);
+    rt.frame(0.02);
+    assert_eq!(rt.state.1,4);
+}
