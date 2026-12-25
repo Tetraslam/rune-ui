@@ -275,6 +275,7 @@ impl SettingsShell {
             .children(self.nav);
         topbar = topbar.child(nav_strip);
         let bar = match style {
+            ShellStyle::FloatingPanel if p.theme == DirectionTheme::RetroClassicMac => topbar.fill(p.spec.bg_sidebar),
             ShellStyle::FloatingPanel => topbar,
             ShellStyle::FlushHairline => {
                 col().w_full().fill(style.sidebar_ground(p)).child(topbar).child(shell_style::bar_rule(p))
@@ -520,6 +521,26 @@ mod dock_tests {
     use rune::{App, AppSpec, Cx, Env};
 
     #[test]
+    fn mac_caption_centres_the_title_between_live_window_boxes() {
+        for compact in [false, true] {
+            let mut p = Paint::themed(DirectionTheme::RetroClassicMac, false, Density::Standard, 2.);
+            p.layout.compact_nav = compact;
+            let mut rt = rune::Runtime::new(p, |p, _| {
+                SettingsShell::new("Inbox", col().w_full()).header_idiomatic().fill_body(true)
+                    .action(el().size(48., 24.)).build(*p)
+            }, (960., 640.), Env::new(false, 2.));
+            rt.frame(0.);
+            assert_eq!(rt.presented("pane-header").unwrap().0, [0., 0., 960., CAPTION_H]);
+            let [x, _, w, _] = rt.presented("title-knockout").unwrap().0;
+            assert!((x + w * 0.5 - 480.).abs() < 1.);
+            for (label, left) in [("Close", 6.), ("Maximize or restore", 930.)] {
+                assert_eq!(rt.presented(label).unwrap().0, [left, 2., 24., 24.]);
+                assert!(rt.find(label).is_some());
+            }
+        }
+    }
+
+    #[test]
     fn classic_caption_spans_navigation_and_content() {
         for compact in [false, true] {
             let mut p = Paint::themed(DirectionTheme::RetroWin95, false, Density::Standard, 2.);
@@ -612,8 +633,7 @@ fn header_dressing(p: Paint) -> (Vec<El>, bool) {
                 .px(8.0)
                 .center_y()
                 .child(el().w_full().h(STRIPES_H).children(stripes));
-            let foot = el().key("header-foot").absolute(0.0, h - 1.0).w_full().h(1.0).fill(s.border_strong).a11y_hidden();
-            (vec![band, foot], false)
+            (vec![band.border_sides([0., 0., 1., 0.], s.border_strong)], false)
         }
         HeaderStyle::Masthead => {
             let dh = ornament::divider_height(p);
@@ -688,9 +708,29 @@ fn header_title(p: Paint, title: &str) -> El {
     }
 }
 
+fn mac_caption(p: Paint, title: &str, actions: Vec<El>) -> El {
+    let paper = p.spec.bg_panel;
+    let ink = p.text();
+    let control = |label: &'static str, zoom: bool, action: fn(&mut rune::Tx)| {
+        let face = el().size(13., 13.).border(1., ink).inert().a11y_hidden()
+            .children(zoom.then(|| el().absolute(0., 0.).size(8., 8.).border(1., ink)));
+        row().key(label).role("button").label(label).focusable(true).size(24., 24.)
+            .center().fill(paper).press(ink).on_press(rune::TxHandler::any(action)).child(face)
+    };
+    let rail = || row().grow(1.).w(0.).min_w(24.).center_y();
+    row().key("pane-header").window_drag().w_full().h(CAPTION_H).px(6.).center_y()
+        .fill(paper).children(header_dressing(p).0)
+        .child(rail().child(control("Close", false, rune::Tx::request_user_close)))
+        .child(header_title(p, title))
+        .child(rail().justify_end()
+            .children(actions.into_iter().map(|action| row().fill(paper).child(action)))
+            .child(control("Maximize or restore", true, rune::Tx::toggle_maximized)))
+}
+
 // Keep the caption outside the resizable workspace. Route close through the app’s veto.
 fn split_header(p: Paint, show: Option<bool>, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f32>, full: bool) -> (Option<El>, Option<El>) {
     if !shows_header(p, show) { return (None, None); }
+    if p.theme == DirectionTheme::RetroClassicMac { return (Some(mac_caption(p, title, actions)), None); }
     if p.theme != DirectionTheme::RetroWin95 { return (None, Some(header(p, title, actions, clearance, rule, full))); }
     let ink = p.text();
     let button = |label: &'static str, glyph: El, action: fn(&mut rune::Tx)| {

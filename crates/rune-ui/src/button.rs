@@ -1,5 +1,5 @@
 //! Push buttons cut from the active theme's surface physics: studio top-lit squircles,
-//! neobrutalist hard-offset blocks, Win95/Classic Mac 3D bevels, Frutiger Aero glossy pills,
+//! neobrutalist hard-offset blocks, Win95 bevels, Classic Mac default rings, Frutiger Aero glossy pills,
 //! or crisp technical/pixel controls.
 
 use rune::{Color, El, Icon, IntoPressHandler, Shadow, Tx, TxHandler, icon, row, text};
@@ -32,6 +32,10 @@ impl ButtonTone {
         let s = p.spec;
         let dark = p.dark();
         let (white, black) = (Color::WHITE, Color::BLACK);
+        if p.theme == crate::DirectionTheme::RetroClassicMac && self == Self::Primary {
+            // The ring, not a reversed face, identifies the default action.
+            return Self::Neutral.material(p);
+        }
         if s.surface_style == SurfaceStyle::AquaGloss && matches!(self, Self::Primary | Self::Neutral) {
             let fill = crate::surface::sapphire(p);
             return ButtonMaterial {
@@ -247,6 +251,19 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
         return if live { crate::interact::control(face, p, m.hover, m.pressed) } else { face };
     }
     let mut el = p.corner(el, radius).fill(m.fill);
+
+    if p.theme == crate::DirectionTheme::RetroClassicMac && tone == ButtonTone::Primary {
+        // Keep the halo outside layout, including on small controls. The paper
+        // between contours stays visible when the face reverses on press.
+        let ring = rune::el().absolute(0., 0.).w_full().h_full().radius(6.)
+            .border(1.5, p.spec.bg_panel)
+            .box_shadow(Shadow { spread: 3., color: p.text(), ..Shadow::default() })
+            .padding(1.5)
+            .child(rune::el().w_full().h_full().radius(6.).border(1., p.text()))
+            .inert().a11y_hidden();
+        let face = el.radius(6.).child(ring);
+        return if live { crate::interact::control(face, p, m.hover, m.pressed) } else { face };
+    }
 
     if solid && p.spec.idiom.header == crate::theme::HeaderStyle::Striped {
         // Classic Mac controls have their own curved contour on otherwise square windows.

@@ -15,11 +15,11 @@ fn all_27_directions_have_unique_ids_and_round_trip() {
     }
     assert_eq!(ids.len(), THEME_COUNT);
     assert_eq!(THEME_COUNT, 27);
-    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..16]);
-    assert_eq!(DirectionTheme::EXPERIMENTAL, &DirectionTheme::ALL[16..]);
+    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..17]);
+    assert_eq!(DirectionTheme::EXPERIMENTAL, &DirectionTheme::ALL[17..]);
     for (i, t) in DirectionTheme::ALL.into_iter().enumerate() {
         assert_eq!(t.index(), i);
-        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 16);
+        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 17);
     }
     assert_eq!(DirectionTheme::from_id("native-material"), Some(DirectionTheme::RawText));
 }
@@ -29,6 +29,13 @@ fn vanguard_chrome_keeps_its_material_in_both_appearances() {
     use crate::surface::SurfaceLevel;
     for dark in [false, true] {
         let paint = |theme| Paint::themed(theme, dark, Density::Standard, 1.25);
+        let mac = paint(DirectionTheme::RetroClassicMac).spec;
+        assert_eq!(mac.select_fill, color::srgb(if dark { 0xf0f4fa } else { 0 }));
+        assert_eq!(mac.select_ink, color::srgb(if dark { 0x101216 } else { 0xffffff }));
+        assert!(wcag(mac.select_ink, mac.select_fill) >= 7.);
+        for surface in [mac.bg_panel, mac.bg_window, mac.bg_card, mac.bg_sidebar] {
+            assert!(wcag(mac.ink, surface) >= 7.);
+        }
         let win = paint(DirectionTheme::RetroWin95);
         let face = color::srgb(if dark { 0x4f5864 } else { 0xc0c0c0 });
         assert_eq!(win.spec.bg_window, face);
