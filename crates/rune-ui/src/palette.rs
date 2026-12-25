@@ -43,9 +43,8 @@ const FOOT_H: f32 = 38.0;
 const HEADING_H: f32 = 28.0;
 /// Budget for complete commands, including intervening group labels.
 const ROWS_MAX_H: f32 = 410.0;
-/// A long list fades over this much at an edge while rows hide past it: under the search line
-/// once scrolled, at the foot while more wait below.
-const FADE: f32 = 24.0;
+/// Keep the edge fade inside a command's vertical whitespace at rest.
+const FADE: f32 = PAD;
 /// How far down the window the frame starts.
 const TOP: f32 = 96.0;
 /// A miniature keycap: rows and the search line, then the footer's smaller set.

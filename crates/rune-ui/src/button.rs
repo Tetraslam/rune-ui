@@ -591,7 +591,7 @@ impl Button {
         }
 
         if !self.caps.is_empty() {
-            let caps = if tone == ButtonTone::Primary || m.ink != p.text() {
+            let caps = if tone == ButtonTone::Primary || (m.fill.a == 1. && m.ink != p.text()) {
                 face_caps(p, &self.caps, m.ink)
             } else {
                 crate::surface::mini_caps(p, "shortcut", &self.caps, 18.)

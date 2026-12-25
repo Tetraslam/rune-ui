@@ -342,11 +342,13 @@ impl Segmented {
 
     pub fn build(self, p: Paint) -> El {
         let c = &p.k.c;
-        let inset_y = match p.theme {
-            crate::DirectionTheme::SwissTypographic | crate::DirectionTheme::HardwareSpecimen => 0.,
-            _ => INSET,
+        let look = SegLook::of(p);
+        let height = p.m.row_h_compact.max(26.);
+        let inset_y = if look == SegLook::Ruled {
+            0.
+        } else {
+            INSET.min((height - 26.) / 2.)
         };
-        let height = p.m.row_h_compact.max(26. + 2. * inset_y);
         let inner_h = height - 2.0 * inset_y;
         let inner_r = (p.m.radii.md - INSET).max(0.0);
         let pad = self.padding_x(p);
@@ -359,7 +361,6 @@ impl Segmented {
             Width::Fill => groove.w_full(),
             Width::Fit => groove,
         };
-        let look = SegLook::of(p);
         groove = recess(groove, p);
         if look == SegLook::Blocks {
             groove = groove.gap(6.0);

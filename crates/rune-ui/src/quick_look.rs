@@ -135,7 +135,9 @@ impl<S: 'static> QuickLook<S> {
         if size.height.into_raw().is_length() {
             let width = size.width.into_raw().resolve_to_option(None).unwrap_or(1200.);
             panel = panel.max_w((width + 48.).clamp(420., 1200.));
-            stage = stage.padding(24.);
+            // Centering supplies the side margins, which can give way first
+            // when a wide drawing already occupies the entire viewport.
+            stage = stage.py(24.);
         } else {
             panel = panel.max_w(1200.).h_full();
             stage = stage.grow(1.);
