@@ -37,6 +37,10 @@ impl ScrubNumber {
             pending: None,
         })
     }
+    /// Group captured changes as one edit, including a possible cancellation.
+    pub fn is_busy(&self) -> bool {
+        self.start.is_some() || self.editing
+    }
     pub fn value(&self) -> f64 {
         self.value
     }

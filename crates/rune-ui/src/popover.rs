@@ -76,8 +76,50 @@ impl Tooltip<'_> {
 /// Each depth owns a single sibling. Descendant entry cancels pending ancestor dismissal;
 /// crossing the gap into a child does not destroy the parent card.
 #[derive(Default, Debug)]
-pub struct HoverPath(Vec<(String, Option<f64>)>);
+pub struct HoverPath(Vec<(String, Option<f64>)>, Option<Transit>);
+
+#[derive(Debug)]
+struct Transit {
+    depth: usize,
+    previous: [f32; 2],
+    last: [f32; 2],
+    at: f64,
+}
+impl Transit {
+    // Aim at the near edge of the actual, collision-resolved card. A slow diagonal
+    // approach gets extra time, but never a permanent hold if the pointer stops.
+    fn approaching(&self, [x, y, w, h]: [f32; 4], now: f64) -> bool {
+        let [a, b] = self.previous;
+        let (target_a, target_b) = if a < x || a > x + w {
+            let edge = a.clamp(x, x + w);
+            ([edge, y - 4.], [edge, y + h + 4.])
+        } else {
+            let edge = b.clamp(y, y + h);
+            ([x - 4., edge], [x + w + 4., edge])
+        };
+        crate::physics::SafeTriangle { apex: self.previous, target_a, target_b, expires_at: self.at + 0.12 }.approaching(
+            self.last,
+            [self.last[0] - a, self.last[1] - b],
+            now,
+        )
+    }
+}
 impl HoverPath {
+    /// Open a citation from a command or restored reading position.
+    pub fn open(&mut self, depth: usize, key: &str, now: f64) {
+        self.change(depth, key, true, now);
+    }
+    /// Forward the host poll so a scheduled close invalidates the view exactly once.
+    pub fn tick(&mut self, now: f64) -> bool {
+        let Some(depth) = self.0.iter().position(|(_, at)| at.is_some_and(|t| now >= t)) else { return false };
+        self.close_from(depth);
+        true
+    }
+    pub fn peel(&mut self) -> bool {
+        let Some(depth) = self.0.len().checked_sub(1) else { return false };
+        self.close_from(depth);
+        true
+    }
     pub fn visible(&self, depth: usize, key: &str, now: f64) -> bool {
         self.0.get(depth).is_some_and(|(id, _)| id == key)
             && self.0[..=depth].iter().all(|(_, until)| until.is_none_or(|t| now < t))
@@ -130,11 +172,7 @@ impl HoverCard<'_> {
         content: impl FnOnce(&mut Vec<El>) -> El,
     ) -> El {
         let mut children = Vec::new();
-        let body = if self.path.visible(self.depth, self.key, self.now) {
-            content(&mut children)
-        } else {
-            rune::el()
-        };
+        let body = if self.path.visible(self.depth, self.key, self.now) { content(&mut children) } else { rune::el() };
         let trigger = self.build(p, trigger, body, access, layer);
         layer.extend(children);
         trigger
@@ -151,13 +189,16 @@ impl HoverCard<'_> {
         let id = self.key.to_owned();
         let d = self.depth;
         let focus = id.clone();
+        let card = id.clone();
         rune_kit::HoverCard::new(self.key)
+            .placement(if d == 0 { Placement::Bottom } else { Placement::Left })
+            .gutter(if d == 0 { 6. } else { 24. })
             .trigger(trigger)
             .child(content)
             .surface_fill(p.spec.bg_card)
             .open(self.path.visible(d, self.key, self.now))
             .on_hover_tx(move |s: &mut S, on, tx| {
-                if let Some(at) = access(s).change(d, &id, on, tx.clock()) {
+                if let Some(at) = access(s).change(d, &card, on, tx.clock()) {
                     tx.wake_at(at);
                 }
             })
@@ -168,6 +209,36 @@ impl HoverCard<'_> {
             })
             .on_escape(move |s: &mut S, _| access(s).close_from(d))
             .build(p.k, layer)
+            .focusable(true)
+            .on_hover_change(move |s: &mut S, on, tx| {
+                if let Some(at) = access(s).change(d, &id, on, tx.clock()) {
+                    tx.wake_at(at);
+                    if let Some(aim) = access(s).1.take().filter(|t| t.depth == d) {
+                        let target = format!("{id}-card");
+                        tx.read_elements(move |s: &mut S, elements, tx| {
+                            if elements
+                                .iter()
+                                .any(|e| e.key.as_ref() == Some(&target) && !e.exiting && aim.approaching(e.rect, tx.clock()))
+                            {
+                                for (_, deadline) in &mut access(s).0 {
+                                    if *deadline == Some(at) {
+                                        *deadline = Some(at + 0.32);
+                                        tx.wake_at(at + 0.32);
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
+            })
+            .on_pointer_move_local(move |s: &mut S, ev, tx| {
+                let path = access(s);
+                let last = [ev.window_x, ev.window_y];
+                let at = tx.clock();
+                let previous = path.1.as_ref().filter(|t| t.depth == d && at - t.at < 0.12).map_or(last, |t| t.last);
+                path.1 = Some(Transit { depth: d, previous, last, at });
+                tx.live_only();
+            })
     }
 }
 

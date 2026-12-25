@@ -53,7 +53,7 @@ impl<S: 'static> TreeView<S> {
             p.spec.select_fill
         };
         style.row_height = if p.density == Density::Compact { 25. } else { 31. };
-        self.0.style(style).build(s, p.k)
+        self.0.style(style).build(s, p.k).h_full()
     }
 }
 #[cfg(test)]
