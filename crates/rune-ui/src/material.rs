@@ -29,6 +29,8 @@ pub enum Texture {
     Linen,
     /// An 8×8 Bayer ordered dither of a slow noise field.
     Dither,
+    /// A clockless 2.5-point ordered warp over a field’s existing fill.
+    Warp,
     /// Drafting grid: fine lines every 8 points, a heavier one every fifth.
     Grid,
     /// A dot at every 12-point intersection.
@@ -43,6 +45,8 @@ pub enum Texture {
     Checker,
     /// A 45° halftone screen.
     Halftone,
+    /// Registered spot inks on light or opaque black stock.
+    Overprint { dark: bool },
     /// 45° hatching.
     Hatch,
     /// Brushed aluminium: long horizontal streaks.
@@ -80,23 +84,24 @@ impl Texture {
             Self::Checker | Self::Pinstripe => 2.0,
             Self::Scanline | Self::Lcd => 3.0,
             Self::DotRule => 4.0,
-            Self::Halftone | Self::Hatch | Self::DashRule => 6.0,
+            Self::Halftone | Self::Overprint { .. } | Self::Hatch | Self::DashRule => 6.0,
             Self::Dots => 12.0,
             Self::Hazard => 20.0,
-            Self::Grid => 40.0,
+            Self::Grid => 200.0,
             Self::Laid => 48.0,
             Self::Linen => 64.0,
             Self::Grain | Self::Stipple => 96.0,
             Self::Scribble | Self::ScribbleAlt | Self::ScribbleV | Self::ScribbleVAlt => 192.0,
-            Self::Dither | Self::Terrazzo => 128.0,
-            Self::Rag | Self::Fiber | Self::Brushed => 160.0,
+            Self::Dither | Self::Warp | Self::Terrazzo => 128.0,
+            Self::Rag | Self::Brushed => 160.0,
+            Self::Fiber => 384.0,
             Self::Blotch | Self::Woodgrain => 256.0,
         }
     }
 
     /// Patterns made of whole device pixels, sampled without filtering.
     const fn pixel_exact(self) -> bool {
-        matches!(self, Self::Checker | Self::Pinstripe | Self::Scanline | Self::Lcd | Self::Dither)
+        matches!(self, Self::Checker | Self::Pinstripe | Self::Scanline | Self::Lcd | Self::Dither | Self::Warp)
     }
 }
 
@@ -199,14 +204,14 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
             (0.55 * fine + 0.45 * soft).powf(1.6)
         }
         Texture::Fiber => {
-            let tooth = 0.42 * hash2(px, py).powf(2.0);
-            // Fibres: hair-thin ridges where a slow field crosses its midline, let through only
-            // in short stretches so they read as strands, never as stains.
-            let a = fbm(x, y, tile, 6, 11);
-            let b = fbm(x + 40.0, y * 1.5, tile, 14, 17);
-            let ridge = 1.0 - ((a - 0.5).abs() * 90.0).min(1.0);
-            let gate = edge(b - 0.60, 0.05);
-            (tooth + ridge * gate * 0.75).min(1.0)
+            // Integer shears keep the strands continuous at both tile seams.
+            let strand = |u, v, seed| {
+                let ridge = noise(u, v, 6., 64, seed);
+                let taper = noise(v, u, 12., 32, seed + 1);
+                (1. - (ridge - 0.5).abs() * 18.).max(0.) * edge(taper - 0.53, 0.16)
+            };
+            let strands = strand(x + y, y, 11).max(strand(x, y - x, 17)).max(strand(y, x, 23));
+            0.06 * hash2(px, py) + 0.24 * strands
         }
         Texture::Laid => {
             let wires = stripe(y, 1.5, 0.5, aa) * 0.55;
@@ -221,16 +226,18 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
             let over = ((x / 2.0).floor() as i32 + (y / 2.0).floor() as i32) & 1 == 0;
             (if over { warp } else { weft }) * slub
         }
-        Texture::Dither => {
+        Texture::Dither | Texture::Warp => {
             let field = fbm(x, y, tile, 3, 7);
             let field = ((field - 0.2) / 0.6).clamp(0.0, 1.0);
             let threshold = (BAYER[py.rem_euclid(8) as usize][px.rem_euclid(8) as usize] as f32 + 0.5) / 64.0;
             if field > threshold { 1.0 } else { 0.0 }
         }
         Texture::Grid => {
-            let minor = stripe(x + 4.0, 8.0, aa, aa).max(stripe(y + 4.0, 8.0, aa, aa)) * 0.42;
-            let major = stripe(x + 20.0, 40.0, aa, aa).max(stripe(y + 20.0, 40.0, aa, aa));
-            minor.max(major)
+            let (x, y) = ((x - 16.).rem_euclid(tile), (y - 16.).rem_euclid(tile));
+            let grid = |step: f32| stripe(x + step * 0.5, step, aa, aa).max(stripe(y + step * 0.5, step, aa, aa));
+            let (dx, dy) = (x.min(tile - x), y.min(tile - y));
+            let datum = edge(0.8 - dx.min(dy), aa) * edge(5. - dx.max(dy), aa);
+            (grid(8.) * 0.11).max(grid(40.) * 0.24).max(grid(200.) * 0.40).max(datum)
         }
         Texture::Dots => {
             let (dx, dy) = (x.rem_euclid(12.0) - 6.0, y.rem_euclid(12.0) - 6.0);
@@ -251,7 +258,7 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
             let n = (1.0 / aa).round().max(1.0) as i32;
             if (px.div_euclid(n) + py.div_euclid(n)) & 1 == 0 { 1.0 } else { 0.0 }
         }
-        Texture::Halftone => {
+        Texture::Halftone | Texture::Overprint { .. } => {
             let (u, v) = ((x + y) * R2, (x - y) * R2);
             let cell = tile * R2 / 2.0;
             let (du, dv) = (u.rem_euclid(cell) - cell * 0.5, v.rem_euclid(cell) - cell * 0.5);
@@ -393,8 +400,11 @@ pub fn overlay(print: Print, hair: f32, radius: f32) -> Option<El> {
         return None;
     }
     let scale = if hair > 0.0 { 1.0 / hair } else { 1.0 };
-    let pixels = tile(print.texture, scale)?;
-    let edge = print.texture.tile();
+    let (pixels, edge) = if print.texture == Texture::Warp {
+        (tile(Texture::Dither, 1.)?, Texture::Dither.tile() * 2.5)
+    } else {
+        (tile(print.texture, scale)?, print.texture.tile())
+    };
     let mut layer = el()
         .key("material")
         .absolute(0.0, 0.0)
@@ -408,17 +418,18 @@ pub fn overlay(print: Print, hair: f32, radius: f32) -> Option<El> {
     if print.texture.pixel_exact() {
         layer = layer.image_filter(ImageFilter::Nearest);
     }
+    if print.texture == Texture::Warp {
+        layer = layer.shader(crate::reactive_field::warp_print(print));
+    }
+    if let Texture::Overprint { dark } = print.texture {
+        layer = layer.shader(crate::reactive_field::Stock::Riso.shader(dark).uniform_f32(print.strength));
+    }
     Some(layer)
 }
 
-/// A slow breath for a living field: the print eases between full and two-thirds strength.
-const BREATH: rune::LoopSpec = rune::LoopSpec::opacity(5.2, 0.0, 1.0, 0.62);
-
-/// [`overlay`] for the one surface that takes something from the reader: an ordered-dither
-/// field breathes while it waits, and holds still under reduced motion. Other prints are static.
-pub fn living(print: Print, hair: f32, radius: f32, reduced_motion: bool) -> Option<El> {
-    let layer = overlay(print, hair, radius)?;
-    Some(if print.texture == Texture::Dither && !reduced_motion { layer.looping(BREATH) } else { layer })
+/// Static until input. Interactive hosts supply their own event-driven phase.
+pub fn living(print: Print, hair: f32, radius: f32, _reduced_motion: bool) -> Option<El> {
+    overlay(print, hair, radius)
 }
 
 /// `el` with `print` laid under its children.
@@ -433,7 +444,7 @@ pub fn printed(el: El, print: Print, hair: f32, radius: f32) -> El {
 mod tests {
     use super::*;
 
-    const ALL: [Texture; 26] = [
+    const ALL: [Texture; 29] = [
         Texture::Scribble,
         Texture::ScribbleAlt,
         Texture::ScribbleV,
@@ -446,6 +457,7 @@ mod tests {
         Texture::Laid,
         Texture::Linen,
         Texture::Dither,
+        Texture::Warp,
         Texture::Grid,
         Texture::Dots,
         Texture::Scanline,
@@ -453,6 +465,8 @@ mod tests {
         Texture::Pinstripe,
         Texture::Checker,
         Texture::Halftone,
+        Texture::Overprint { dark: false },
+        Texture::Overprint { dark: true },
         Texture::Hatch,
         Texture::Brushed,
         Texture::Stipple,
@@ -483,6 +497,14 @@ mod tests {
                 assert_eq!(w as f32, texture.tile() * scale, "{texture:?}");
             }
         }
+    }
+
+    #[test]
+    fn kozo_strands_are_fine_even_at_full_print_strength() {
+        let (w, h, rgba) = render(Texture::Fiber, 1.);
+        assert_eq!((w, h), (384, 384));
+        let peak = rgba.as_chunks::<4>().0.iter().map(|px| px[3]).max().unwrap();
+        assert!((56..=77).contains(&peak));
     }
 
     #[test]

@@ -8,12 +8,48 @@ use std::sync::LazyLock;
 mod drop_zone;
 pub use drop_zone::{DropMotion, ReactiveDropZone};
 
-static WARP: LazyLock<ShaderSpec> = LazyLock::new(|| ShaderSpec::new(include_str!("reactive_field/warp.wgsl")));
-static INK: LazyLock<ShaderSpec> = LazyLock::new(|| ShaderSpec::new(include_str!("reactive_field/ink.wgsl")));
-static LIGHT: LazyLock<ShaderSpec> = LazyLock::new(|| ShaderSpec::new(include_str!("reactive_field/light.wgsl")));
+// Three pipelines, one per material family. The first uniform selects a
+// draw-wide branch, so the three interactive fields warm every stock too.
+macro_rules! family {
+    ($name:ident, $($source:literal),+) => {
+        static $name: LazyLock<ShaderSpec> = LazyLock::new(|| {
+            ShaderSpec::new(concat!(include_str!("reactive_field/stock.wgsl"), $("\n", include_str!(concat!("reactive_field/", $source, ".wgsl")),)+))
+        });
+    };
+}
+family!(WARP, "warp", "grain_gradient", "cyanotype");
+family!(INK, "ink", "watercolor_wash", "riso", "vellum_gold");
+family!(LIGHT, "light", "lens_atmosphere", "aero_aurora");
 
 pub fn shaders() -> [ShaderSpec; 3] {
     [WARP.clone(), INK.clone(), LIGHT.clone()]
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Stock { Grain, Blueprint, Wash, Riso, Gold, Lens, Aurora }
+
+impl Stock {
+    pub(crate) fn shader(self, dark: bool) -> ElementShader {
+        let (family, mode) = match self {
+            Self::Grain => (&WARP, 1.),
+            Self::Blueprint => (&WARP, 2.),
+            Self::Wash => (&INK, 1.),
+            Self::Riso => (&INK, 2.),
+            Self::Gold => (&INK, 3.),
+            Self::Lens => (&LIGHT, 1.),
+            Self::Aurora => (&LIGHT, 2.),
+        };
+        ElementShader::new(&**family).uniform_f32(mode).uniform_f32(f32::from(dark))
+    }
+}
+
+/// The control supplies its own fill and drives opacity on focus or hover.
+pub(crate) fn warp_print(print: crate::material::Print) -> ElementShader {
+    ElementShader::new(&*WARP)
+        .uniform_f32(3.)
+        .uniform_f32(0.)
+        .uniform_f32(print.strength)
+        .uniform_color(print.ink)
 }
 
 fn mark(cx: i32, cy: i32, t: f32) -> bool {
@@ -107,7 +143,7 @@ pub fn warp_in(p: Paint, renderer: RendererKind, phase: &Live<f32>, edge: &Live<
             base
         } else {
             base.shader(
-                ElementShader::new(&*WARP)
+                ElementShader::new(&*WARP).uniform_f32(0.)
                     .live_f32(phase)
                     .live_f32(edge)
                     .uniform_color(back)
@@ -131,7 +167,7 @@ pub fn ink_in(p: Paint, renderer: RendererKind, progress: f32) -> El {
             base
         } else {
             base.shader(
-                ElementShader::new(&*INK)
+                ElementShader::new(&*INK).uniform_f32(0.)
                     .uniform_f32(t)
                     .uniform_color(p.accent())
                     .uniform_color(p.spec.bg_panel),
@@ -152,7 +188,7 @@ pub fn light_in(p: Paint, renderer: RendererKind, point: &Live<[f32; 2]>) -> El 
         if renderer.is_cpu() {
             base
         } else {
-            base.shader(ElementShader::new(&*LIGHT).live_vec2(point).uniform_color(back).uniform_color(tint))
+            base.shader(ElementShader::new(&*LIGHT).uniform_f32(0.).live_vec2(point).uniform_color(back).uniform_color(tint))
         },
     )
 }

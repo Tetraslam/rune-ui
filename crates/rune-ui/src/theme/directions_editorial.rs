@@ -17,7 +17,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
     let draft = match theme {
         // Warm stepped paper, states as ink overlays, one accent that means "yours", and quiet unprinted fields.
         DirectionTheme::WarmPaper => (if dark {
-            d.surfaces(0x100e0d, 0x171513, 0x1d1a18, 0x26221e, 0x302b26).inks(0xece5d8, 0x63cbb3)
+            d.surfaces(0x100e0d, 0x171513, 0x1d1a18, 0x26221e, 0x302b26).inks(0xece5d8, 0xd8a15d)
         } else {
             d.surfaces(0xede9e1, 0xf2efe8, 0xfcfaf5, 0xfffdf9, 0xfffffc).inks(0x1f1b16, 0x0f6b5c)
         })
@@ -83,7 +83,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .body(ET_BOOK, 400.0, 700.0)
                 .body_tracking(0.0)
                 .label(ET_BOOK, 400.0, 0.0)
-                .label_italic()
                 .label_scale(1.22)
                 .meta(ET_BOOK)
                 .meta_scale(1.06)
@@ -138,11 +137,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         // Vellum, iron-gall ink, rubrication for what begins something, gold leaf for the frame.
         DirectionTheme::IlluminatedManuscript => (if dark {
-            d.surfaces(0x130f0a, 0x17120c, 0x1c1610, 0x241c14, 0x2d2419)
-                .inks(0xeadcbd, 0xe0584a)
+            d.surfaces(0x14100b, 0x17120c, 0x1e1811, 0x241c14, 0x2d2419)
+                .inks(0xefe2c6, 0xe4644c)
                 .border_strong(0xa8853a)
         } else {
-            d.surfaces(0xe2d4b3, 0xe7dabb, 0xf3e9cf, 0xf8f0da, 0xfcf6e4)
+            d.surfaces(0xe6d5af, 0xe7dabb, 0xf6ecd4, 0xf8f0da, 0xfcf6e4)
                 .inks(0x2b1d12, 0xa3201d)
                 .border_strong(0x9a7b2c)
         })
@@ -173,7 +172,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .header(HeaderStyle::Masthead),
         )
         .accent_selection()
-        .ground(Texture::Fiber, if dark { 0.12 } else { 0.09 })
+        .atmosphere(crate::theme::Atmosphere::VellumGold)
         .panel(Texture::Grain, 0.06)
         .open_forms()
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Roomy),
@@ -181,12 +180,12 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // A woodblock print: flat pigment planes, a sumi key line, a bokashi across the sky, and
         // the title in a rectangular cartouche. Night is Hiroshige's: greys, never black.
         DirectionTheme::UkiyoeWoodblock => (if dark {
-            d.surfaces(0x1c232e, 0x202834, 0x252d3a, 0x2c3543, 0x343e4e)
-                .inks(0xe9e3d2, 0x8fb8d8)
-                .border_strong(0x0d1118)
-                .backdrop(0x0f131a, 0x232c39)
-                .header(0xc04a3a)
-                .primary(0xc04a3a)
+            d.surfaces(0x0f1621, 0x151e2c, 0x192434, 0x202d40, 0x28374d)
+                .inks(0xf3ede0, 0xd9a44a)
+                .border_strong(0x6d839b)
+                .backdrop(0x060a12, 0x183556)
+                .header(0xe04f3a)
+                .primary(0xe04f3a)
         } else {
             d.surfaces(0xece2ca, 0xefe6d0, 0xf5eedc, 0xf9f4e6, 0xfdf9ee)
                 .inks(0x1b1a1c, 0x1f4e79)
@@ -236,14 +235,14 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // Two spot inks on uncoated stock: medium blue and fluorescent pink, the second printed a
         // point out of register under everything raised. Typed body, loud display.
         DirectionTheme::RisographZine => (if dark {
-            d.surfaces(0x100e16, 0x14121b, 0x18161f, 0x201d29, 0x292534)
-                .inks(0xf2ede1, 0xff5fb8)
+            d.surfaces(0x131118, 0x14121b, 0x18161f, 0x201d29, 0x292534)
+                .inks(0xf2ede1, 0xff4da6)
                 .border_strong(0xf2ede1)
-                .print_ink(0x5aa9ff)
-                .shadow(0x3f7fe0)
+                .print_ink(0x36d6e7)
+                .shadow(0x36d6e7)
         } else {
-            d.surfaces(0xe6dfce, 0xeae4d5, 0xf2ede1, 0xf8f4ea, 0xfdfaf2)
-                .inks(0x14227a, 0xf0308f)
+            d.surfaces(0xf4efe2, 0xeae4d5, 0xf4efe2, 0xf8f4ea, 0xfdfaf2)
+                .inks(0x14227a, 0xff48b0)
                 .border_strong(0x14227a)
                 .print_ink(0x0078bf)
                 .shadow(0xff48b0)
@@ -251,14 +250,14 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .build_of(SurfaceStyle::PrintOutline, 1.5, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
-                .display(SYNE_FAMILY, 800.0, -0.3)
+                .display(SYNE_FAMILY, 740.0, -0.3)
                 .display_scale(1.1)
                 .body(Family::Mono, 400.0, 500.0)
                 .body_tracking(0.0)
                 .label(SYNE_FAMILY, 700.0, 0.6)
                 .label_upper()
                 .meta(Family::Mono)
-                .reading(Family::Mono, 13.0, 21.0)
+                .reading(Family::Mono, 12.0, 16.0)
                 .scale(0.96),
         )
         .idiom(
@@ -270,9 +269,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .divider(Divider::Dashed)
                 .marker(Marker::Square),
         )
-        .ground(Texture::Stipple, if dark { 0.22 } else { 0.16 })
+        .atmosphere(crate::theme::Atmosphere::Risograph)
+        .ground(Texture::Grain, 0.06)
         .panel(Texture::Grain, 0.08)
-        .field(Texture::Halftone, 0.16)
+        .field(Texture::Overprint { dark }, 0.09)
         .sidebar_fade(0.6)
         .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),

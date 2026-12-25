@@ -15,10 +15,11 @@ fn all_27_directions_have_unique_ids_and_round_trip() {
     }
     assert_eq!(ids.len(), THEME_COUNT);
     assert_eq!(THEME_COUNT, 27);
-    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..13]);
+    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..16]);
+    assert_eq!(DirectionTheme::EXPERIMENTAL, &DirectionTheme::ALL[16..]);
     for (i, t) in DirectionTheme::ALL.into_iter().enumerate() {
         assert_eq!(t.index(), i);
-        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 13);
+        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 16);
     }
     assert_eq!(DirectionTheme::from_id("native-material"), Some(DirectionTheme::RawText));
 }
@@ -43,6 +44,36 @@ fn vanguard_chrome_keeps_its_material_in_both_appearances() {
         assert_ne!(nerv.danger(), nerv.accent());
         assert_ne!(nerv.muted(), nerv.accent());
         assert_eq!(SurfaceLevel::Panel.backdrop_blur(paint(DirectionTheme::FrutigerAero)), Some(10.));
+    }
+}
+
+#[test]
+fn signal_inks_and_knockouts_survive_contrast_calibration() {
+    use DirectionTheme::*;
+    use color::srgb;
+    let rain = RetroWin95.spec(true);
+    assert_eq!(rain.header_fill, srgb(0x244a8a));
+    assert_eq!(rain.select_fill, srgb(0x295299));
+    assert_eq!(rain.select_ink, srgb(0xffffff));
+    assert_eq!(rain.accent_ink, srgb(0x6ea8ff));
+    let bevel = [rain.bevel_light, rain.bg_panel, rain.bevel_dark, rain.border_strong];
+    assert!(bevel.windows(2).all(|pair| luminance(pair[0]) > luminance(pair[1])));
+    assert_eq!(SwissTypographic.spec(true).accent_ink, srgb(0xff3b30));
+    assert_eq!(Lens.spec(true).select_fill, srgb(0x1e3c59));
+    for dark in [false, true] {
+        let win = RetroWin95.spec(dark).type_voice;
+        assert_eq!(win.body_family, crate::fonts::WIN95);
+        assert_eq!(win.reading_family, win.body_family);
+        assert!(!TufteDataInk.spec(dark).type_voice.label_italic);
+        let hardware = HardwareSpecimen.spec(dark);
+        assert_ne!(hardware.accent, hardware.status.success.signal);
+        assert_ne!(hardware.accent, hardware.status.info.signal);
+        let aero = FrutigerAero.spec(dark);
+        assert_eq!(aero.select_ink, srgb(0xffffff));
+        assert_eq!(aero.select_fill, srgb(if dark { 0x074382 } else { 0x0756a6 }));
+        let highlight = color::mix_srgb(aero.select_fill, aero.select_ink, 0.08);
+        assert!(wcag(aero.select_muted, highlight) >= 4.5);
+        assert!(aero.detail_sheet);
     }
 }
 
