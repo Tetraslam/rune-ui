@@ -76,9 +76,26 @@ fn picker(s: &Library, p: Paint, i: usize, layer: &mut Vec<El>) -> El {
     }
 }
 fn cell(s: &Library, p: Paint, id: usize, w: f32, wide: bool) -> El {
-    let f = &FILMS[id];
     let e = &s.editions[id];
     let selected = s.selection.picked.contains(&id) || s.selected() == Some(id);
+    let version = (
+        p.theme,
+        p.dark(),
+        p.reduced_motion,
+        w.to_bits(),
+        wide,
+        selected,
+        s.facet,
+        &e.title,
+        e.position.to_bits(),
+    );
+    rune::memo(format!("film-{id}"), version, || {
+        card(s, p, id, w, wide, selected)
+    })
+}
+fn card(s: &Library, p: Paint, id: usize, w: f32, wide: bool, selected: bool) -> El {
+    let f = &FILMS[id];
+    let e = &s.editions[id];
     let badge = (hdr(id) && s.facet != 2).then(|| {
         el().px(5.)
             .py(2.)
@@ -264,7 +281,7 @@ fn grid(s: &Library, p: Paint) -> El {
         .key("rows")
         .w_full()
         .growth(rune::GrowthSpec::default())
-        .virtual_rows_version((cols, s.projection.clone(), w.to_bits(), wide))
+        .virtual_rows_version((cols, s.projection_rev, w.to_bits(), wide))
         .virtual_rows(
             s.visible().len().div_ceil(cols),
             h,

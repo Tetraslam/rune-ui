@@ -4,6 +4,7 @@ use rune_ui::{
     data_table::{self, Cell, SortDir, TableState},
     nerv_instruments::Vote,
 };
+use std::{cell::RefCell, rc::Rc};
 
 // Service, owner, replicas, p99 ms, requests per second, retries per million.
 type Service = (&'static str, &'static str, usize, usize, usize, usize);
@@ -22,6 +23,7 @@ pub(super) struct Fleet {
     order: Vec<usize>,
     range: usize,
     sample: Option<usize>,
+    curves: RefCell<Option<Rc<Curves>>>,
 }
 impl Default for Fleet {
     fn default() -> Self {
@@ -30,6 +32,7 @@ impl Default for Fleet {
             order: (0..SERVICES.len()).collect(),
             range: 0,
             sample: None,
+            curves: RefCell::default(),
         }
     }
 }
@@ -81,6 +84,7 @@ fn trend(ix: usize, incident: Incident, second: usize) -> Vec<f32> {
     data
 }
 fn table(s: &App, p: Paint, w: f32) -> El {
+    let curves = s.fleet.curves(s.second, s.incident);
     let unit = (w - 44.) / 100.;
     let mut table = DataTable::new(
         |s: &App| &s.fleet.table,
@@ -117,7 +121,7 @@ fn table(s: &App, p: Paint, w: f32) -> El {
                 _ => data_table::trend_tone(
                     p,
                     name,
-                    &trend(ix, s.incident, s.second),
+                    &curves.services[ix],
                     (0., 200.),
                     unit * 27. - 28.,
                     if fault {
@@ -173,22 +177,50 @@ fn history(n: usize, minute: usize, alarm: bool, rate: bool, window: usize) -> V
         })
         .collect()
 }
+struct Curves {
+    key: (usize, usize, Incident),
+    services: [Vec<f32>; SERVICES.len()],
+    channels: [(Vec<f32>, Vec<f32>); 2],
+}
+impl Fleet {
+    fn curves(&self, second: usize, incident: Incident) -> Rc<Curves> {
+        // Trends advance every ten seconds, histories only on minute boundaries.
+        let key = (second / 10, self.range, incident);
+        let mut cache = self.curves.borrow_mut();
+        if let Some(curves) = cache.as_ref()
+            && curves.key == key
+        {
+            return Rc::clone(curves);
+        }
+        let n = [241, 145, 61][self.range];
+        let window = [1440, 360, 60][self.range];
+        let curves = Rc::new(Curves {
+            key,
+            services: std::array::from_fn(|ix| trend(ix, incident, second)),
+            channels: [false, true].map(|rate| {
+                let mut values = history(n, second / 60, incident != Incident::Clear, rate, window);
+                if incident == Incident::Halted {
+                    values[n - 1] = if rate { 0. } else { f32::NAN };
+                }
+                if self.range == 0 {
+                    values[129..131].fill(f32::NAN);
+                }
+                let threshold = if rate { 5. } else { 100. };
+                let guide = (0..n)
+                    .map(|i| if i % 5 < 3 { threshold } else { f32::NAN })
+                    .collect();
+                (values, guide)
+            }),
+        });
+        *cache = Some(Rc::clone(&curves));
+        curves
+    }
+}
 fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
     let f = &s.fleet;
-    let n = [241, 145, 61][f.range];
-    let mut values = history(
-        n,
-        s.second / 60,
-        s.incident != Incident::Clear,
-        rate,
-        [1440, 360, 60][f.range],
-    );
-    if s.incident == Incident::Halted {
-        values[n - 1] = if rate { 0. } else { f32::NAN };
-    }
-    if f.range == 0 {
-        values[129..131].fill(f32::NAN);
-    }
+    let curves = f.curves(s.second, s.incident);
+    let (values, guide) = &curves.channels[usize::from(rate)];
+    let n = values.len();
     let index = f.sample.unwrap_or(n - 1).min(n - 1);
     let ink = if rate { p.success() } else { p.text() };
     let (key, title, unit, ticks) = if rate {
@@ -206,17 +238,13 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
         ["−6h", "−4h30", "−3h", "−90m", "Now"],
         ["−60m", "−45m", "−30m", "−15m", "Now"],
     ];
-    let threshold = if rate { 5. } else { 100. };
-    let guide = (0..n)
-        .map(|i| if i % 5 < 3 { threshold } else { f32::NAN })
-        .collect();
     let graph = LineChart::new(key, w - 40., h)
         .series(Series::new(
             if rate { "5 k/s" } else { "100 ms" },
-            guide,
+            guide.clone(),
             p.muted().alpha(0.62),
         ))
-        .series(Series::new(if rate { "k/s" } else { "ms" }, values, ink).lead())
+        .series(Series::new(if rate { "k/s" } else { "ms" }, values.clone(), ink).lead())
         .range(0., ticks[4])
         .y_ticks(&ticks)
         .x_labels(&labels[f.range])
@@ -404,11 +432,25 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         .child(space())
         .child(el().w(216.).child(range));
     let plot_h = (h - if alarm { 562. + alert_h } else { 582. }).clamp(76., 320.);
-    let charts = row()
-        .w_full()
-        .child(chart(s, p, (w - 1.) / 2., plot_h, false))
-        .child(el().w(1.).fill(p.spec.border))
-        .child(chart(s, p, (w - 1.) / 2., plot_h, true));
+    // Hold-to-confirm and the uptime clock should not tessellate either plot.
+    let version = (
+        p.theme,
+        p.dark(),
+        p.reduced_motion,
+        w.to_bits(),
+        plot_h.to_bits(),
+        s.fleet.range,
+        s.fleet.sample,
+        s.second / 60,
+        s.incident as u8,
+    );
+    let charts = rune::memo("fleet-charts", version, || {
+        row()
+            .w_full()
+            .child(chart(s, p, (w - 1.) / 2., plot_h, false))
+            .child(el().w(1.).fill(p.spec.border))
+            .child(chart(s, p, (w - 1.) / 2., plot_h, true))
+    });
     let request = ActionBand {
         title: "REPLICA LAG",
         cause: "INC-4891 · Journal replica 07 is 92 s behind the leader. The safe limit is 30 s.",
@@ -468,6 +510,19 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crosshair_reuses_data_until_the_source_changes() {
+        let mut f = Fleet::default();
+        let first = f.curves(0, Incident::Clear);
+        f.sample = Some(12);
+        assert!(Rc::ptr_eq(&first, &f.curves(9, Incident::Clear)));
+        assert!(!Rc::ptr_eq(&first, &f.curves(10, Incident::Clear)));
+        let halted = f.curves(10, Incident::Halted);
+        assert_eq!(halted.channels[1].0.last(), Some(&0.));
+        f.range = 2;
+        assert_eq!(f.curves(10, Incident::Halted).channels[0].0.len(), 61);
+    }
 
     #[test]
     fn service_trends_and_alarm_readouts_end_on_the_reported_sample() {

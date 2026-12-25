@@ -20,6 +20,18 @@ const CURVE_N: usize = 48;
 /// What every curve is scaled between, in centimetres.
 const CURVE_RANGE: (f32, f32) = (6.0, 32.0);
 
+// All 19 fixtures are immutable. Only the chart API needs owned samples.
+struct Curves {
+    validation: Vec<f32>,
+    gap: Vec<f32>,
+}
+static CURVES: std::sync::LazyLock<[Curves; RUNS.len()]> = std::sync::LazyLock::new(|| {
+    RUNS.map(|run| Curves {
+        validation: run.curve(CURVE_N),
+        gap: data::against_baseline(&run, CURVE_N),
+    })
+});
+
 fn outcome_of(s: &App, index: usize) -> Outcome {
     let run = &RUNS[index];
     match run.outcome {
@@ -53,6 +65,20 @@ fn toolbar(s: &App, p: Paint) -> El {
         .child(filters.grow(1.0).shrink().min_w(0.0))
 }
 
+// Column headings and sizing exemplars are fixed. Keep one set of widths for
+// the active typography rather than reshaping all twelve labels per selection.
+fn column_min(p: Paint, key: &'static str, title: &str, sample: &str) -> f32 {
+    type Widths = std::collections::HashMap<(rune_ui::DirectionTheme, rune_ui::Density, bool, &'static str), f32>;
+    thread_local! { static WIDTHS: std::cell::RefCell<Widths> = Default::default(); }
+    WIDTHS.with_borrow_mut(|widths| {
+        *widths.entry((p.theme, p.density, p.dark(), key)).or_insert_with(|| {
+            let label = rune::text::measure(title, &[], p.label(), None).0;
+            let value = rune::text::measure(sample, &[], p.tabular(p.row_title()), None).0;
+            label.max(value).ceil() + 2.0 * p.m.row_px
+        })
+    })
+}
+
 fn table(s: &App, p: Paint) -> El {
     // The same filtered projection feeds virtual row identity and every cell. Never
     // interpret a display index as a run index when the filter is active.
@@ -68,9 +94,8 @@ fn table(s: &App, p: Paint) -> El {
     .configure(|table| {
         let column = |key, title, weight, sample: &str| {
             let title = p.format_label(title);
-            let label = rune::text::measure(&title, &[], p.label(), None).0;
-            let value = rune::text::measure(sample, &[], p.tabular(p.row_title()), None).0;
-            TableColumn::new(key, title).resizable(false).flex(weight).min(label.max(value).ceil() + 2.0 * p.m.row_px)
+            let min = column_min(p, key, &title, sample);
+            TableColumn::new(key, title).resizable(false).flex(weight).min(min)
         };
         let table = table
             .column(column("id", "Run", 3., "v0.9.3-bathy30").row_header(true))
@@ -110,7 +135,7 @@ fn run_cell(s: &App, p: Paint, index: usize, key: &str) -> Cell {
         "started" => Cell::text(run.started).mono(),
         _ => {
             let ink = if s.run == index { ornament::selected_inks(p).0 } else { p.muted() };
-            let curve = sparkline_about(p, &data::against_baseline(run, CURVE_N), CURVE_N,
+            let curve = sparkline_about(p, &CURVES[index].gap, CURVE_N,
                 data::GAP_RANGE, (p.row_title().size * 4., 18.), ink, Some(0.));
             Cell::el(curve).label(format!("{} versus baseline", run.id))
         }
@@ -128,8 +153,8 @@ fn report(s: &App, p: Paint) -> El {
 
     let mut page = col().key("report-page").w_full().px(REPORT_PX).pt(26.0).pb(30.0);
     page = page.child(report_head(s, p, index, run, outcome));
-    page = page.child(figures(p, run, outcome));
-    page = page.child(section(p, "validation", "Validation RMSE by step, cm", chart(p, run, inner, s.sample)));
+    page = page.child(figures(p, index, outcome));
+    page = page.child(section(p, "validation", "Validation RMSE by step, cm", chart(p, index, inner, s.sample)));
     if let Some(groups) = data::station_groups(run).filter(|_| outcome == Outcome::Finished) {
         page = page.child(section(p, "groups", "By station group", group_table(p, &groups)));
     }
@@ -220,7 +245,8 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
 }
 
 /// The run in three figures, each over what it is.
-fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
+fn figures(p: Paint, index: usize, outcome: Outcome) -> El {
+    let run = &RUNS[index];
     let supporting = {
         let mut f = p.tabular(p.display());
         f.size = (f.size * 0.64).round();
@@ -248,7 +274,7 @@ fn figures(p: Paint, run: &Run, outcome: Outcome) -> El {
     let cells = match outcome {
         Outcome::Running { step } => [
             figure("f-progress", format!("{:.0}%", 100.0 * step as f32 / run.steps as f32), "", "of the schedule".to_owned(), p.text()),
-            figure("f-now", format!("{:.1}", run.curve(CURVE_N).last().copied().unwrap_or(0.0)), "cm", "validation now".to_owned(), p.text()),
+            figure("f-now", format!("{:.1}", CURVES[index].validation.last().copied().unwrap_or(0.0)), "cm", "validation now".to_owned(), p.text()),
             figure("f-left", "3 h 15 m".to_owned(), "", "left at this rate".to_owned(), p.text()),
         ],
         Outcome::Diverged { step } => [
@@ -306,8 +332,9 @@ fn section(p: Paint, key: &str, title: &str, content: El) -> El {
     if surface::blocks(p) { surface::block(body, p, key.len()).mt(14.0) } else { body.pt(24.0) }
 }
 
-fn chart(p: Paint, run: &Run, width: f32, sample: Option<usize>) -> El {
-    let base = RUNS.iter().find(|r| r.id == BASELINE);
+fn chart(p: Paint, index: usize, width: f32, sample: Option<usize>) -> El {
+    let run = &RUNS[index];
+    let base = RUNS.iter().position(|r| r.id == BASELINE);
     let lead_ink = match run.outcome {
         Outcome::Diverged { .. } => p.danger(),
         _ => p.text(),
@@ -318,9 +345,9 @@ fn chart(p: Paint, run: &Run, width: f32, sample: Option<usize>) -> El {
         .y_ticks(&[10.0, 20.0, 30.0])
         .x_labels(&["0", "10k", "20k", "30k"])
         .description(format!("Validation error for {} against the baseline, falling as training goes on", run.id))
-        .series(Series::new(run.id, run.curve(CURVE_N), lead_ink).lead());
-    if let Some(base) = base.filter(|b| b.id != run.id) {
-        chart = chart.series(Series::new(BASELINE, base.curve(CURVE_N), p.faint()));
+        .series(Series::new(run.id, CURVES[index].validation.clone(), lead_ink).lead());
+    if let Some(base) = base.filter(|&b| b != index) {
+        chart = chart.series(Series::new(BASELINE, CURVES[base].validation.clone(), p.faint()));
     }
     chart.inspect(sample, |s: &mut App, i| s.sample = i).build(p)
 }

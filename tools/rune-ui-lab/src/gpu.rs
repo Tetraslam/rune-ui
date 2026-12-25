@@ -3,6 +3,7 @@ use rune::{
     FramePixels,
     tooling::headless::{HeadlessStepper, HeadlessStepperConfig, PassTimings, RgbaFrame},
 };
+pub mod gallery;
 pub mod shader;
 use std::{fs, path::Path};
 mod pixels;
@@ -52,75 +53,107 @@ fn save(path: &Path, width: usize, bytes: Vec<u8>) -> Result {
     let png = frame.to_png().ok_or("invalid PNG dimensions")?;
     fs::write(path, png).map_err(|e| format!("{}: {e}", path.display()))
 }
-fn report(name: &str, mut times: Vec<f64>) -> Option<f64> {
-    if times.is_empty() {
-        println!("{name}: unavailable");
+fn percentiles(times: &mut [f64]) -> Option<[f64; 3]> {
+    if times.is_empty() || times.iter().any(|x| !x.is_finite() || *x < 0.) {
         return None;
     }
     times.sort_by(f64::total_cmp);
-    let n = times.len();
-    let at = |p: usize| times[(p * n).div_ceil(100) - 1];
-    let misses = |hz: f64| times.iter().filter(|&&v| v > 1000. / hz).count();
-    println!(
-        "{name} n={n} p50={:.3} p95={:.3} p99={:.3} max={:.3} ms misses 8.33ms={} 16.67ms={}",
-        at(50),
-        at(95),
-        at(99),
-        at(100),
-        misses(120.),
-        misses(60.)
-    );
-    Some(at(99))
+    Some([50usize, 95, 99].map(|p| times[(p * times.len()).div_ceil(100) - 1]))
 }
+
 pub fn perf<S: Demo>(cases: &[Case], o: &crate::Options) -> Result {
     let (mut rebuilds, mut relayouts, mut instances) = (0, 0, 0);
-    let mut cold = vec![];
-    let mut gpu = vec![];
-    let mut cpu = vec![];
-    let mut stages: [Vec<f64>; 4] = Default::default();
+    let mut first = None;
+    let mut samples: [Vec<f64>; 6] = Default::default();
     let cases = cases.repeat(o.runs);
     sequence::<S>(o.a, &cases, 120, true, |s, c| {
-        for t in 0..=c.end() {
-            let p = step(s, c, t, 120)?;
-            instances = instances.max(p.instance_count);
-            if t == 0 {
-                cold.push(p.total_cpu_ms());
-                continue;
-            }
-            cpu.push(p.total_cpu_ms());
-            gpu.extend(p.gpu_ms);
-            for (stage, ms) in
-                stages
-                    .iter_mut()
-                    .zip([p.update_ms, p.layout_ms, p.paint_ms, p.encode_ms])
+        if first.is_none() {
+            let info = s.gpu().adapter.get_info();
+            println!("adapter={} {:?}", info.name, info.backend);
+            if o.cmd == "bench"
+                && (format!("{:?}", info.backend) != "Vulkan"
+                    || format!("{:?}", info.device_type) == "Cpu")
             {
-                stage.push(ms)
+                return Err("bench requires hardware Vulkan".into());
             }
         }
-        rebuilds += s.runtime().stats.rebuilds;
-        relayouts += s.runtime().stats.relayouts;
+        // Mount each scene and prime pipelines and glyphs before its first input.
+        let cold = step(s, c, 0, 120)?;
+        first.get_or_insert(cold.total_cpu_ms());
+        // A layout callback may change the virtual viewport on the next frame.
+        // Prime the final geometry as well, never consuming a scripted action.
+        let start = if o.cmd == "bench" {
+            c.tape[0].0.clamp(1, 5)
+        } else {
+            1
+        };
+        for t in 1..start {
+            step(s, c, t, 120)?;
+        }
+        let before = (s.runtime().stats.rebuilds, s.runtime().stats.relayouts);
+        let mut peak = (0., 0);
+        for t in start..=c.end() {
+            let p = step(s, c, t, 120)?;
+            instances = instances.max(p.instance_count);
+            if p.total_cpu_ms() > peak.0 {
+                peak = (p.total_cpu_ms(), t);
+            }
+            for (stage, ms) in samples.iter_mut().zip([
+                Some(p.total_cpu_ms()),
+                p.gpu_ms,
+                Some(p.update_ms),
+                Some(p.layout_ms),
+                Some(p.paint_ms),
+                Some(p.encode_ms),
+            ]) {
+                stage.extend(ms);
+            }
+        }
+        println!("{} peak CPU {:.3}ms @{}", c.name, peak.0, peak.1);
+        rebuilds += s.runtime().stats.rebuilds - before.0;
+        relayouts += s.runtime().stats.relayouts - before.1;
         Ok(())
     })?;
-    report("first-frame CPU", cold);
-    let count = cpu.len();
-    let cpu = report("CPU", cpu).ok_or("no CPU samples")?;
-    let gpu = report("GPU", gpu);
-    for (name, times) in ["update", "layout", "paint", "encode"]
+    let first = first.ok_or("no scenes")?;
+    let count = samples[0].len();
+    let gpu_frames = samples[1].len();
+    let mut fields = vec![format!(
+        r#""frames":{count},"gpu_frames":{gpu_frames},"runs":{},"first_frame_ms":{first},"rebuilds":{rebuilds},"relayouts":{relayouts},"instances_peak":{instances}"#,
+        o.runs
+    )];
+    println!("first-frame CPU {first:.3} ms");
+    let mut failed = false;
+    for (name, times) in ["cpu", "gpu", "update", "layout", "paint", "encode"]
         .into_iter()
-        .zip(stages)
+        .zip(&mut samples)
     {
-        report(name, times);
+        let values = percentiles(times);
+        if let Some([mid, high, tail]) = values {
+            let misses = |hz: f64| times.iter().filter(|&&v| v > 1000. / hz).count();
+            println!(
+                "{name} n={} p50={mid:.3} p95={high:.3} p99={tail:.3} max={:.3} ms misses 8.33ms={} 16.67ms={}",
+                times.len(),
+                times[times.len() - 1],
+                misses(120.),
+                misses(60.)
+            );
+        } else {
+            println!("{name}: unavailable");
+        }
+        for (i, p) in [50, 95, 99].into_iter().enumerate() {
+            let value = values.map_or_else(|| "null".into(), |v| v[i].to_string());
+            fields.push(format!(r#""{name}_p{p}_ms":{value}"#));
+        }
+        if let Some(limit) = o.budget
+            && (times.len() != count || values.is_none_or(|v| v[2] >= limit))
+        {
+            failed = true;
+            eprintln!("{name} p99 >= {limit}ms or timing incomplete");
+        }
     }
-    let gpu_json = gpu.map_or("null".into(), |x| x.to_string());
-    println!(
-        r#"LAB_JSON {{"frames":{count},"cpu_p99_ms":{cpu},"gpu_p99_ms":{gpu_json},"rebuilds":{rebuilds},"relayouts":{relayouts},"instances_peak":{instances}}}"#
-    );
-    if let Some(limit) = o.budget
-        && (cpu > limit || gpu.is_none_or(|v| v > limit))
-    {
-        return Err(format!(
-            "p99 budget {limit}ms exceeded or unproven (CPU={cpu}, GPU={gpu_json})"
-        ));
+    println!("LAB_JSON {{{}}}", fields.join(","));
+    if failed {
+        return Err("frame budget failed".into());
     }
     Ok(())
 }
@@ -260,4 +293,19 @@ fn strip<S: Demo>(c: Case, o: &crate::Options, key: &str, path: &Path) -> Result
     s.finish()?;
     save(path, width, sheet)?;
     fs::write(path.with_extension("csv"), stamps).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_rank_rejects_invalid_timings_and_preserves_the_tail() {
+        assert_eq!(percentiles(&mut []), None);
+        assert_eq!(percentiles(&mut [1., f64::NAN]), None);
+        assert_eq!(percentiles(&mut [-1.]), None);
+        let mut times = (1..=100).rev().map(f64::from).collect::<Vec<_>>();
+        assert_eq!(percentiles(&mut times), Some([50., 95., 99.]));
+        assert_eq!(percentiles(&mut [8.33]), Some([8.33; 3]));
+    }
 }

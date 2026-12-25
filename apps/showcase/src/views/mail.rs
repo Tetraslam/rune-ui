@@ -1,5 +1,6 @@
 //! Correspondence: a list of threads beside the one being read, with the reply at its foot.
 
+use std::rc::Rc;
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_ui::{
     AttachmentChip, Button, ButtonSize, ButtonTone, Composer, Headline, KeyHintBar, ListRow, ListSectionHeader, Paint, Prose, SearchBar,
@@ -118,7 +119,7 @@ fn toolbar(s: &App, p: Paint) -> El {
 
 fn list_pane(s: &App, p: Paint) -> El {
     let visible = s.visible();
-    let ids: Vec<String> = visible.iter().map(|&i| s.threads[i].id.to_owned()).collect();
+    let ids: Rc<[String]> = visible.iter().map(|&i| s.threads[i].id.to_owned()).collect();
     let peek = s.reader.open;
 
     // A tab owns its collection. Within it, surviving rows close the gap after an archive.
@@ -134,7 +135,7 @@ fn list_pane(s: &App, p: Paint) -> El {
             rows = rows.push(ListSectionHeader::new(format!("day-{}", t.day), t.day).first(day.is_empty()).build(p));
             day = t.day;
         }
-        let click_ids = ids.clone();
+        let click_ids = Rc::clone(&ids);
         let mut item = ListRow::new(format!("row-{}", t.id), t.sender)
             .secondary(t.subject)
             .trailing(t.time)
