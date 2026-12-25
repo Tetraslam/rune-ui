@@ -179,6 +179,21 @@ fn cell(c: Case, appearance: Appearance) -> Result<usize> {
                 for (kind, element) in before.replacements(after) {
                     swaps.insert((tick, kind, element));
                 }
+                if appearance.theme.spec(appearance.dark).motion == rune_ui::MotionProfile::Instant
+                    && before.split == after.split
+                    && let Some((old, _)) = before.thread
+                    && after.thread.is_some_and(|(new, _)| new != old)
+                {
+                    let root = format!("tracks-{}", before.split);
+                    swaps.insert((tick, "pop-out", format!("{root}/row-{old}")));
+                    for e in r.rt.elements() {
+                        if let Some(k) = e.key.as_deref()
+                            && (k.starts_with("row-") || k.starts_with("day-"))
+                        {
+                            swaps.insert((tick, "jump", format!("{root}/{k}")));
+                        }
+                    }
+                }
             }
         } else {
             r.step()
