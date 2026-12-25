@@ -124,8 +124,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .inks(0xe6ecef, 0x4fd6a0)
                 .print_ink(0x3fb88a)
         } else {
-            d.surfaces(0xe3e0d3, 0xe8e5d9, 0xf2efe4, 0xf8f6ee, 0xfcfbf5)
-                .inks(0x10201c, 0x1a6b50)
+            d.surfaces(0xe6ecea, 0xecf1ef, 0xf6f9f8, 0xfcfefd, 0xffffff)
+                .inks(0x0b1f1c, 0x0c7a5c)
                 .print_ink(0x1a4a3a)
         })
         .build_of(SurfaceStyle::SoftBloom, 0.5, RADII_STUDIO, true)
@@ -144,7 +144,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Square),
         )
         .ground(Texture::Grain, if dark { 0.08 } else { 0.045 })
-        .field(Texture::Dither, if dark { 0.36 } else { 0.28 })
+        .field(Texture::Warp, if dark { 0.26 } else { 0.20 })
+        .atmosphere(crate::theme::Atmosphere::GrainField)
         .one_live_field()
         .tiled()
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
@@ -155,6 +156,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             d.surfaces(0x091728, 0x102638, 0x102130, 0x192f42, 0x203b51)
                 .inks(0xe9ebf5, 0xf2b880)
                 .quiet_inks(0xcbd4e4, 0xbac8db)
+                .select(0x1e3c59)
                 .backdrop(0x132f49, 0x090f20)
                 .glow(0xffc98a)
         } else {
@@ -184,17 +186,17 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // Paint as atmosphere behind a precise artifact: pigment pooling in the ground, a crisp
         // hairlined sheet lying on it.
         DirectionTheme::Painterly => (if dark {
-            d.surfaces(0x1b2937, 0x1f2f3f, 0x12161c, 0x191e26, 0x212731)
-                .inks(0xebe6da, 0xe8a25c)
-                .backdrop(0x26405a, 0x131b27)
-                .print_ink(0x05080d)
+            d.surfaces(0x161412, 0x1c1916, 0x110f0e, 0x1a1714, 0x24201c)
+                .inks(0xefe6d5, 0xe28a46)
+                .backdrop(0x1f1b17, 0x12100e)
+                .print_ink(0x090605)
         } else {
             d.surfaces(0xf1e7d3, 0xf1e7d3, 0xfdfbf6, 0xffffff, 0xffffff)
                 .inks(0x1d1a16, 0xa8431a)
                 .backdrop(0xf4ecdb, 0xecdfc6)
                 .print_ink(0x7a2f0c)
         })
-        .shadow(if dark { 0x04060a } else { 0x5a2408 })
+        .shadow(if dark { 0x090605 } else { 0x5a2408 })
         .build_of(SurfaceStyle::StudioLit, 0.5, RADII_CRISP, false)
         .voice(
             TypeVoice::new()
@@ -210,7 +212,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .idiom(Idiom::new().tab(TabStyle::Underline).badge(BadgeStyle::Outline))
         // Cold-pressed paper's tooth under the washes; the washes themselves are drawn.
-        .ground(Texture::Rag, if dark { 0.24 } else { 0.12 })
+        .ground(Texture::Rag, 0.12)
+        .panel(Texture::Rag, if dark { 0.09 } else { 0.065 })
+        .sidebar_fade(0.75)
+        .accent_selection()
         .atmosphere(crate::theme::Atmosphere::Wash)
         .open_forms()
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Standard),
@@ -307,9 +312,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // and sunken for what you fill, a solid navy caption.
         DirectionTheme::RetroWin95 => (if dark {
             d.surfaces(0x343b44, 0x343b44, 0x343b44, 0x343b44, 0x343b44)
-                .inks(0xffffff, 0x9cc4ff)
-                .bevel(0xa0a0a0, 0x000000)
-                .borders(0x000000, 0x5a5a5a)
+                .inks(0xffffff, 0x6ea8ff)
+                .select(0x295299)
+                .header(0x244a8a)
+                .bevel(0x6b7580, 0x1e2329)
+                .borders(0x0b0e11, 0x5a5a5a)
                 .well(0x1b2028)
         } else {
             d.surfaces(0xc0c0c0, 0xc0c0c0, 0xc0c0c0, 0xc0c0c0, 0xc0c0c0)
@@ -318,9 +325,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .bevel(0xffffff, 0x808080)
                 .borders(0x000000, 0x808080)
                 .well(0xffffff)
+                .select(0x000080)
+                .header(0x000080)
         })
-        .select(0x000080)
-        .header(0x000080)
         .primary(if dark { 0x343b44 } else { 0xc0c0c0 })
         .build_of(SurfaceStyle::BevelClassic, 0.0, RADII_SQUARE, false)
         .voice(
@@ -348,19 +355,18 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         // Aero: sky and water behind glass. Gloss is kept for what you can press.
         DirectionTheme::FrutigerAero => (if dark {
-            d.surfaces(0x041c28, 0x062b34, 0x07252e, 0x0a333d, 0x10404b)
+            d.surfaces(0x041c28, 0x062b34, 0x071e29, 0x0a333d, 0x10404b)
                 .inks(0xe8faff, 0x5ce1ff)
                 .quiet_inks(0xc0e2e4, 0xadd3d9)
                 .backdrop(0x041c28, 0x06443f)
                 .glow(0x5ce1ff)
-                .select(0x1b7fc4)
         } else {
-            d.surfaces(0xa9d8f4, 0xb4ddf5, 0xe1f3fc, 0xeefaff, 0xf7fcff)
+            d.surfaces(0xa9d8f4, 0xe0f4ff, 0xf7fcff, 0xeefaff, 0xf7fcff)
                 .inks(0x0f2a3d, 0x0f6fb0)
                 .backdrop(0x86c8f2, 0xdff2e2)
                 .glow(0xffffff)
-                .select(0x1876bd)
         })
+        .select(if dark { 0x074382 } else { 0x0756a6 })
         .shadow(if dark { 0x01121c } else { 0x1d5f8a })
         .build_of(SurfaceStyle::AquaGloss, 0.75, Radii { xs: 4.0, sm: 6.0, md: 9.0, lg: 12.0, xl: 16.0 }, true)
         .voice(
@@ -370,7 +376,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 580.0, 0.0),
         )
         .idiom(Idiom::new().selection(Selection::Gloss).tab(TabStyle::Gloss))
-        .ground(Texture::Pinstripe, if dark { 0.045 } else { 0.065 })
+        .atmosphere(crate::theme::Atmosphere::Aurora)
+        .reading_sheet()
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Standard),
 
         // The DMG's four shades and its cell grid. Selection is a pointing marker, as in a
@@ -459,5 +466,13 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         _ => d,
     };
-    draft.build()
+    let mut spec = draft.build();
+    if theme == DirectionTheme::RetroWin95 && dark {
+        spec.accent_ink = spec.accent;
+    }
+    if theme == DirectionTheme::FrutigerAero {
+        spec.bg_panel = spec.bg_panel.alpha(if dark { 0.82 } else { 0.88 });
+        spec.bg_sidebar = spec.bg_sidebar.alpha(if dark { 0.76 } else { 0.72 });
+    }
+    spec
 }

@@ -1,29 +1,51 @@
-//! Window-scale atmospheres. Only the unprinted margins receive pigment.
+//! Clockless window stocks. The source art doubles as the CPU fallback.
 use crate::{
     color::srgb,
-    material::fbm,
+    material::{self, Print, Texture},
+    reactive_field::Stock,
     theme::{Atmosphere, Paint},
 };
-use rune::{El, Pixels, col, el, row};
+use rune::{El, Live, Pixels, el};
 
 fn plane() -> El {
     el().absolute(0., 0.).w_full().h_full().inert().a11y_hidden()
 }
 
 pub fn layer(p: Paint) -> Option<El> {
+    let print = |texture, strength| material::overlay(Print::new(texture, p.spec.accent, strength), p.hair, 0.);
     let art = match p.spec.atmosphere {
         Atmosphere::None => return None,
-        Atmosphere::Wash => wash(p),
+        Atmosphere::Wash => wash(p).shader(Stock::Wash.shader(p.dark())),
+        Atmosphere::GrainField => plane()
+            .gradient(p.spec.accent.alpha(0.13), p.spec.bg_window.alpha(0.))
+            .children(print(Texture::Dither, 0.055))
+            .shader(Stock::Grain.shader(p.dark())),
+        Atmosphere::Aurora => plane()
+            .gradient(p.spec.bg_window, p.spec.bg_sidebar)
+            .shader(Stock::Aurora.shader(p.dark())),
+        Atmosphere::Risograph => plane()
+            .children(print(Texture::Halftone, 0.08))
+            .shader(Stock::Riso.shader(p.dark()).uniform_f32(0.)),
+        Atmosphere::Cyanotype => plane()
+            .fill(p.spec.bg_window)
+            .children(print(Texture::Grid, 0.85))
+            .shader(Stock::Blueprint.shader(p.dark())),
+        Atmosphere::VellumGold => gold(p, false, &Live::new([0.34, 0.22])),
         Atmosphere::Bokashi => {
-            let sky = srgb(if p.dark() { 0x080f24 } else { 0x123f68 });
-            let horizon = srgb(if p.dark() { 0x52658a } else { 0xd39946 });
-            plane().child(el().w_full().h(216.).linear_gradient(std::f32::consts::PI, [
-                (0., sky.alpha(0.52)), (0.46, sky.alpha(0.04)),
-                (0.66, horizon.alpha(0.23)), (1., horizon.alpha(0.)),
-            ]))
+            let sky = srgb(if p.dark() { 0x060a12 } else { 0x123f68 });
+            let horizon = srgb(if p.dark() { 0x4379a6 } else { 0xd39946 });
+            plane().child(el().w_full().h(216.).linear_gradient(
+                std::f32::consts::PI,
+                [
+                    (0., sky.alpha(0.52)),
+                    (0.46, sky.alpha(0.04)),
+                    (0.66, horizon.alpha(0.23)),
+                    (1., horizon.alpha(0.)),
+                ],
+            ))
         }
         Atmosphere::WindowLight => {
-            let sun = srgb(if p.dark() { 0xff9863 } else { 0xffefbc });
+            let sun = srgb(if p.dark() { 0x8acaff } else { 0xffefbc });
             plane()
                 .radial_gradient(
                     [0.12, 0.04],
@@ -35,81 +57,47 @@ pub fn layer(p: Paint) -> Option<El> {
                     ],
                 )
                 .child(window_light(p))
+                .shader(Stock::Lens.shader(p.dark()))
         }
     };
     Some(art.key("atmosphere").inert().a11y_hidden())
 }
 
-// A margin is a periodic strip measured in points. Only the *length* repeats;
-// a wide window exposes more of the same sheet instead of stretching the tooth.
-const LENGTH: usize = 512;
-const DEPTH: usize = 72;
-fn margin(side: usize, dark: bool) -> Pixels {
-    let vertical = side < 2;
-    let (w, h) = if vertical { (DEPTH, LENGTH) } else { (LENGTH, DEPTH) };
-    let mut rgba = Vec::with_capacity(w * h * 4);
-    let seed = 13 + side as i32 * 19;
-    let palette = if dark {
-        [[83., 151., 201.], [218., 167., 99.], [203., 98., 79.]]
-    } else {
-        [[36., 80., 126.], [196., 128., 41.], [179., 62., 35.]]
-    };
-    for y in 0..h {
-        for x in 0..w {
-            let (u, v) = if vertical { (y, x) } else { (x, y) };
-            let v = if side % 2 == 1 { DEPTH - 1 - v } else { v } as f32;
-            let u = u as f32;
-            let field = |cells, offset| fbm(u, v, LENGTH as f32, cells, seed + offset);
-            let pool = field(8, 0);
-            let tooth = field(186, 4);
-            let reach = 29. + 90. * pool + 26. * (field(34, 9) - 0.5) + 9. * (tooth - 0.5);
-            let depth = (1. - 2. * v / reach).clamp(0., 1.);
-            let dilution = depth * depth * (3. - 2. * depth);
-            let alpha = dilution * (0.055 + 0.26 * pool) * (0.55 + 0.9 * tooth);
-            let tint = (field(4, 13) * 2.6 - 0.65).clamp(0., 1.);
-            for (a, b) in palette[0].into_iter().zip(palette[1 + side % 2]) {
-                rgba.push((a + (b - a) * tint) as u8);
-            }
-            rgba.push((255. * alpha) as u8);
-        }
-    }
-    Pixels::from_rgba(w as u32, h as u32, rgba)
+pub(crate) fn gold(p: Paint, initial: bool, point: &Live<[f32; 2]>) -> El {
+    plane().fill(p.spec.bg_panel).border(1.5, p.spec.border_strong).shader(
+        Stock::Gold
+            .shader(p.dark())
+            .uniform_f32(f32::from(initial))
+            .live_vec2(point),
+    )
 }
-thread_local! {
-    static DAY: [Pixels;4] = std::array::from_fn(|i|margin(i,false));
-    static NIGHT: [Pixels;4] = std::array::from_fn(|i|margin(i,true));
-}
+
+// The source subtree is built even with GPU isolation. Keep fallback washes
+// analytical rather than rasterizing four noise textures on first paint.
 fn wash(p: Paint) -> El {
-    let strips = if p.dark() { &NIGHT } else { &DAY };
-    let (w, h) = (2. * DEPTH as f32, 2. * LENGTH as f32);
-    let side = |i: usize| {
-        strips.with(|tiles| {
-            if i < 2 {
-                el().w(w).h_full().pixels_tile(&tiles[i], [w, h])
-            } else {
-                el().h(w).w_full().pixels_tile(&tiles[i], [h, w])
-            }
-        })
+    let inks = if p.dark() {
+        [0x2d6658, 0xc99442, 0xa84232]
+    } else {
+        [0x24507e, 0xc48029, 0xb33e23]
+    };
+    let pool = |center, ink| {
+        let color = srgb(ink);
+        plane().radial_gradient(
+            center,
+            0.32,
+            [
+                (0., color.alpha(0.28)),
+                (0.68, color.alpha(0.04)),
+                (1., color.alpha(0.)),
+            ],
+        )
     };
     plane()
-        .child(
-            row()
-                .absolute(0., 0.)
-                .w_full()
-                .h_full()
-                .child(side(0))
-                .child(el().grow(1.))
-                .child(side(1)),
-        )
-        .child(
-            col()
-                .absolute(0., 0.)
-                .w_full()
-                .h_full()
-                .child(side(2))
-                .child(el().grow(1.))
-                .child(side(3)),
-        )
+        .gradient(srgb(inks[0]).alpha(0.09), srgb(inks[2]).alpha(0.05))
+        .child(pool([0., 0.], inks[0]))
+        .child(pool([0.84, 0.], inks[1]))
+        .child(pool([0.17, 1.], inks[2]))
+        .child(pool([1., 0.89], inks[0]))
 }
 
 // Project the window into a sheared coordinate frame. The penumbra widens
@@ -139,11 +127,14 @@ fn window_light(p: Paint) -> El {
         };
     }
     let beam = if p.dark() {
-        srgb(0xffb186).alpha(0.15)
+        srgb(0x8acaff).alpha(0.15)
     } else {
         srgb(0xfff2cc).alpha(0.68)
     };
-    plane().pixels_fit(&PANE.with(Clone::clone), rune::SurfaceFit::Fill).surface_anchor(rune::Align::Start, rune::Align::Start).pixels_tint(beam)
+    plane()
+        .pixels_fit(&PANE.with(Clone::clone), rune::SurfaceFit::Fill)
+        .surface_anchor(rune::Align::Start, rune::Align::Start)
+        .pixels_tint(beam)
 }
 
 #[cfg(test)]
@@ -157,10 +148,95 @@ mod tests {
         for theme in DirectionTheme::ALL {
             for dark in [false, true] {
                 let p = Paint::themed(theme, dark, Density::Standard, 2.0);
-                assert_eq!(layer(p).is_some(), p.spec.atmosphere != Atmosphere::None, "{}", theme.id());
+                assert_eq!(
+                    layer(p).is_some(),
+                    p.spec.atmosphere != Atmosphere::None,
+                    "{}",
+                    theme.id()
+                );
                 drawn += usize::from(layer(p).is_some());
             }
         }
-        assert_eq!(drawn, 6);
+        assert_eq!(drawn, 16);
+    }
+
+    #[test]
+    fn every_stock_has_visible_cpu_art() {
+        use rune::{Env, RendererKind, Runtime, render::cpu_boot};
+        for theme in DirectionTheme::VANGUARD.iter().copied() {
+            for dark in [false, true] {
+                let p = Paint::themed(theme, dark, Density::Standard, 1.);
+                if p.spec.atmosphere == Atmosphere::None {
+                    continue;
+                }
+                let mut rt = Runtime::new(
+                    p,
+                    |&p, _| el().size(320., 200.).fill(p.spec.bg_window).children(layer(p)),
+                    (320., 200.),
+                    Env::new(dark, 1.),
+                );
+                rt.set_renderer_kind(RendererKind::Cpu);
+                rt.frame(0.);
+                let scene = cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (320, 200), [0.; 4]);
+                let mut buf = vec![0; 320 * 200 * 4];
+                // Match the host’s CPU fallback: render isolated sources unshaded.
+                cpu_boot::paint(&scene.degraded(true), &mut cpu_boot::Target::new(&mut buf, 320, 200), 1).unwrap();
+                assert!(
+                    buf.as_chunks::<4>().0.iter().any(|px| px != &buf[..4]),
+                    "{theme:?} {dark}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires hardware Vulkan"]
+    fn stocks_are_ready_and_idle() -> Result<(), String> {
+        use crate::reactive_field::shaders;
+        use DirectionTheme::*;
+        use rune::{App, AppSpec, ShaderStatus, tooling::HeadlessStepperConfig};
+        let spec = AppSpec::new(
+            "Window stocks",
+            (640., 400.),
+            || (LiveDither, false),
+            |&(theme, dark), _| {
+                let p = Paint::themed(theme, dark, Density::Standard, 1.25);
+                el().size(640., 400.).fill(p.spec.bg_window).children(layer(p))
+            },
+        );
+        let mut gpu = App::new(spec).prewarm_shaders(shaders()).headless_stepper(
+            HeadlessStepperConfig::default()
+                .size(640., 400.)
+                .scale(1.25)
+                .settle_passes(0),
+        )?;
+        let info = gpu.gpu().adapter.get_info();
+        assert_eq!(format!("{:?}", info.backend), "Vulkan");
+        assert_ne!(format!("{:?}", info.device_type), "Cpu");
+        eprintln!("{}", info.name);
+        for (theme, family) in [
+            (LiveDither, 0),
+            (Blueprint, 0),
+            (Painterly, 1),
+            (RisographZine, 1),
+            (IlluminatedManuscript, 1),
+            (Lens, 2),
+            (FrutigerAero, 2),
+        ] {
+            for dark in [false, true] {
+                gpu.runtime_mut().update(move |state, _| *state = (theme, dark));
+                gpu.step_frames(4)?;
+                let status = gpu.inner.renderer.shader_status(&gpu.gpu().device, &shaders()[family]);
+                assert_eq!(status, ShaderStatus::Ready, "{theme:?}");
+                let frame = gpu.read_rgba_buffer()?;
+                assert!(frame.bytes.as_chunks::<4>().0.iter().any(|px| px != &frame.bytes[..4]));
+                let rt = gpu.runtime();
+                assert!(
+                    !rt.animating() && !rt.live_pending() && rt.next_wake().is_none() && rt.wake_deadline().is_none()
+                );
+                eprintln!("{theme:?} dark={dark} {status:?} idle");
+            }
+        }
+        gpu.finish()
     }
 }

@@ -522,6 +522,11 @@ pub enum Atmosphere {
     Wash,
     /// Daylight through a window out of frame, falling across the ground in panes.
     WindowLight,
+    GrainField,
+    Aurora,
+    Risograph,
+    Cyanotype,
+    VellumGold,
 }
 
 /// What stands before a navigation item's name.
@@ -1124,9 +1129,9 @@ impl ThemeDraft {
                 Selection::Invert => ink,
                 _ => accent,
             });
-            let on = pick_on_color(fill, bg_panel, ink);
             // Budget for the gel's highlight and shade, not just its flat middle.
             let gloss = self.idiom.selection == Selection::Gloss;
+            let on = if gloss { Color::WHITE } else { pick_on_color(fill, bg_panel, ink) };
             let fill = if gloss { rune_kit::legible_on_all(fill, &[on], 6.5) } else { fill };
             let floor = if gloss { 5.8 } else { 4.5 };
             (fill, on, rune_kit::legible_on_all(mix_srgb(fill, on, 0.86), &[fill], floor))

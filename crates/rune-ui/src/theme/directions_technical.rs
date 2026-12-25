@@ -36,11 +36,21 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             d.surfaces(0x101315, 0x141819, 0x181c1e, 0x1d2224, 0x212729)
                 .inks(0xe7e9e8, 0x48d597)
                 .primary(0x48d597)
+                .status(StatusPalette {
+                    success: role(0xbadc75, 0xbadc75),
+                    info: role(0x76caff, 0x58baff),
+                    ..StatusPalette::for_appearance(true)
+                })
                 .borders(0x42494c, 0x2c3235)
         } else {
             d.surfaces(0xe3e6e4, 0xe9ebea, 0xf4f5f4, 0xfcfdfc, 0xffffff)
                 .inks(0x0b1416, 0x0b7a50)
                 .primary(0x0b1416)
+                .status(StatusPalette {
+                    success: role(0x486811, 0x567918),
+                    info: role(0x145c9a, 0x126eb2),
+                    ..StatusPalette::for_appearance(false)
+                })
                 .borders(0xb3bcb8, 0xd5dad7)
         })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_CRISP, false)
@@ -56,7 +66,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new().quiet_marks().chart(ChartStyle::Cells)
+            Idiom::new().chart(ChartStyle::Cells)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
                 .badge(BadgeStyle::Outline)
@@ -136,7 +146,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .print_ink(0x9cc4ee)
         } else {
             d.surfaces(0xdfe9f3, 0xe6eef6, 0xf4f8fc, 0xfbfdff, 0xffffff)
-                .inks(0x0d3a73, 0x0a56b8)
+                .inks(0x0d3a73, 0x0a4fa8)
                 .borders(0x2d68a8, 0x9dbbd9)
                 .print_ink(0x2d68a8)
         })
@@ -158,9 +168,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Square)
                 .header(HeaderStyle::TitleBlock),
         )
-        .ground(Texture::Grid, if dark { 0.30 } else { 0.26 })
-        .sidebar_fade(0.45)
-        .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
+        .atmosphere(crate::theme::Atmosphere::Cyanotype)
+        .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
 
         // NERV: a restrained operational screen so that a warning can take it over. Warm white
         // for reading, signal orange for structure, alarm red for intervention.
@@ -169,6 +178,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .inks(0xf6e3cc, 0xff8a1f)
                 .quiet_inks(0xcb935a, 0xb77d47)
                 .select(0x000000)
+                .print_ink(0x281204)
+                .ground(Texture::Scanline, 0.04)
+                .panel(Texture::Scanline, 0.04)
                 .borders(0xc8701f, 0x4a2306)
                 .status(StatusPalette {
                     success: role(0x4dffbe, 0x4dffbe),
@@ -177,17 +189,18 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                     info: role(0xffb27a, 0xff8a1f),
                 })
         } else {
-            d.surfaces(0xe6e3dc, 0xebe8e2, 0xf6f4ef, 0xffffff, 0xffffff)
-                .inks(0x15110d, 0xa43800)
-                .borders(0x8f8779, 0xd6cfc2)
+            d.surfaces(0xe6e8e6, 0xededeb, 0xf6f7f5, 0xffffff, 0xffffff)
+                .inks(0x0e0f10, 0xd84600)
+                .select(0xe1e5e4)
+                .borders(0x1a1c1e, 0xc7cac6)
                 .status(StatusPalette {
-                    success: role(0x00674c, 0x00674c),
-                    warning: role(0x924000, 0x924000),
-                    danger: role(0xc21b12, 0xc21b12),
-                    info: role(0x345267, 0x345267),
+                    success: role(0x007a52, 0x007a52),
+                    warning: role(0xd84600, 0xd84600),
+                    danger: role(0xd41610, 0xd41610),
+                    info: role(0x0e4f78, 0x0e4f78),
                 })
         })
-        .primary(if dark { 0xff8a1f } else { 0xa43800 })
+        .primary(if dark { 0xff8a1f } else { 0xd84600 })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
@@ -197,14 +210,14 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(CONDENSED, 800.0, -0.12)
                 .label_upper()
                 .label_scale(1.16)
-                .meta(Family::Sans)
+                .meta(Family::Mono)
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new().quiet_marks()
-                .selection(Selection::Outline)
+            Idiom::new().quiet_marks().chart(ChartStyle::Reticle)
+                .selection(Selection::Brackets)
                 .tab(TabStyle::Invert)
-                .label(LabelStyle::Rule, LabelInk::Accent)
+                .label(LabelStyle::Tag, LabelInk::Accent)
                 .badge(BadgeStyle::Solid)
                 .marker(Marker::Bar)
                 .header(HeaderStyle::Plain),
@@ -247,7 +260,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         } else {
             d.surfaces(0xe7e7e4, 0xf2f2f0, 0xffffff, 0xf6f6f4, 0xffffff).inks(0x0a0a0a, 0xe30613)
         })
-        .borders(if dark { 0xf5f5f2 } else { 0x0a0a0a }, if dark { 0x2c2c2c } else { 0xd9d9d6 })
+        .borders(if dark { 0x8a8a86 } else { 0x0a0a0a }, if dark { 0x2c2c2c } else { 0xd9d9d6 })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
@@ -319,6 +332,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
     let mut spec = draft.build();
     if theme == DirectionTheme::SwissTypographic {
         spec.focus = spec.ink;
+        if dark {
+            spec.accent_ink = spec.accent;
+        }
     }
     spec
 }

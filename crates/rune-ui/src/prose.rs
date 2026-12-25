@@ -50,9 +50,8 @@ impl Prose {
 /// How many lines of the reading face an initial stands.
 const INITIAL_LINES: f32 = 2.0;
 
-/// A raised initial: the letter stands on the first line's own baseline and rises above the
-/// paragraph, and only that first line makes room for it. Every later line runs from the
-/// margin, so nothing is left indented under a letter that has already ended.
+/// An illuminated initial occupies a three-line square beside the opening
+/// paragraph. A plain raised initial hangs from the first baseline only.
 fn opening(p: Paint, style: Lead, first: &str, para: impl Fn(String, String) -> El) -> El {
     let mut chars = first.chars();
     let Some(initial) = chars.next().filter(|c| c.is_alphanumeric()) else {
@@ -61,25 +60,39 @@ fn opening(p: Paint, style: Lead, first: &str, para: impl Fn(String, String) -> 
     let initial = initial.to_uppercase().next().unwrap_or(initial);
     let rest = chars.as_str().to_owned();
     let s = p.spec;
+    if style == Lead::Illuminated {
+        let side = 3. * p.reading().line_height;
+        let size = (side * 0.79).round();
+        let face = rune::TextStyle::new(size, s.type_voice.display_weight).family(s.type_voice.display_family).lh(size);
+        let point = rune::Live::new([0.34, 0.22]);
+        let mut cell = row()
+            .key("initial-cell")
+            .size(side, side)
+            .min_w(side)
+            .center()
+            .a11y_hidden()
+            .child(crate::atmosphere::gold(p, true, &point))
+            .child(text(initial.to_string()).key("initial").font(face).color(s.accent).nowrap());
+        if !p.reduced_motion {
+            cell = cell.bind_path(move |_, patch| {
+                let point = point.clone();
+                patch.on_pointer_move_any(move |ev, tx| {
+                    point.set([(ev.x / side).clamp(0., 1.), (ev.y / side).clamp(0., 1.)]);
+                    tx.live_only();
+                });
+            });
+        }
+        return row().key("opening").w_full().gap(10.).label(first.to_owned()).child(cell)
+            .child(para("p-0".to_owned(), rest).grow(1.).shrink().min_w(0.).a11y_hidden());
+    }
     let size = (INITIAL_LINES * p.reading().line_height * 0.9).round();
     let face = rune::TextStyle::new(size, s.type_voice.display_weight).family(s.type_voice.display_family).lh(size);
     let letter = text(initial.to_string()).key("initial").font(face).nowrap().a11y_hidden();
     // Measured, not guessed: the first line starts exactly where the letter ends.
     // (Less the letter's own right-hand bearing, which at this size is a visible gap.)
     let wide = (crate::fonts::measure_cached(face, &initial.to_string()) - size * 0.07).ceil();
-    let (cell, room) = match style {
-        // A versal: the letter alone, in the rubric's red, a hairline of the same red under
-        // it. No box is drawn round it; the letter is the first letter of its word.
-        Lead::Illuminated => (
-            row()
-                .key("initial-cell")
-                .items_baseline()
-                .border_sides([0.0, 0.0, 1.0, 0.0], s.accent_ink.alpha(0.55))
-                .child(letter.color(s.accent_ink)),
-            wide + 1.0,
-        ),
-        _ => (row().key("initial-cell").items_baseline().child(letter.color(p.text())), wide + 1.0),
-    };
+    let cell = row().key("initial-cell").items_baseline().child(letter.color(p.text()));
+    let room = wide + 1.;
     // The cell takes no width of its own: it hangs into the room the first line leaves it.
     // The whole paragraph is still read out as one; the initial is decoration over its letter.
     row()
