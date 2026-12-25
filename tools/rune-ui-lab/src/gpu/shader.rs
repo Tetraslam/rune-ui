@@ -1,8 +1,20 @@
 use crate::Result;
 use rune::{
-    App, AppSpec, Color, Cx, El, Live, ShaderStatus, el, tooling::headless::HeadlessStepperConfig,
+    App, AppSpec, Color, Cx, El, ElementShader, Live, ShaderStatus, el,
+    tooling::headless::HeadlessStepperConfig,
 };
 use rune_ui::reactive_field as field;
+// reactive_field packs stock.wgsl and the following draw-wide branches
+// into three pipelines. Ready proves compilation; draw each branch too.
+const STOCKS: [(&str, usize, f32); 7] = [
+    ("grain_gradient", 0, 1.),
+    ("cyanotype", 0, 2.),
+    ("watercolor_wash", 1, 1.),
+    ("riso", 1, 2.),
+    ("vellum_gold", 1, 3.),
+    ("lens_atmosphere", 2, 1.),
+    ("aero_aurora", 2, 2.),
+];
 struct Fields {
     phase: Live<f32>,
     point: Live<[f32; 2]>,
@@ -16,16 +28,31 @@ fn view(s: &Fields, cx: &mut Cx<Fields>) -> El {
             .radius(24.)
             .clip_rounded(24.)
     };
-    el().size(480., 128.)
+    let mut root = el()
+        .size(480., 512.)
         .fill(Color::BLACK)
         .child(host(0.).child(field::warp(renderer, &s.phase, true)))
         .child(host(1.).child(field::ink(renderer, s.ink)))
-        .child(field::optical_surface(host(2.), renderer, &s.point, false))
+        .child(field::optical_surface(host(2.), renderer, &s.point, false));
+    let specs = field::shaders();
+    for (i, (_, family, mode)) in STOCKS.into_iter().enumerate() {
+        root = root.child(
+            el().absolute(16. + (i % 3) as f32 * 160., 144. + (i / 3) as f32 * 128.)
+                .size(128., 96.)
+                .fill(Color::BLACK)
+                .shader(
+                    ElementShader::new(&specs[family])
+                        .uniform_f32(mode)
+                        .uniform_f32(0.),
+                ),
+        );
+    }
+    root
 }
 pub fn proof(scale: f32) -> Result {
     let app = App::new(AppSpec::new(
         "fields",
-        (480., 128.),
+        (480., 512.),
         || Fields {
             phase: Live::new(0.),
             point: Live::new([0.2, 0.2]),
@@ -36,7 +63,7 @@ pub fn proof(scale: f32) -> Result {
     .prewarm_shaders(field::shaders());
     let mut s = app.headless_stepper(
         HeadlessStepperConfig::default()
-            .size(480., 128.)
+            .size(480., 512.)
             .scale(scale)
             .settle_passes(0),
     )?;
@@ -47,16 +74,36 @@ pub fn proof(scale: f32) -> Result {
     }
     s.runtime_mut().check_live_only(false);
     s.step_frames(4)?;
-    for shader in field::shaders() {
+    for (family, shader) in field::shaders().into_iter().enumerate() {
         // The pinned stepper compiles synchronously but does not flush status
         // to Runtime like a window host. Query the compiling renderer directly.
         let status = s.inner.renderer.shader_status(&s.gpu().device, &shader);
         if !matches!(status, ShaderStatus::Ready) {
-            return Err(format!("shader not ready: {status:?}"));
+            return Err(format!("[SHADER_NOT_READY] family={family} {status:?}"));
         }
     }
     let mut before = s.read_rgba_buffer()?;
+    println!("stock Ready (shared WGSL)");
     let mut errors = vec![];
+    for (i, (name, _, _)) in STOCKS.into_iter().enumerate() {
+        let [l, t, r, b] = super::pixels::crop(
+            [
+                20. + (i % 3) as f32 * 160.,
+                148. + (i / 3) as f32 * 128.,
+                120.,
+                88.,
+            ],
+            &before,
+            0.,
+            scale,
+        )?;
+        let first = before.pixel(l as u32, t as u32);
+        let varied = (t..b).any(|y| (l..r).any(|x| before.pixel(x as u32, y as u32) != first));
+        if !varied {
+            errors.push(format!("{name} flat stock output"));
+        }
+        println!("{name} Ready varied={varied}");
+    }
     for (i, name) in ["warp", "ink", "light"].into_iter().enumerate() {
         let rt = s.runtime_mut();
         let stats = (rt.stats.rebuilds, rt.stats.relayouts);
@@ -73,7 +120,7 @@ pub fn proof(scale: f32) -> Result {
         let rt = s.runtime();
         let delta = (rt.stats.rebuilds - stats.0, rt.stats.relayouts - stats.1);
         let (mut changed, mut bleed) = (0, 0);
-        for y in 0..after.height {
+        for y in 0..(128. * scale) as u32 {
             for x in 0..after.width {
                 let px = (x as f32 + 0.5) / scale;
                 let py = (y as f32 + 0.5) / scale;
@@ -130,7 +177,9 @@ pub fn proof(scale: f32) -> Result {
                 ShaderStatus::Ready
             )
         {
-            errors.push(format!("folio {scene}/{key} missing or not ready"));
+            errors.push(format!(
+                "[SHADER_NOT_READY] folio {scene}/{key} missing or not ready"
+            ));
             folio.finish()?;
             continue;
         }

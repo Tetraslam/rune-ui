@@ -6,7 +6,7 @@ use rune::{
 pub mod gallery;
 pub mod shader;
 use std::{fs, path::Path};
-mod pixels;
+pub mod pixels;
 type Stepper<S> = HeadlessStepper<S>;
 fn config(a: Appearance, c: Case, fps: usize) -> HeadlessStepperConfig {
     HeadlessStepperConfig::default()
@@ -61,7 +61,51 @@ fn percentiles(times: &mut [f64]) -> Option<[f64; 3]> {
     Some([50usize, 95, 99].map(|p| times[(p * times.len()).div_ceil(100) - 1]))
 }
 
+pub fn check_cold_budget(cold_ms: &PassTimings, budget_cold_ms: f64) -> Result {
+    let p = cold_ms;
+    let cpu = p.total_cpu_ms();
+    let limit = budget_cold_ms;
+    // Rune update includes layout and paint. Compare exclusive costs.
+    let stages = [
+        ("update", (p.update_ms - p.layout_ms - p.paint_ms).max(0.)),
+        ("layout", p.layout_ms),
+        ("paint", p.paint_ms),
+        ("encode", p.encode_ms),
+    ];
+    let (stage, ms) = stages
+        .into_iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .ok_or("no CPU stages")?;
+    if !limit.is_finite()
+        || limit <= 0.
+        || cpu >= limit
+        || p.gpu_ms
+            .is_none_or(|g| !g.is_finite() || g < 0. || g >= limit)
+    {
+        let gpu = p
+            .gpu_ms
+            .map_or_else(|| "unavailable".into(), |g| format!("{g:.2}ms"));
+        return Err(format!(
+            "[COLD_START_STALL] CPU {cpu:.2}ms ({stage}={ms:.2}ms), GPU {gpu}; both must be < {limit}ms"
+        ));
+    }
+    Ok(())
+}
+fn check_instances(peak: u32) -> Result {
+    if peak > 24_000 {
+        return Err(format!("[INSTANCE_CEILING] instances_peak={peak} > 24000"));
+    }
+    Ok(())
+}
+
 pub fn perf<S: Demo>(cases: &[Case], o: &crate::Options) -> Result {
+    perf_with_cold_budget::<S>(cases, o, (o.cmd == "bench").then_some(25.))
+}
+pub fn perf_with_cold_budget<S: Demo>(
+    cases: &[Case],
+    o: &crate::Options,
+    budget_cold_ms: Option<f64>,
+) -> Result {
     let (mut rebuilds, mut relayouts, mut instances) = (0, 0, 0);
     let mut first = None;
     let mut samples: [Vec<f64>; 6] = Default::default();
@@ -79,7 +123,8 @@ pub fn perf<S: Demo>(cases: &[Case], o: &crate::Options) -> Result {
         }
         // Mount each scene and prime pipelines and glyphs before its first input.
         let cold = step(s, c, 0, 120)?;
-        first.get_or_insert(cold.total_cpu_ms());
+        instances = instances.max(cold.instance_count);
+        first.get_or_insert(cold);
         // A layout callback may change the virtual viewport on the next frame.
         // Prime the final geometry as well, never consuming a scripted action.
         let start = if o.cmd == "bench" {
@@ -88,7 +133,7 @@ pub fn perf<S: Demo>(cases: &[Case], o: &crate::Options) -> Result {
             1
         };
         for t in 1..start {
-            step(s, c, t, 120)?;
+            instances = instances.max(step(s, c, t, 120)?.instance_count);
         }
         let before = (s.runtime().stats.rebuilds, s.runtime().stats.relayouts);
         let mut peak = (0., 0);
@@ -114,13 +159,27 @@ pub fn perf<S: Demo>(cases: &[Case], o: &crate::Options) -> Result {
         relayouts += s.runtime().stats.relayouts - before.1;
         Ok(())
     })?;
-    let first = first.ok_or("no scenes")?;
+    let cold = first.ok_or("no scenes")?;
+    let first = cold.total_cpu_ms();
     let count = samples[0].len();
     let gpu_frames = samples[1].len();
     let mut fields = vec![format!(
         r#""frames":{count},"gpu_frames":{gpu_frames},"runs":{},"first_frame_ms":{first},"rebuilds":{rebuilds},"relayouts":{relayouts},"instances_peak":{instances}"#,
         o.runs
     )];
+    for (name, value) in [
+        ("cpu", Some(first)),
+        ("gpu", cold.gpu_ms),
+        ("update", Some(cold.update_ms)),
+        ("layout", Some(cold.layout_ms)),
+        ("paint", Some(cold.paint_ms)),
+        ("encode", Some(cold.encode_ms)),
+    ] {
+        let ms = value
+            .filter(|v| v.is_finite())
+            .map_or_else(|| "null".into(), |v| v.to_string());
+        fields.push(format!(r#""cold_{name}_ms":{ms}"#));
+    }
     println!("first-frame CPU {first:.3} ms");
     let mut failed = false;
     for (name, times) in ["cpu", "gpu", "update", "layout", "paint", "encode"]
@@ -152,6 +211,10 @@ pub fn perf<S: Demo>(cases: &[Case], o: &crate::Options) -> Result {
         }
     }
     println!("LAB_JSON {{{}}}", fields.join(","));
+    check_instances(instances)?;
+    if let Some(limit) = budget_cold_ms {
+        check_cold_budget(&cold, limit)?;
+    }
     if failed {
         return Err("frame budget failed".into());
     }
@@ -299,6 +362,27 @@ fn strip<S: Demo>(c: Case, o: &crate::Options, key: &str, path: &Path) -> Result
 mod tests {
     use super::*;
 
+    #[test]
+    fn cold_gate_attributes_nested_cpu_and_requires_gpu() {
+        let mut p = PassTimings {
+            update_ms: 30.,
+            paint_ms: 26.1,
+            encode_ms: 4.2,
+            gpu_ms: Some(3.),
+            ..Default::default()
+        };
+        let error = check_cold_budget(&p, 25.).unwrap_err();
+        assert!(error.contains("[COLD_START_STALL]") && error.contains("paint=26.10"));
+        p.update_ms = 2.;
+        p.paint_ms = 1.;
+        assert!(check_cold_budget(&p, 25.).is_ok());
+        for gpu in [None, Some(25.), Some(f64::NAN)] {
+            p.gpu_ms = gpu;
+            assert!(check_cold_budget(&p, 25.).is_err());
+        }
+        assert!(check_instances(24000).is_ok());
+        assert!(check_instances(24001).is_err());
+    }
     #[test]
     fn nearest_rank_rejects_invalid_timings_and_preserves_the_tail() {
         assert_eq!(percentiles(&mut []), None);

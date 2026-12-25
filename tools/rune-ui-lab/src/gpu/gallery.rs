@@ -6,8 +6,8 @@ use std::{
 };
 
 // Box-filter full-resolution pixels, preserving the aspect ratio even at fractional DPI.
-fn tile_size(o: &Options) -> (usize, usize) {
-    let (w, h) = o.a.size;
+fn tile_size(a: Appearance) -> (usize, usize) {
+    let (w, h) = a.size;
     let scale = 480. / w.max(h);
     (
         (w * scale).round().max(1.) as usize,
@@ -37,14 +37,50 @@ fn thumbnail(frame: &RgbaFrame, (w, h): (usize, usize)) -> Vec<u8> {
     bytes
 }
 
+// IEC sRGB -> D65 XYZ -> CIE L*a*b*. Average the image spatially before
+// comparing corresponding patches; averaging Lab over a whole window loses accents.
+fn lab(rgb: &[u8]) -> [f64; 3] {
+    let [r, g, b] = [0, 1, 2].map(|i| super::pixels::linear(rgb[i]));
+    let f = |t: f64| {
+        if t > 216. / 24389. {
+            t.cbrt()
+        } else {
+            (841. / 108.) * t + 4. / 29.
+        }
+    };
+    let x = f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047);
+    let y = f(0.2126729 * r + 0.7151522 * g + 0.072175 * b);
+    let z = f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883);
+    [116. * y - 16., 500. * (x - y), 200. * (y - z)]
+}
+fn compare(a: &str, b: &str, left: &[[f64; 3]], right: &[[f64; 3]]) -> Result {
+    let distance = left
+        .iter()
+        .zip(right)
+        .map(|(p, q)| (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f64>().sqrt())
+        .sum::<f64>()
+        / left.len() as f64;
+    if distance < 6. {
+        return Err(format!(
+            "[PALETTE_COLLISION] {a} vs {b}: mean ΔE76={distance:.3} < 6"
+        ));
+    }
+    Ok(())
+}
+
 pub fn plate<S: Demo>(o: &Options) -> Result {
     let base = o.out.as_ref().ok_or("missing output")?;
-    let mut s = S::app(S::spec()).headless_stepper(config(o.a, S::CASES[0], 120))?;
+    render::<S>(base, o.a, o.sheet)
+}
+fn render<S: Demo>(base: &Path, a: Appearance, sheet: bool) -> Result {
+    let mut s = S::app(S::spec()).headless_stepper(config(a, S::CASES[0], 120))?;
     s.step_frames(4)?;
     let frame = s.read_rgba_buffer()?;
     s.finish()?;
-    if o.sheet {
-        fs::write(base.with_extension("rgba"), thumbnail(&frame, tile_size(o)))
+    fs::write(base.with_extension("swatch"), thumbnail(&frame, (32, 20)))
+        .map_err(|e| e.to_string())?;
+    if sheet {
+        fs::write(base.with_extension("rgba"), thumbnail(&frame, tile_size(a)))
             .map_err(|e| e.to_string())?;
     }
     save(
@@ -55,11 +91,26 @@ pub fn plate<S: Demo>(o: &Options) -> Result {
 }
 
 pub fn manifest(o: &Options, app: &str) -> Result {
-    let out = o.out.as_ref().ok_or("missing output")?;
-    let (w, h) = tile_size(o);
-    let width = 3 * (w + 8) + 8;
-    let height = VANGUARD.len().div_ceil(3) * (h + 8) + 8;
-    let sheet = o.sheet;
+    assemble(
+        o.out.as_deref().ok_or("missing output")?,
+        o.a,
+        o.sheet,
+        app,
+        &VANGUARD,
+    )
+}
+fn assemble(
+    out: &Path,
+    a: Appearance,
+    sheet: bool,
+    app: &str,
+    themes: &[rune_ui::DirectionTheme],
+) -> Result {
+    let mut errors = vec![];
+    let (w, h) = tile_size(a);
+    let width = 4 * (w + 8) + 8;
+    let height = themes.len().div_ceil(4) * (h + 8) + 8;
+
     let mut fingerprints = HashMap::new();
     let mut plates = vec![];
     let mut sheets = vec![];
@@ -69,7 +120,8 @@ pub fn manifest(o: &Options, app: &str) -> Result {
         } else {
             vec![]
         };
-        for (i, theme) in VANGUARD.iter().enumerate() {
+        let mut palette: Vec<(String, Vec<[f64; 3]>)> = vec![];
+        for (i, theme) in themes.iter().enumerate() {
             let id = theme.id();
             let name = format!("{app}-{id}-{mode}");
             // All cells use the same PNG encoder. Catch accidental theme fallback
@@ -81,8 +133,21 @@ pub fn manifest(o: &Options, app: &str) -> Result {
             if let Some(previous) = fingerprints.insert(hash.finish(), path)
                 && fs::read(&previous).map_err(|e| e.to_string())? == bytes
             {
-                return Err(format!("{name} duplicates {}", previous.display()));
+                errors.push(format!("{name} duplicates {}", previous.display()));
             }
+            let swatch = out.join(format!("{name}.swatch"));
+            let data = fs::read(&swatch).map_err(|e| format!("{name}: {e}"))?;
+            if data.len() != 32 * 20 * 4 {
+                return Err(format!("invalid fingerprint {name}"));
+            }
+            let colors: Vec<_> = data.as_chunks::<4>().0.iter().map(|p| lab(p)).collect();
+            for (other, prior) in &palette {
+                if let Err(e) = compare(other, &name, prior, &colors) {
+                    errors.push(e)
+                }
+            }
+            palette.push((name.clone(), colors));
+            fs::remove_file(swatch).map_err(|e| e.to_string())?;
             plates.push(format!(
                 r#"{{"theme":"{id}","appearance":"{mode}","file":"{name}.png"}}"#
             ));
@@ -95,7 +160,7 @@ pub fn manifest(o: &Options, app: &str) -> Result {
                 return Err(format!("invalid tile {name}"));
             }
             for (y, row) in data.chunks_exact(4 * w).enumerate() {
-                let dst = 4 * ((8 + i / 3 * (h + 8) + y) * width + 8 + i % 3 * (w + 8));
+                let dst = 4 * ((8 + i / 4 * (h + 8) + y) * width + 8 + i % 4 * (w + 8));
                 pixels[dst..dst + row.len()].copy_from_slice(row);
             }
             fs::remove_file(tile).map_err(|e| e.to_string())?;
@@ -108,11 +173,78 @@ pub fn manifest(o: &Options, app: &str) -> Result {
     }
     let json = format!(
         r#"{{"app":"{app}","scale":{},"logical_size":[{},{}],"contact_sheets":[{}],"plates":[{}]}}"#,
-        o.a.scale,
-        o.a.size.0,
-        o.a.size.1,
+        a.scale,
+        a.size.0,
+        a.size.1,
         sheets.join(","),
         plates.join(",\n")
     );
-    fs::write(out.join("manifest.json"), json).map_err(|e| e.to_string())
+    fs::write(out.join("manifest.json"), json).map_err(|e| e.to_string())?;
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn d65_and_near_duplicate() {
+        let red = lab(&[255, 0, 0]);
+        for (got, want) in red.into_iter().zip([53.24, 80.09, 67.20]) {
+            assert!((got - want).abs() < 0.01);
+        }
+        let left = [red; 640];
+        let mut right = [lab(&[253, 1, 2]); 640];
+        right[0] = lab(&[0, 0, 255]);
+        assert!(
+            compare("a", "b", &left, &right)
+                .unwrap_err()
+                .contains("[PALETTE_COLLISION]")
+        );
+        assert!(compare("a", "b", &left, &[lab(&[0, 0, 255]); 640]).is_ok());
+    }
+
+    // Exercise the library's entire registry, even if the CLI registry drifts.
+    #[test]
+    #[ignore = "requires Vulkan and RUNE_GALLERY_OUT"]
+    fn vanguard_gpu() -> Result {
+        let dir =
+            std::path::PathBuf::from(std::env::var("RUNE_GALLERY_OUT").map_err(|e| e.to_string())?);
+        let a = Appearance::default();
+        if let Ok(name) = std::env::var("RUNE_GALLERY_CELL") {
+            return render::<rune_ui_showcase::App>(
+                &dir.join(name),
+                Appearance {
+                    dark: std::env::var("RUNE_DARK").as_deref() == Ok("1"),
+                    ..a
+                },
+                true,
+            );
+        }
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let themes = rune_ui::DirectionTheme::VANGUARD;
+        for theme in themes {
+            for mode in ["light", "dark"] {
+                let name = format!("showcase-{}-{mode}", theme.id());
+                let status =
+                    std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                        .args(["--ignored", "--exact", "gpu::gallery::tests::vanguard_gpu"])
+                        .env_remove("DISPLAY")
+                        .env_remove("WAYLAND_DISPLAY")
+                        .env_remove("WAYLAND_SOCKET")
+                        .env("RUNE_GALLERY_CELL", &name)
+                        .env("RUNE_VIEW", "inbox")
+                        .env("RUNE_THEME", theme.id())
+                        .env("RUNE_DARK", if mode == "dark" { "1" } else { "0" })
+                        .status()
+                        .map_err(|e| e.to_string())?;
+                if !status.success() {
+                    return Err(name);
+                }
+            }
+        }
+        assemble(&dir, a, true, "showcase", themes)
+    }
 }
