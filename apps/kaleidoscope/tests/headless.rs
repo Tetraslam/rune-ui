@@ -186,7 +186,68 @@ fn inspector_clears_dock_and_transport_thumbs_match() {
     let rt = scene("inspector");
     let [_, y, _, h] = rect(&rt, "Credits");
     assert!(y + h <= rect(&rt, "split-detail")[1] + rect(&rt, "split-detail")[3]);
-    let [_, _, w, h] = rect(&rt, "seek-thumb");
-    assert_eq!([w, h], [12., 12.]);
-    assert_eq!(rect(&rt, "knob")[2..], [w, h]);
+    let thumbs: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.key.as_deref() == Some("thumb"))
+        .map(|e| e.rect)
+        .collect();
+    assert_eq!(thumbs.len(), 2);
+    assert_eq!(thumbs[0][1..], thumbs[1][1..]);
+    for key in ["timeline", "volume", "find-input"] {
+        assert!(rect(&rt, key)[3] >= 24., "{key}");
+    }
+    for key in ["Favorite", "enqueue"] {
+        assert_eq!(rect(&rt, key)[3], rect(&rt, "resume")[3]);
+    }
+}
+#[test]
+fn search_clear_restores_library() {
+    let mut rt = scene("empty-search");
+    let [_, _, w, h] = rect(&rt, "search-clear");
+    assert!(w >= 24. && h >= 24.);
+    press(&mut rt, "search-clear");
+    settle(&mut rt, 1.);
+    assert_eq!(rt.state.visible().len(), 36);
+}
+#[test]
+fn clear_queue_updates_projection() {
+    let mut rt = scene("queue");
+    press(&mut rt, "clear-queue");
+    settle(&mut rt, 1.);
+    assert!(rt.find("next-3").is_none());
+    key(&mut rt, Key::Escape);
+    settle(&mut rt, 2.);
+    press(&mut rt, "Queue");
+    settle(&mut rt, 3.);
+    assert!(rt.state.visible().is_empty());
+}
+#[test]
+fn scrub_cancel_restores_playhead() {
+    let mut rt = scene("library");
+    let before = rt.state.position();
+    let [x, y, w, h] = rect(&rt, "timeline");
+    rt.pointer_down(x + w * 0.6, y + h / 2.);
+    rt.pointer_move(x + w * 0.8, y + h / 2.);
+    rt.frame(1.);
+    assert_ne!(rt.state.position(), before);
+    rt.cancel_pointer();
+    settle(&mut rt, 1.1);
+    assert_eq!(rt.state.position(), before);
+}
+
+#[test]
+fn chapter_marker_tracks_seek_and_filter_hit_boxes_stay_separate() {
+    let mut rt = scene("inspector");
+    for name in ["The crossing", "Interlude"] {
+        let [_, y, _, h] = rect(&rt, name);
+        let [_, top, _, height] = rect(&rt, "current-chapter");
+        assert!((top + height / 2. - y - h / 2.).abs() < 1.);
+        if name == "The crossing" {
+            press(&mut rt, "Interlude");
+            settle(&mut rt, 1.);
+        }
+    }
+    let [x, _, w, _] = rect(&rt, "tab-Unwatched");
+    assert!(w > 80. && x + w <= rect(&rt, "tab-4K HDR")[0]);
 }

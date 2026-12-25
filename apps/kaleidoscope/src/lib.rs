@@ -70,6 +70,8 @@ impl Default for Library {
             ("F", "Toggle favorite"),
             ("Q", "Add to queue"),
             ("I", "Toggle inspector"),
+            ("W", "Toggle watched"),
+            ("E", "Edit metadata"),
         ] {
             assert!(
                 commands
@@ -292,7 +294,7 @@ impl Library {
                 };
                 match key {
                     "play" => self.play(id),
-                    "edit" => {
+                    "edit" | "E" => {
                         self.editing = id;
                         self.edit = TextEdit::new(&self.editions[id].title);
                         self.layers.push(
@@ -312,7 +314,7 @@ impl Library {
                             self.editions[i].favorite = next
                         }
                     }
-                    "watched" => {
+                    "watched" | "W" => {
                         let next = self.editions[id].position < duration(id);
                         for i in targets {
                             self.editions[i].position = if next { duration(i) } else { 0. }
@@ -393,7 +395,9 @@ fn key(s: &mut Library, e: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Home => Nav::Home,
         Key::End => Nav::End,
         Key::Enter => {
-            s.detail.open = true;
+            if let Some(id) = s.selected() {
+                s.play(id);
+            }
             return true;
         }
         Key::Escape => {
