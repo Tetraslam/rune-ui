@@ -1,23 +1,10 @@
 use super::*;
 use player::PLAY;
-use rune::{Cx, El, Icon, Mods, ScrollSpec, col, el, icon, row, text, text_input, tok::TextStyle};
+use rune::{Cx, El, Icon, ScrollSpec, col, el, icon, row, text, tok::TextStyle};
 use rune_ui::{
     controls_extra::Aspect,
     popover::{ContextEntry, ContextItem},
 };
-pub fn tool(p: Paint, name: &str, glyph: &'static Icon) -> El {
-    el().key(name.to_owned())
-        .label(name.to_owned())
-        .role("button")
-        .focusable(true)
-        .size(30., 30.)
-        .center()
-        .radius(p.round(6.))
-        .hover(p.k.c.hover)
-        .press(p.k.c.pressed)
-        .focus_ring(1., 1., p.accent())
-        .child(icon(glyph, 17.).color(p.text()))
-}
 fn heading(p: Paint, title: &str, size: f32) -> El {
     let size = p.spec.type_voice.display_size(size);
     text(p.format_title(title))
@@ -82,6 +69,7 @@ fn cell(s: &Library, p: Paint, id: usize, w: f32, wide: bool) -> El {
         p.theme,
         p.dark(),
         p.reduced_motion,
+        p.density,
         w.to_bits(),
         wide,
         selected,
@@ -170,47 +158,24 @@ fn card(s: &Library, p: Paint, id: usize, w: f32, wide: bool, selected: bool) ->
                 .inert(),
         );
     }
-    slot = slot
-        .on_press(move |s: &mut Library, tx: &mut Tx| {
-            s.pick(id, false, false);
+    Selection::bind_press(slot, id, |s: &mut Library, id, shift, add, tx| {
+        s.pick(id, shift, add);
+        if !shift && !add {
             s.detail.open = true;
-            tx.focus("grid", false)
-        })
-        .on_hover_change(move |s: &mut Library, on, tx| s.hover(id, on, tx))
-        .on_double_press(move |s: &mut Library| s.play(id))
-        .on_secondary_press(move |s: &mut Library, point, _| {
-            if !s.selection.picked.contains(&id) {
-                s.pick(id, false, false)
-            }
-            s.selection.cursor = Some(id);
-            s.preview.cancel();
-            s.menu.open(point)
-        });
-    for (shift, cmd, ctrl, logo) in [
-        (true, false, false, false),
-        (false, true, false, false),
-        (false, true, false, true),
-        (false, false, true, false),
-        (false, true, true, false),
-        (true, true, false, false),
-        (true, true, true, false),
-        (true, true, false, true),
-    ] {
-        slot = slot.on_press_with(
-            Mods {
-                shift,
-                cmd,
-                ctrl,
-                logo,
-                alt: false,
-            },
-            move |s: &mut Library, tx: &mut Tx| {
-                s.pick(id, shift, cmd || ctrl);
-                tx.focus("grid", false)
-            },
-        )
-    }
-    slot
+        }
+        tx.focus("grid", false)
+    })
+    .on_hover_change(move |s: &mut Library, on, tx| s.hover(id, on, tx))
+    .on_double_press(move |s: &mut Library| s.play(id))
+    .on_secondary_press(move |s: &mut Library, point, _| {
+        if !s.selection.picked.contains(&id) {
+            s.pick(id, false, false)
+        }
+        s.selection.cursor = Some(id);
+        s.sync_editor();
+        s.preview.cancel();
+        s.menu.open(point)
+    })
 }
 pub fn layout(s: &Library) -> PosterGrid {
     let wide = matches!(s.section, 1 | 2 | 4);
@@ -281,24 +246,28 @@ fn grid(s: &Library, p: Paint) -> El {
         .key("rows")
         .w_full()
         .growth(rune::GrowthSpec::default())
-        .virtual_rows_version((cols, s.projection_rev, w.to_bits(), wide))
+        .virtual_overscan(0., 0.)
+        .virtual_rows_version((
+            cols,
+            s.projection_rev,
+            w.to_bits(),
+            wide,
+            p.theme,
+            p.dark(),
+            p.density,
+        ))
         .virtual_rows(
             s.visible().len().div_ceil(cols),
             h,
             |_: &Library, i| format!("line-{i}").into(),
             move |s: &Library, i| {
+                let ids = s.visible().chunks(cols).nth(i).unwrap_or_default();
                 row()
                     .key(format!("line-{i}"))
                     .role("row")
                     .gap(gap)
                     .h(h)
-                    .children(
-                        s.visible()
-                            .iter()
-                            .skip(i * cols)
-                            .take(cols)
-                            .map(|&id| cell(s, p, id, w, wide)),
-                    )
+                    .children(ids.iter().map(|&id| cell(s, p, id, w, wide)))
             },
         );
     col()
@@ -334,29 +303,14 @@ fn grid(s: &Library, p: Paint) -> El {
                 .child(list),
         )
 }
-// SearchBar owns focus, query changes and shortcut hints. Expand its two
-// interactive children without changing the 30pt field or the clear glyph.
 fn search(s: &Library, p: Paint) -> El {
-    let mut field = SearchBar::new("find", &s.search, |s: &mut Library| &mut s.search)
+    SearchBar::new("find", &s.search, |s: &mut Library| &mut s.search)
         .always_open(true)
         .placeholder("Search library")
         .shortcut_hint("/")
         .on_change(|s, _| s.refresh())
         .width(if s.width > 600. { 239. } else { 155. })
-        .build(p);
-    for child in &mut field.children {
-        match child.key_ref() {
-            Some("find-input") => *child = std::mem::replace(child, el()).min_h(24.),
-            Some("search-clear") => {
-                *child = std::mem::replace(child, el())
-                    .size(24., 24.)
-                    .label("Clear search")
-                    .focusable(true)
-            }
-            _ => {}
-        }
-    }
-    field
+        .build(p)
 }
 fn browser(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
     let mut header = row()
@@ -364,7 +318,11 @@ fn browser(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
         .gap(10.)
         .h(44.)
         .center_y()
-        .pl(4.)
+        .pl(if s.ws.sidebar.open {
+            4.
+        } else {
+            settings::COLLAPSED_SLOT + 12.
+        })
         .child(heading(p, SECTIONS[s.section], 25.).shrink());
     if s.width > 520. {
         header = header.child(caption(
@@ -379,14 +337,21 @@ fn browser(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
     header = header
         .child(el().grow(1.))
         .child(
-            tool(p, "Sidebar", &icons::LAYOUT_LEFT).on_press(|s: &mut Library| s.sidebar.toggle()),
+            Button::icon_only("Inspector", &icons::LAYOUT_RIGHT, "Inspector")
+                .active(s.detail.open)
+                .disabled(s.selected().is_none())
+                .shortcut("I")
+                .on_press(|s: &mut Library| s.detail.toggle())
+                .build(p),
         )
         .child(search(s, p))
         .child(
-            tool(p, "Poster size", &icons::SLIDERS).on_press(|s: &mut Library| {
-                let b = Breakpoint::of(s.width);
-                s.prefs.large.set(b, !s.prefs.large.get(b))
-            }),
+            Button::icon_only("Poster size", &icons::SLIDERS, "Poster size")
+                .on_press(|s: &mut Library| {
+                    let b = Breakpoint::of(s.width);
+                    s.prefs.large.set(b, !s.prefs.large.get(b))
+                })
+                .build(p),
         );
     let mut tabs = TabBar::new(
         "filters",
@@ -456,6 +421,34 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
         body: r#"<path fill="currentColor" d="M12 2L15 8.4 22 9.4 17 14.4 18.2 21.5 12 18.1 5.8 21.5 7 14.4 2 9.4 9 8.4Z"/>"#,
     };
     let side = ButtonSize::Regular.height(p);
+    let mut title = s.edit.on_commit(
+        p,
+        "rename",
+        "Title",
+        |s: &mut Library| &mut s.edit,
+        move |s, value| {
+            if !value.trim().is_empty() {
+                s.editions[id].title = value.trim().into();
+            }
+            s.edit.value.clone_from(&s.editions[id].title);
+            s.refresh();
+        },
+    );
+    if s.edit.is_editing() {
+        title = title.key("rename");
+    }
+    // InlineEdit exposes begin only through its trigger. Route E, menu and palette
+    // through the same activation once the inspector has mounted.
+    if s.request_edit
+        && let Some(begin) = title.handlers.on_press.clone()
+    {
+        title = title
+            .key("begin-rename")
+            .on_mount_handler(rune::TxHandler::from_erased(move |mut state, tx| {
+                state.reborrow().downcast::<Library>().request_edit = false;
+                rune::TxHandler(begin.clone()).call(state, tx)
+            }));
+    }
     let mut detail = col()
         .w_full()
         .h_full()
@@ -469,18 +462,31 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(heading(p, &e.title, 21.).grow(1.).min_w(0.))
+                .gap(4.)
+                .child(title.grow(1.).min_w(0.).shrink())
                 .child(
-                    tool(p, "Edit metadata", &icons::PENCIL)
-                        .on_press(|s: &mut Library, tx: &mut Tx| s.run("edit", tx)),
+                    Button::icon_only("Edit metadata", &icons::PENCIL, "Edit metadata")
+                        .on_press_tx(|s: &mut Library, tx| s.run("edit", tx))
+                        .build(p),
                 )
                 .child(
-                    tool(p, "Close inspector", &icons::CLOSE)
-                        .on_press(|s: &mut Library| s.detail.open = false),
+                    Button::icon_only("Close inspector", &icons::CLOSE, "Close inspector")
+                        .on_press(|s: &mut Library| s.detail.open = false)
+                        .build(p),
                 ),
         )
         .child(
-            art::still(id, true)
+            el().key("artwork")
+                .child(art::still(id, true).w_full().h_full())
+                .role("button")
+                .label(format!("Preview {}", e.title))
+                .shortcut_hint("Space")
+                .focusable(true)
+                .focus_ring(2., 1., p.accent())
+                .on_press(|s: &mut Library, tx: &mut Tx| {
+                    s.look = true;
+                    tx.focus_when_shown("still-panel", true)
+                })
                 .size(w, w * 0.5625)
                 .clip_rounded(p.round(8.)),
         )
@@ -513,42 +519,29 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
                 .child(
                     Button::new("Queue")
                         .key("enqueue")
+                        .shortcut_caps(&["Q"])
                         .icon(&icons::PLUS)
                         .on_press_tx(|s: &mut Library, tx| s.run("Q", tx))
                         .build(p),
                 )
                 .child(
-                    button::dress(
-                        el().size(side, side).center(),
-                        p,
-                        ButtonTone::Neutral,
-                        ButtonSize::Regular.radius(p),
-                        true,
-                    )
-                    .key("Favorite")
-                    .focusable(true)
-                    .role("button")
-                    .label(if e.favorite {
-                        "Remove from favorites"
-                    } else {
-                        "Add to favorites"
-                    })
-                    .on_press(|s: &mut Library, tx: &mut Tx| s.run("F", tx))
-                    .child(
-                        icon(
-                            if e.favorite {
-                                &FILLED_STAR
-                            } else {
-                                &icons::STAR
-                            },
-                            18.,
-                        )
-                        .color(if e.favorite {
-                            p.accent()
+                    Button::icon_only(
+                        "Favorite",
+                        if e.favorite {
+                            &FILLED_STAR
                         } else {
-                            p.text()
-                        }),
-                    ),
+                            &icons::STAR
+                        },
+                        if e.favorite {
+                            "Remove from favorites"
+                        } else {
+                            "Add to favorites"
+                        },
+                    )
+                    .active(e.favorite)
+                    .on_press_tx(|s: &mut Library, tx| s.run("F", tx))
+                    .build(p)
+                    .size(side, side),
                 ),
         )
         .child(
@@ -666,14 +659,7 @@ pub fn float_surfaces(p: Paint, mounted: &mut [El]) {
 }
 fn preview(s: &Library, p: Paint, layer: &mut Vec<El>) {
     let Some(&id) = s.preview.open() else { return };
-    if s.detail.open
-        || s.palette.is_open()
-        || s.menu.is_open()
-        || s.layers.hit("queue").is_some()
-        || s.layers.hit("metadata").is_some()
-        || s.pickers.iter().any(PickerState::is_open)
-        || !s.visible().contains(&id)
-    {
+    if s.detail.open || s.busy() || !s.visible().contains(&id) {
         return;
     }
     let f = &FILMS[id];
@@ -737,10 +723,12 @@ fn preview(s: &Library, p: Paint, layer: &mut Vec<El>) {
         .build_overlay(p.k, layer);
     float_surfaces(p, &mut layer[start..]);
 }
-fn overlays(s: &Library, p: Paint, layer: &mut Vec<El>) {
-    if s.palette.is_open() {
-        let mut items: Vec<_> = s
-            .commands
+fn commands(s: &Library) -> Vec<PaletteItem> {
+    if !s.ws.palette.is_open() {
+        return vec![];
+    }
+    let mut items: Vec<_> =
+        s.ws.commands
             .available(Context::default())
             .map(|c| {
                 PaletteItem::new(
@@ -754,15 +742,6 @@ fn overlays(s: &Library, p: Paint, layer: &mut Vec<El>) {
                 )
                 .keys(&[c.id])
                 .icon(match c.id {
-                    "[" => &player::PREV,
-                    "]" => &player::NEXT,
-                    "T" => {
-                        if p.dark() {
-                            &icons::SUN
-                        } else {
-                            &icons::MOON
-                        }
-                    }
                     "/" => &icons::SEARCH,
                     "F" => &icons::STAR,
                     "Q" => &icons::PLUS,
@@ -772,64 +751,13 @@ fn overlays(s: &Library, p: Paint, layer: &mut Vec<El>) {
                 })
             })
             .collect();
-        items.extend(
-            SECTIONS
-                .into_iter()
-                .zip(SECTION_ICONS)
-                .map(|(name, glyph)| PaletteItem::new(name, name, "Library").icon(glyph)),
-        );
-        items.extend(DirectionTheme::VANGUARD.iter().map(|theme| {
-            PaletteItem::new(theme.id(), theme.label(), "Direction").icon(if *theme == p.theme {
-                &icons::CHECK
-            } else {
-                &icons::PALETTE
-            })
-        }));
-        CommandPalette::new(
-            &s.palette,
-            items,
-            |s: &mut Library| &mut s.palette,
-            Library::run,
-        )
-        .focus_return("grid")
-        .mount(p, layer)
-    }
-    if s.layers.hit("metadata").is_some() {
-        let input = surface::control_field(row().h(36.).px(10.).center_y(), p, p.m.radii.sm, true)
-            .child(
-                text_input(&s.edit, p.row_title())
-                    .key("rename")
-                    .label("Title")
-                    .single_line()
-                    .grow(1.)
-                    .color(p.text())
-                    .on_edit(|s: &mut Library| &mut s.edit),
-            );
-        let panel = ModalPanel::new("title-editor", "Edit metadata", ModalWidth::Narrow)
-            .description("Display title in this library")
-            .body(input)
-            .button(
-                Button::new("Cancel")
-                    .on_press(|s: &mut Library| s.close("metadata"))
-                    .build(p),
-            )
-            .button(
-                Button::new("Save")
-                    .tone(ButtonTone::Primary)
-                    .disabled(s.edit.text.trim().is_empty())
-                    .on_press(|s: &mut Library| {
-                        s.editions[s.editing].title = s.edit.text.trim().into();
-                        s.close("metadata");
-                        s.refresh()
-                    })
-                    .build(p),
-            )
-            .build(p);
-        ModalSheet::new("metadata", panel)
-            .sidebar(&s.sidebar)
-            .on_close(|s: &mut Library| s.close("metadata"))
-            .mount(p, layer)
-    }
+    items.extend(
+        SECTIONS
+            .into_iter()
+            .zip(SECTION_ICONS)
+            .map(|(name, glyph)| PaletteItem::new(name, name, "Library").icon(glyph)),
+    );
+    items
 }
 const SECTION_ICONS: [&Icon; 5] = [
     &icons::MONITOR,
@@ -839,149 +767,65 @@ const SECTION_ICONS: [&Icon; 5] = [
     &icons::INBOX,
 ];
 pub fn window(s: &Library, cx: &mut Cx<Library>) -> El {
-    cx.keyboard_focus_only();
-    let p = Paint::from_cx_themed(cx, s.prefs.theme, Some(s.prefs.dark), Density::Standard);
+    let p = s.ws.paint(cx);
     let mut layer = vec![];
     let width = cx.layout_with("window", |r| r[2]).unwrap_or(1280.);
-    // Six shutter leaves around a negative-space aperture.
-    static APERTURE: Icon = Icon {
-        name: "kaleidoscope-aperture",
-        view: 24.,
-        body: r#"<path fill="currentColor" d="M12.60 1.20L20.30 5.65L10.00 5.65ZM21.65 7.12L21.65 16.01L16.50 7.09ZM21.05 17.92L13.35 22.36L18.50 13.44ZM11.40 22.80L3.70 18.35L14.00 18.35ZM2.35 16.88L2.35 7.99L7.50 16.91ZM2.95 6.08L10.65 1.64L5.50 10.56Z"/>"#,
-    };
-    let mark = el()
-        .size(34., 34.)
-        .radius(p.round(8.))
-        .fill(p.accent_fill())
-        .center()
-        .child(icon(&APERTURE, 26.).color(p.accent_on()));
-    let mark = match p.spec.surface_style {
-        SurfaceStyle::BevelClassic => surface::bevel(mark, p, true),
-        SurfaceStyle::AquaGloss => {
-            surface::apply_fill(mark, p, SurfaceLevel::Panel, p.round(8.), p.accent_fill())
-        }
-        _ => mark,
-    };
-    let head = row()
-        .w_full()
-        .gap(9.)
-        .h(58.)
-        .center_y()
-        .px(6.)
-        .child(mark)
-        .child(
-            col()
-                .grow(1.)
-                .min_w(0.)
-                .child(heading(p, "Kaleidoscope", 16.))
-                .child(caption(p, "Home cinema")),
-        );
-    let mut nav = vec![nav_group(p, "library", "Library")];
+    let mut nav = SidebarSection::new("library", "Kaleidoscope");
     for (i, (name, glyph)) in SECTIONS.into_iter().zip(SECTION_ICONS).enumerate() {
         let n = (0..COUNT).filter(|&id| s.in_section(id, i)).count();
-        nav.push(
+        nav = nav.item(
             NavItem::new(name, glyph, name)
-                .shell(p.spec.recommended_shell)
                 .selected(s.section == i)
-                .trailing(caption(p, n.to_string()).color(
-                    if s.section == i && ornament::selection_is_solid(p) {
-                        ornament::selected_inks(p).0
-                    } else if s.section == i {
-                        p.text()
-                    } else {
-                        p.muted()
-                    },
-                ))
+                .count(n)
                 .on_press_tx(move |s: &mut Library, tx| {
                     s.go(i);
                     tx.scroll_to_instant("shelf", 0., 0.);
                     tx.focus("grid", false)
-                })
-                .build(p)
-                .label(format!("{name} {n}")),
-        )
+                }),
+        );
     }
-    nav.push(nav_group(p, "shortlist", "Quick access"));
+    let mut quick = SidebarSection::new("shortlist", "Quick access");
     for (name, glyph, tab) in [
         ("Favorites", &icons::STAR, 3),
         ("4K HDR", &icons::SPARKLES, 2),
     ] {
-        nav.push(
+        quick = quick.item(
             NavItem::new(name, glyph, name)
-                .shell(p.spec.recommended_shell)
                 .selected(s.section == 3 && s.facet == tab)
                 .on_press(move |s: &mut Library| {
                     s.go(3);
                     s.facet = tab;
                     s.refresh()
-                })
-                .build(p),
-        )
+                }),
+        );
     }
-    let foot = col()
-        .gap(2.)
-        .w_full()
-        .child(
+    let actions = SidebarSection::new("workspace", "Workspace")
+        .item(
             NavItem::new("commands", &icons::KEYBOARD, "Commands")
-                .shell(p.spec.recommended_shell)
                 .utility(true)
-                .trailing(surface::mini_caps(p, "commands-keys", &["Ctrl", "K"], 18.))
-                .on_press(|s: &mut Library| s.palette.open())
-                .build(p)
-                .label("Commands Ctrl K"),
+                .shortcut(&["Ctrl", "K"])
+                .on_press(|s: &mut Library| s.ws.palette.open()),
         )
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .px(p.m.sidebar_px)
-                .gap(6.)
-                .child(
-                    row()
-                        .key("direction")
-                        .role("button")
-                        .label(format!("Appearance {}, next direction ]", p.theme.label()))
-                        .shortcut_hint("]")
-                        .focusable(true)
-                        .grow(1.)
-                        .min_w(0.)
-                        .h(30.)
-                        .center_y()
-                        .gap(8.)
-                        .hover(p.k.c.hover)
-                        .children(
-                            (p.theme.label().len() < 17)
-                                .then(|| icon(&icons::PALETTE, 15.).color(p.muted())),
-                        )
-                        .child(caption(p, p.theme.label()).grow(1.).min_w(0.))
-                        .on_press(|s: &mut Library, tx: &mut Tx| s.run("]", tx)),
-                )
-                .child(
-                    row()
-                        .key("mode")
-                        .role("button")
-                        .label(if p.dark() {
-                            "Appearance Light T"
-                        } else {
-                            "Appearance Dark T"
-                        })
-                        .focusable(true)
-                        .h(30.)
-                        .center_y()
-                        .gap(4.)
-                        .hover(p.k.c.hover)
-                        .child(
-                            icon(if p.dark() { &icons::SUN } else { &icons::MOON }, 15.)
-                                .color(p.muted()),
-                        )
-                        .child(surface::mini_caps(p, "mode-key", &["T"], 18.))
-                        .on_press(|s: &mut Library| s.prefs.dark = !s.prefs.dark),
-                ),
+        .item(
+            NavItem::new("direction", &icons::PALETTE, p.theme.label())
+                .utility(true)
+                .shortcut(&["]"])
+                .on_press(|s: &mut Library| s.ws.step_theme(1)),
+        )
+        .item(
+            NavItem::new(
+                "mode",
+                if p.dark() { &icons::SUN } else { &icons::MOON },
+                if p.dark() { "Light mode" } else { "Dark mode" },
+            )
+            .utility(true)
+            .shortcut(&["T"])
+            .on_press_tx(|s: &mut Library, tx| s.ws.toggle_dark(tx)),
         );
     let primary = browser(s, p, &mut layer);
     let panes = if let Some(id) = s.selected().filter(|_| s.detail.open) {
         let info = inspector(s, p, id, &mut layer);
-        if width - s.sidebar.width - s.detail.width < 440. && s.sidebar.open {
+        if width - s.ws.sidebar.width - s.detail.width < 440. && s.ws.sidebar.open {
             info
         } else {
             SplitPane::new(
@@ -997,18 +841,6 @@ pub fn window(s: &Library, cx: &mut Cx<Library>) -> El {
         primary
     };
     let dock = player::dock(s, p, width, &mut layer).modal_exempt(true);
-    let shell = AppShell::new("Kaleidoscope", panes)
-        .style(p.spec.recommended_shell)
-        .bottom_dock(dock)
-        .fill_body(true)
-        .sidebar_toggle(false)
-        .header_idiomatic()
-        .sidebar_top(10.)
-        .head(head)
-        .nav(nav)
-        .foot(foot)
-        .sidebar(&s.sidebar, |s: &mut Library| &mut s.sidebar)
-        .build(p);
     let watched = s
         .selected()
         .is_some_and(|id| s.editions[id].position >= duration(id));
@@ -1051,8 +883,38 @@ pub fn window(s: &Library, cx: &mut Cx<Library>) -> El {
         &mut layer,
     );
     float_surfaces(p, &mut layer[start..]);
-    let mut workspace = vec![];
-    overlays(s, p, &mut workspace);
-    ToastOverlay::new(&s.toasts, |s: &mut Library| &mut s.toasts).mount(p, cx, &mut workspace);
-    rune_kit::root(shell.children(workspace), layer)
+    if s.look
+        && let Some(id) = s.selected()
+    {
+        QuickLook::new(
+            "still",
+            art::enlargement(id).w_full().h_full().aspect_fit(16. / 9.),
+            &s.editions[id].title,
+            |s: &mut Library| s.look = false,
+        )
+        .meta(format!("{} · {}", FILMS[id].year, CREDITS[id % 12].0))
+        .focus_return("artwork")
+        .gallery(
+            s.visible()
+                .iter()
+                .position(|i| *i == id)
+                .unwrap_or_default(),
+            s.visible().len(),
+            |s, at| {
+                if let Some(&id) = s.visible().get(at) {
+                    s.pick(id, false, false)
+                }
+            },
+        )
+        .mount(p, &mut layer);
+    }
+    AppFrame::new("Kaleidoscope", s, lens!(Library=>ws), panes)
+        .bottom_dock(dock)
+        .fill_body(true)
+        .header_idiomatic()
+        .nav_sections([nav, quick, actions])
+        .focus_return("grid")
+        .commands(commands(s), Library::run)
+        .overlays(move |_, layers| layers.extend(layer))
+        .build(cx)
 }

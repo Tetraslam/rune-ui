@@ -251,3 +251,75 @@ fn chapter_marker_tracks_seek_and_filter_hit_boxes_stay_separate() {
     let [x, _, w, _] = rect(&rt, "tab-Unwatched");
     assert!(w > 80. && x + w <= rect(&rt, "tab-4K HDR")[0]);
 }
+
+#[test]
+fn inspect_still_and_return_to_artwork() {
+    let mut rt = scene("inspector");
+    key(&mut rt, Key::Text(" ".into()));
+    settle(&mut rt, 1.);
+    assert!(!rt.state.playing());
+    assert!(rect(&rt, "still-panel")[2] > 600.);
+    key(&mut rt, Key::Right);
+    settle(&mut rt, 2.);
+    assert_eq!(rt.state.selected(), Some(1));
+    key(&mut rt, Key::Escape);
+    settle(&mut rt, 3.);
+    assert!(rt.find("still-panel").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("artwork"));
+    press(&mut rt, "artwork");
+    settle(&mut rt, 4.);
+    assert!(rect(&rt, "still-panel")[2] > 600.);
+    key(&mut rt, Key::Text(" ".into()));
+    settle(&mut rt, 5.);
+    assert!(rt.find("still-panel").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("artwork"));
+    assert!(!rt.state.playing());
+}
+
+#[test]
+fn rename_commits_without_leaking_shortcuts_and_escape_reverts() {
+    let mut rt = scene("library");
+    key(&mut rt, Key::Text("e".into()));
+    settle(&mut rt, 1.);
+    assert!(rect(&rt, "rename-input")[2] > 90.);
+    assert_eq!(rt.presented_focus_key(), Some("rename-input"));
+    for ch in "tide sequence".chars() {
+        key(&mut rt, Key::Text(ch.to_string()));
+    }
+    key(&mut rt, Key::Enter);
+    settle(&mut rt, 2.);
+    assert!(!rt.state.playing());
+    press(&mut rt, "Edit metadata");
+    settle(&mut rt, 3.);
+    assert!(rect(&rt, "rename-input")[2] > 90.);
+    assert_eq!(rt.presented_focus_key(), Some("rename-input"));
+    key(&mut rt, Key::Text("x".into()));
+    key(&mut rt, Key::Escape);
+    settle(&mut rt, 4.);
+    key(&mut rt, Key::Text("/".into()));
+    settle(&mut rt, 5.);
+    for ch in "tide sequence".chars() {
+        key(&mut rt, Key::Text(ch.to_string()));
+    }
+    settle(&mut rt, 6.);
+    assert_eq!(rt.state.visible(), &[0]);
+}
+
+#[test]
+fn reorder_by_keyboard_keeps_focus_on_the_same_film() {
+    let mut rt = scene("queue");
+    press(&mut rt, "reorder-3");
+    settle(&mut rt, 1.);
+    let grip = rt.presented_focus_key().map(str::to_owned);
+    assert!(grip.is_some());
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods {
+            alt: true,
+            ..Mods::NONE
+        },
+    });
+    settle(&mut rt, 2.);
+    assert!(rect(&rt, "next-1")[1] < rect(&rt, "next-3")[1]);
+    assert_eq!(rt.presented_focus_key(), grip.as_deref());
+}

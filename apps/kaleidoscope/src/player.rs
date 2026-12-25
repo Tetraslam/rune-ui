@@ -1,6 +1,6 @@
 use super::*;
-use rune::{Drag, El, Icon, Phase, ScrollSpec, col, el, icon, row, text};
-use rune_ui::physics::{Detent, Hitstop};
+use rune::{El, Icon, ScrollSpec, col, el, icon, row, text};
+use rune_ui::{controls_extra::ReorderList, physics::Detent};
 macro_rules! glyph {
     ($name:ident,$path:literal) => {
         pub static $name: Icon = Icon {
@@ -24,9 +24,7 @@ pub struct Player {
     last: Option<f64>,
     volume: f32,
     mute: bool,
-    hit: Hitstop,
-    dragging: bool,
-    hover: Option<f32>,
+    scrub: ScrubberState,
 }
 impl Default for Player {
     fn default() -> Self {
@@ -36,9 +34,7 @@ impl Default for Player {
             last: None,
             volume: 0.68,
             mute: false,
-            hit: Hitstop::default(),
-            dragging: false,
-            hover: None,
+            scrub: Default::default(),
         }
     }
 }
@@ -97,45 +93,12 @@ impl Library {
             self.player.playing = false
         }
     }
-    fn scrub(&mut self, d: &mut Drag, tx: &mut Tx, reduced: bool) {
-        let len = duration(self.player.id);
-        if d.cancelled() {
-            self.seek(d.data);
-            self.player.dragging = false;
-            return;
-        }
-        if matches!(d.phase, Phase::Down) {
-            tx.focus("timeline", true);
-            d.data = self.position();
-            self.player.dragging = true
-        }
-        let w = d.w.max(1.);
-        let marks = CHAPTERS.map(|(label, v)| Detent {
-            label,
-            value: v * w,
-            capture_pt: 5.,
-        });
-        let mods = d.press_mods();
-        let raw = if mods.shift {
-            d.data / len * w + d.dx * 0.1
-        } else {
-            d.x
-        };
-        let snap =
-            self.player
-                .hit
-                .evaluate(raw, &marks, mods.alt || mods.shift, tx.clock(), reduced);
-        self.seek(len * (snap.value / w));
-        self.player.hover = Some(self.position() / len);
-        if matches!(d.phase, Phase::Up) {
-            self.player.dragging = false
-        }
-    }
 }
 const PLAYBACK: rune::WakeKey = rune::WakeKey::new(0x706c6179);
 pub fn tick(s: &mut Library, now: f64, tx: &mut Tx) -> bool {
-    let changed = TickGroup([&mut s.toasts, &mut s.player.hit, &mut s.preview]).tick(now, tx);
-    if !s.player.playing || s.player.dragging {
+    let changed =
+        s.ws.tick(now, tx, &mut [&mut s.player.scrub, &mut s.preview]);
+    if !s.player.playing || s.player.scrub.dragging {
         s.player.last = None;
         tx.cancel_wake(PLAYBACK);
         return changed;
@@ -163,144 +126,61 @@ pub fn tick(s: &mut Library, now: f64, tx: &mut Tx) -> bool {
 }
 fn timeline(s: &Library, p: Paint, w: f32) -> El {
     let len = duration(s.player.id);
-    let x = w * s.position() / len;
-    let mut rail = Slider::new("timeline", s.position())
-        .range(0.0..=len)
-        .keyboard_step(10.)
-        .value_text(stamp(s.position()))
-        .label("Seek")
-        .hide_label()
-        .width(w)
-        .build_themed(p.with_reduced_motion(true))
-        .press_offset(0., 0.)
-        .on_set_value(|s: &mut Library, v, _| s.seek(v as f32))
-        // Scrubbing owns pointer capture for chapter detents, precision and rollback.
-        .on_drag(move |s: &mut Library, d: &mut Drag, tx: &mut Tx| s.scrub(d, tx, p.reduced_motion))
-        .on_pointer_move_local(|s: &mut Library, ev: rune::PointerEvent, _: &mut Tx| {
-            if !s.player.dragging {
-                s.player.hover = Some((ev.x / ev.w.max(1.)).clamp(0., 1.))
-            }
-        })
-        .on_hover_change(|s: &mut Library, over, _| {
-            if !over {
-                s.player.hover = None
-            }
-        })
-        .on_key(|s: &mut Library, e, _| {
-            let t = s.position();
-            match e.key {
-                Key::Left => s.seek(t - 10.),
-                Key::Right => s.seek(t + 10.),
-                Key::Text(ref t) if t == " " => s.toggle(),
-                Key::Home => s.seek(0.),
-                Key::End => s.seek(duration(s.player.id)),
-                _ => return false,
-            }
-            true
-        });
-    let thickness = if matches!(p.theme, DirectionTheme::Lens | DirectionTheme::WarmPaper) {
-        2.
-    } else {
-        4.
-    };
-    for (_, v) in &CHAPTERS[1..] {
-        let at = w * v;
-        if (at - x).abs() > 7. {
-            rail = rail.child(
-                el().absolute(at - 1., 12. - thickness / 2.)
-                    .size(2., thickness)
-                    .fill(if at < x {
-                        p.accent_on()
-                    } else {
-                        p.text().alpha(0.6)
-                    })
-                    .inert(),
-            );
-        }
-    }
-    if let Some(t) = s.player.hover {
-        let name = CHAPTERS
+    let marks = CHAPTERS.map(|(label, fraction)| Detent {
+        label,
+        value: len * fraction,
+        capture_pt: 5.,
+    });
+    TimeScrubber::new("timeline", &s.player.scrub, |s: &mut Library| {
+        &mut s.player.scrub
+    })
+    .value(s.position())
+    .duration(len)
+    .keyboard_step(10.)
+    .width(w)
+    .detents(&marks)
+    .on_seek(Library::seek)
+    .on_toggle(Library::toggle)
+    .preview_size(140., 126.)
+    .preview(|t| {
+        let chapter = marks
             .iter()
             .rev()
-            .find(|(_, at)| *at <= t)
-            .map_or("", |v| v.0);
-        rail = rail.child(
-            surface::apply(col(), p, SurfaceLevel::Floating, p.round(7.))
-                .key("seek-preview")
-                .absolute((t * w - 70.).clamp(0., (w - 140.).max(0.)), -130.)
-                .w(140.)
-                .h(126.)
-                .center()
-                .inert()
-                .child(
-                    art::still(s.player.id, true)
-                        .size(128., 72.)
-                        .clip_rounded(p.round(4.)),
-                )
-                .child(
-                    text(stamp(t * len))
-                        .font(p.tabular(p.strong()))
-                        .color(p.text()),
-                )
-                .child(text(name).font(p.meta()).color(p.muted())),
-        )
-    }
-    rail
+            .find(|d| d.value <= t)
+            .map_or("", |d| d.label);
+        col()
+            .key("seek-preview")
+            .center()
+            .child(
+                art::still(s.player.id, true)
+                    .size(128., 72.)
+                    .clip_rounded(p.round(4.)),
+            )
+            .child(text(stamp(t)).font(p.tabular(p.strong())).color(p.text()))
+            .child(text(chapter).font(p.meta()).color(p.muted()))
+    })
+    .build(p)
+    .a11y_value(stamp(s.position()))
+    // The transport shares a rounded thumb with the volume control. The SDK
+    // playhead underneath still handles the detent pulse and every input path.
+    .child(
+        el().key("thumb")
+            .absolute((w * s.position() / len - 2.).clamp(0., w - 4.), 6.)
+            .size(4., 16.)
+            .radius(p.round(2.))
+            .fill(p.text())
+            .inert()
+            .a11y_hidden(),
+    )
 }
-static GRIP: Icon = Icon {
-    name: "queue-grip",
-    view: 16.,
-    body: r#"<path fill="currentColor" d="M5 2h2v2H5zM9 2h2v2H9zM5 7h2v2H5zM9 7h2v2H9zM5 12h2v2H5zM9 12h2v2H9z"/>"#,
-};
 fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
-    let mut list = col()
-        .w_full()
-        .gap(4.)
-        .max_h(358.)
-        .scroll(ScrollSpec::default());
-    if s.queue.is_empty() {
-        list = list.child(
-            text("Choose a title and press Q to add it.")
-                .font(p.row_title())
-                .color(p.muted()),
-        )
-    }
-    let open = s.layers.hit("queue").is_some();
-    for (index, &id) in s.queue.iter().enumerate().filter(|_| open) {
+    let mut rows = ReorderList::new("up-next-list", 56.);
+    for &id in s.queue.iter().filter(|_| s.queue_open) {
         let item = row()
             .key(format!("next-{id}"))
             .gap(10.)
             .center_y()
             .h(52.)
-            .w_full()
-            .child(
-                el().key(format!("reorder-{id}"))
-                    .size(24., 40.)
-                    .cursor(rune::Cursor::Grab)
-                    .center()
-                    .label("Reorder")
-                    .child(icon(&GRIP, 16.).color(p.muted()))
-                    .on_drag(move |s: &mut Library, d: &mut Drag, _: &mut Tx| {
-                        if matches!(d.phase, Phase::Down) {
-                            d.data = index as f32;
-                            return;
-                        }
-                        let Some(at) = s.queue.iter().position(|&i| i == id) else {
-                            return;
-                        };
-                        let steps = if d.cancelled() {
-                            0.
-                        } else {
-                            (d.dy / 56.).round()
-                        };
-                        let next = ((d.data + steps) as usize).min(s.queue.len() - 1);
-                        if at != next {
-                            s.queue.remove(at);
-                            s.queue.insert(next, id);
-                            s.refresh()
-                        }
-                    }),
-            )
             .child(
                 art::still(id, true)
                     .size(68., 38.)
@@ -327,31 +207,52 @@ fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
             .hover(p.k.c.hover)
             .on_press(move |s: &mut Library| {
                 s.play(id);
-                s.close("queue")
-            })
-            .on_key(move |s: &mut Library, e, _| {
-                if !e.mods.alt {
-                    return false;
-                }
-                let next = match e.key {
-                    Key::Up => index.saturating_sub(1),
-                    Key::Down => (index + 1).min(s.queue.len() - 1),
-                    _ => return false,
-                };
-                s.queue.swap(index, next);
-                s.refresh();
-                true
+                s.queue_open = false
             })
             .child(
-                view::tool(p, "Remove", &icons::CLOSE)
-                    .key(format!("remove-{id}"))
-                    .label(format!("Remove {}", s.editions[id].title))
-                    .on_press(move |s: &mut Library| {
-                        s.queue.retain(|i| *i != id);
-                        s.refresh()
-                    }),
+                Button::icon_only(
+                    format!("remove-{id}"),
+                    &icons::CLOSE,
+                    format!("Remove {}", s.editions[id].title),
+                )
+                .on_press(move |s: &mut Library| {
+                    s.queue.retain(|i| *i != id);
+                    s.refresh()
+                })
+                .build(p),
             );
-        list = list.child(item)
+        rows = rows.item(id.to_string(), &s.editions[id].title, item);
+    }
+    let mut list = rows
+        .build(p, |s: &mut Library, key, next| {
+            let Ok(id) = key.parse::<usize>() else { return };
+            if let Some(i) = s.queue.iter().position(|v| *v == id) {
+                s.queue.remove(i);
+                s.queue.insert(next.min(s.queue.len()), id);
+                s.refresh();
+            }
+        })
+        .max_h(358.)
+        .scroll(ScrollSpec::default());
+    // Keep the SDK grip key (drag focus target), expose the stable host hit box too.
+    for (row, id) in list.children.iter_mut().zip(&s.queue) {
+        let [grip, content] = row.children.as_mut_slice() else {
+            continue;
+        };
+        // Alt+arrow remains available both on the title and on the grip.
+        if let Some(keys) = grip.cold.focus.key.clone() {
+            *content = std::mem::replace(content, el()).on_key_handler(rune::KeyHandler(keys));
+        }
+        *grip = el()
+            .key(format!("reorder-{id}"))
+            .child(std::mem::replace(grip, el()).role("button").h(40.));
+    }
+    if s.queue.is_empty() {
+        list = list.child(
+            text("Choose a title and press Q to add it.")
+                .font(p.row_title())
+                .color(p.muted()),
+        )
     }
     let minutes: usize = s.queue.iter().map(|&id| FILMS[id].minutes).sum();
     let mut header = row().w_full().center_y().child(
@@ -413,8 +314,8 @@ fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
                 ),
         )
         .child(list)
-        .open(s.layers.hit("queue").is_some())
-        .on_close(|s: &mut Library| s.close("queue"))
+        .open(s.queue_open)
+        .on_close(|s: &mut Library| s.queue_open = false)
         .build(p.k, layer);
     view::float_surfaces(p, &mut layer[start..]);
     trigger
@@ -460,26 +361,19 @@ pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
             .color(p.muted())
             .nowrap()
     };
-    let signal = !matches!(
-        p.spec.surface_style,
-        SurfaceStyle::BevelClassic | SurfaceStyle::PixelStep | SurfaceStyle::HardOffset
-    );
-    let play = button::dress(
-        el().key("play-pause")
-            .role("button")
-            .label(if playing { "Pause" } else { "Play" })
-            .size(40., 40.)
-            .center(),
-        p,
-        ButtonTone::Primary,
-        p.round(20.),
-        true,
-    );
-    let play = if signal {
-        play.fill(p.accent_fill())
+    let (glyph, label) = if playing {
+        (&PAUSE, "Pause")
     } else {
-        play
+        (&PLAY, "Play")
     };
+    let play = Button::icon_only("play-pause", glyph, label)
+        .circle()
+        .tone(ButtonTone::Primary)
+        .on_press(Library::toggle)
+        .build(p)
+        .size(40., 40.)
+        .radius(p.round(20.));
+    let mute = if s.player.mute { "Unmute" } else { "Mute" };
     let opacity = match p.spec.surface_style {
         SurfaceStyle::SoftBloom => 0.64,
         SurfaceStyle::BevelClassic | SurfaceStyle::PixelStep | SurfaceStyle::HardOffset => 1.,
@@ -499,23 +393,26 @@ pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
     .gap(if compact { 4. } else { 10. })
     .center_y()
     .child(info)
-    .child(view::tool(p, "Previous chapter", &PREV).on_press(|s: &mut Library| s.chapter(false)))
-    .child(play.focusable(true).on_press(Library::toggle).child(
-        icon(if playing { &PAUSE } else { &PLAY }, 21.).color(if signal {
-            p.accent_on()
-        } else {
-            p.spec.primary_ink
-        }),
-    ))
-    .child(view::tool(p, "Next chapter", &NEXT).on_press(|s: &mut Library| s.chapter(true)))
+    .child(
+        Button::icon_only("Previous chapter", &PREV, "Previous chapter")
+            .on_press(|s: &mut Library| s.chapter(false))
+            .build(p),
+    )
+    .child(play)
+    .child(
+        Button::icon_only("Next chapter", &NEXT, "Next chapter")
+            .on_press(|s: &mut Library| s.chapter(true))
+            .build(p),
+    )
     .child(el().grow(1.))
     .child(clock(s.position()))
     .child(timeline(s, p, w))
     .child(clock(duration(id)))
     .child(el().grow(1.))
     .child(
-        view::tool(p, if s.player.mute { "Unmute" } else { "Mute" }, &SOUND)
-            .on_press(|s: &mut Library| s.player.mute = !s.player.mute),
+        Button::icon_only(mute, &SOUND, mute)
+            .on_press(|s: &mut Library| s.player.mute = !s.player.mute)
+            .build(p),
     )
     .child(
         Slider::new("volume", if s.player.mute { 0. } else { s.player.volume })
@@ -526,7 +423,7 @@ pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
                 s.player.volume = v;
                 s.player.mute = false
             })
-            .build_themed(p.with_reduced_motion(true))
+            .build_paint(p.with_reduced_motion(true))
             .press_offset(0., 0.),
     )
     .child(queue(s, p, layer))
