@@ -20,6 +20,7 @@ pub struct ScrubNumber {
     edit: TextEdit,
     editing: bool,
     start: Option<f64>,
+    slider_start: Option<f64>,
     moved: bool,
     gesture: DragDeadband,
     unit: String,
@@ -42,6 +43,7 @@ impl ScrubNumber {
             edit: TextEdit::new(""),
             editing: false,
             start: None,
+            slider_start: None,
             moved: false,
             gesture: DragDeadband::start(0., Input::Mouse),
             unit: String::new(),
@@ -58,7 +60,7 @@ impl ScrubNumber {
     }
     /// Group captured changes as one edit, including a possible cancellation.
     pub fn is_busy(&self) -> bool {
-        self.start.is_some() || self.editing
+        self.start.is_some() || self.slider_start.is_some() || self.editing
     }
     pub fn value(&self) -> f64 {
         self.value
@@ -175,18 +177,32 @@ impl ScrubNumber {
         access: impl Fn(&mut S) -> &mut Self + 'static,
         change: impl Fn(&mut S, f64) + 'static,
     ) -> El {
+        self.observe(p, key, label, access, move |s, old, v, _, _| {
+            if old != v {
+                change(s, v)
+            }
+        })
+    }
+    // Notify on release even when the final pointer sample repeats the last move.
+    fn observe<S: 'static>(
+        &self,
+        p: Paint,
+        key: &str,
+        label: &str,
+        access: impl Fn(&mut S) -> &mut Self + 'static,
+        notify: impl Fn(&mut S, f64, f64, Option<f64>, &mut Tx) + 'static,
+    ) -> El {
         let access = Rc::new(access);
         let read = access.clone();
-        let change = Rc::new(change);
-        let change = move |s: &mut S, before: f64| {
+        let notify = Rc::new(notify);
+        let drag = notify.clone();
+        let change = move |s: &mut S, old: f64, tx: &mut Tx| {
             let value = read(s).value;
-            if before != value {
-                change(s, value);
-            }
+            notify(s, old, value, Some(old), tx);
         };
         let commit = change.clone();
         let set = change.clone();
-        let drag = change.clone();
+
         let id = key.to_owned();
         let drag_id = id.clone();
         let font = p.tabular(p.row_title());
@@ -213,15 +229,15 @@ impl ScrubNumber {
                         }
                         let old = input(s).value;
                         input(s).finish(e.key == Key::Enter);
-                        commit(s, old);
+                        commit(s, old, tx);
                         tx.focus(id.clone(), true);
                         true
                     })
-                    .on_focus_change(move |s: &mut S, on, _| {
+                    .on_focus_change(move |s: &mut S, on, tx| {
                         if !on {
                             let old = access(s).value;
                             access(s).finish(true);
-                            change(s, old);
+                            change(s, old, tx);
                         }
                     }),
             );
@@ -234,10 +250,10 @@ impl ScrubNumber {
         base.role("spinbutton")
             .range_value(self.value, self.min, self.max)
             .range_step(self.step)
-            .on_set_value(move |s: &mut S, v, _| {
+            .on_set_value(move |s: &mut S, v, tx| {
                 let old = set_value(s).value;
                 set_value(s).set(v);
-                set(s, old);
+                set(s, old, tx);
             })
             .on_focus_change(move |s: &mut S, on, _| {
                 if !on {
@@ -253,8 +269,12 @@ impl ScrubNumber {
                 if matches!(d.phase, Phase::Down) {
                     n.key.clone_from(&drag_id);
                 }
+                let origin = n
+                    .start
+                    .filter(|_| matches!(d.phase, Phase::Up) && !d.cancelled());
                 n.drag(d, tx);
-                drag(s, old);
+                let value = n.value;
+                drag(s, old, value, origin, tx);
             })
             .on_key(move |s: &mut S, e, tx| {
                 let n = access(s);
@@ -280,7 +300,7 @@ impl ScrubNumber {
                     }
                     _ => return false,
                 }
-                change(s, old);
+                change(s, old, tx);
                 true
             })
             .gap(5.)
@@ -1123,5 +1143,380 @@ mod media_tests {
         });
         rt.frame(0.4);
         assert_eq!(rt.state.opened, "media-10001");
+    }
+}
+
+/// One reversible change, regardless of the number of pointer samples.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamChange {
+    pub key: String,
+    pub before: f64,
+    pub after: f64,
+}
+type Commit<S> = Rc<dyn Fn(&mut S, ParamChange, f64)>;
+/// Both controls write to the same ScrubNumber. Tick it for single-click text entry.
+pub struct ParamRow<'a, S> {
+    key: String,
+    label: String,
+    number: &'a ScrubNumber,
+    access: fn(&mut S) -> &mut ScrubNumber,
+    commit: Commit<S>,
+}
+impl<'a, S: 'static> ParamRow<'a, S> {
+    pub fn new(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        number: &'a ScrubNumber,
+        access: fn(&mut S) -> &mut ScrubNumber,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            number,
+            access,
+            commit: Rc::new(|_, _, _| {}),
+        }
+    }
+    pub fn on_commit(mut self, f: impl Fn(&mut S, ParamChange, f64) + 'static) -> Self {
+        self.commit = Rc::new(f);
+        self
+    }
+    pub fn history(self, access: fn(&mut S) -> &mut crate::prefs::History<ParamChange>) -> Self {
+        let label = self.label.clone();
+        self.on_commit(move |s, op, now| access(s).commit(label.clone(), op, None, now))
+    }
+    pub fn build(self, p: Paint) -> El {
+        let Self {
+            key,
+            label,
+            access,
+            number,
+            commit,
+        } = self;
+        let id = key.clone();
+        let record = move |s: &mut S, before: f64, after: f64, tx: &Tx| {
+            if before != after {
+                commit(
+                    s,
+                    ParamChange {
+                        key: id.clone(),
+                        before,
+                        after,
+                    },
+                    tx.clock(),
+                )
+            }
+        };
+        let scrub = record.clone();
+        let field = number.observe(
+            p,
+            &format!("{key}-value"),
+            &label,
+            access,
+            move |s, _, value, origin, tx| {
+                if let Some(before) = origin {
+                    scrub(s, before, value, tx)
+                }
+            },
+        );
+        let slider = Slider::parameter(
+            format!("{key}-slider"),
+            number.value,
+            number.min..=number.max,
+            number.step,
+            move |s: &mut S, v, done, tx| {
+                let n = access(s);
+                let before = *n.slider_start.get_or_insert(n.value);
+                n.set(v);
+                if done {
+                    n.slider_start = None;
+                    let after = n.value;
+                    record(s, before, after, tx)
+                }
+            },
+        )
+        .on_cancel(move |s: &mut S| {
+            let n = access(s);
+            if let Some(v) = n.slider_start.take() {
+                n.set(v)
+            }
+        })
+        .label(&label)
+        .hide_label()
+        .fill()
+        .value_text(format!("{}{}", number.number(), number.unit))
+        .build_paint(p);
+        let head = row()
+            .w_full()
+            .center_y()
+            .gap(10.)
+            .child(
+                text(label)
+                    .font(p.row_title())
+                    .color(p.text())
+                    .grow(1.)
+                    .shrink()
+                    .truncate(),
+            )
+            .child(field.w(100.));
+        col().key(key).w_full().gap(2.).child(head).child(slider)
+    }
+}
+
+impl<I: Clone + 'static> crate::behaviors::Selection<I> {
+    /// One binding for plain, range, toggle and additive range selection.
+    /// `pick` receives the stable id, extend (Shift), toggle (primary or Ctrl), and transaction.
+    pub fn bind_press<S: 'static>(
+        item: El,
+        id: I,
+        pick: impl Fn(&mut S, I, bool, bool, &mut Tx) + 'static,
+    ) -> El {
+        item.on_press(move |s: &mut S, tx: &mut Tx| {
+            let mods = tx.mods();
+            pick(
+                s,
+                id.clone(),
+                mods.shift,
+                mods.cmd || mods.ctrl || mods.logo,
+                tx,
+            )
+        })
+    }
+}
+
+/// Uniform rows, stable keys. Only the grip captures drags; row content can own other actions.
+pub struct ReorderList {
+    key: String,
+    height: f32,
+    items: Vec<(String, String, El)>,
+}
+impl ReorderList {
+    pub fn new(key: impl Into<String>, height: f32) -> Self {
+        Self {
+            key: key.into(),
+            height: height.max(24.),
+            items: vec![],
+        }
+    }
+    pub fn item(mut self, id: impl Into<String>, label: impl Into<String>, content: El) -> Self {
+        self.items.push((id.into(), label.into(), content));
+        self
+    }
+    /// Move the identified item to the supplied absolute index in the current projection.
+    pub fn build<S: 'static>(
+        self,
+        p: Paint,
+        reorder: impl Fn(&mut S, &str, usize) + 'static,
+    ) -> El {
+        let Self { key, height, items } = self;
+        let count = items.len();
+        let reorder = Rc::new(reorder);
+        let mut list = col().key(key.clone()).role("list").w_full();
+        for (index, (id, label, content)) in items.into_iter().enumerate() {
+            let row_id = format!("{key}-row-{id}");
+            let handle = format!("{key}-grip-{id}");
+            let focus = handle.clone();
+            let drag = reorder.clone();
+            let keys = reorder.clone();
+            let target = id.clone();
+            let grip = interact_grip(p)
+                .key(handle)
+                .focusable(true)
+                .label(format!(
+                    "Move {label}, {} of {count}. Alt+Up or Alt+Down",
+                    index + 1
+                ))
+                .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
+                    if matches!(d.phase, Phase::Down) {
+                        d.data = index as f32;
+                        d.set_data_xy([d.data, 0.]);
+                        tx.focus(focus.clone(), false);
+                        return;
+                    }
+                    let delta = if d.cancelled() {
+                        0.
+                    } else {
+                        (d.dy / height).round()
+                    };
+                    let next = ((d.data + delta) as usize).min(count - 1);
+                    if next != d.data_xy()[0] as usize {
+                        d.set_data_xy([next as f32, 0.]);
+                        drag(s, &target, next)
+                    }
+                })
+                .on_key(move |s: &mut S, e, _| {
+                    if !e.mods.alt {
+                        return false;
+                    }
+                    let next = match e.key {
+                        Key::Up => index.saturating_sub(1),
+                        Key::Down => (index + 1).min(count - 1),
+                        _ => return false,
+                    };
+                    if next != index {
+                        keys(s, &id, next)
+                    }
+                    true
+                });
+            list = list.child(
+                row()
+                    .key(row_id)
+                    .role("listitem")
+                    .w_full()
+                    .h(height)
+                    .gap(6.)
+                    .center_y()
+                    .child(grip)
+                    .child(content.grow(1.).min_w(0.)),
+            )
+        }
+        list
+    }
+}
+fn interact_grip(p: Paint) -> El {
+    let mut shape = rune::Shape::new();
+    for y in [2., 6., 10.] {
+        shape = shape.stroke(vec![[1., y], [9., y]], 1.5, p.muted())
+    }
+    crate::interact::focus_ring(
+        el().size(24., 24.)
+            .center()
+            .cursor(Cursor::Grab)
+            .hover_fill(p.k.c.hover)
+            .radius(p.round(4.))
+            .child(
+                rune::canvas(shape.view_box(10., 12.))
+                    .size(10., 12.)
+                    .a11y_hidden(),
+            ),
+        p,
+        1.,
+    )
+}
+
+#[cfg(test)]
+mod direct_tests {
+    use super::*;
+    use crate::{behaviors::Selection, prefs::History};
+    use rune::{Env, KeyEvent, Mods, Runtime};
+    fn paint() -> Paint {
+        Paint::new(false, crate::Density::Standard, 1.).with_reduced_motion(true)
+    }
+    #[test]
+    fn param_transactions() {
+        type Model = (ScrubNumber, History<ParamChange>);
+        let mut rt = Runtime::new(
+            (
+                ScrubNumber::new(25., 0., 100., 1.).unwrap().unit("%"),
+                History::<ParamChange>::default(),
+            ),
+            |s, _| {
+                ParamRow::new("mix", "Mix", &s.0, |s: &mut Model| &mut s.0)
+                    .history(|s| &mut s.1)
+                    .build(paint())
+            },
+            (300., 100.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        for (i, key) in ["mix-slider", "mix-value"].into_iter().enumerate() {
+            let [x, y, w, h] = rt.presented(key).unwrap().0;
+            let x = x + w / 2.;
+            let y = y + h / 2.;
+            let before = rt.state.0.value();
+            for cancel in [true, false] {
+                rt.pointer_down(x, y);
+                rt.pointer_move(x + 15., y);
+                rt.frame(0.02);
+                rt.pointer_move(x + 30., y);
+                rt.frame(0.02);
+                assert_eq!(rt.state.1.len(), i);
+                assert_ne!(rt.state.0.value(), before);
+                if cancel {
+                    rt.cancel_pointer();
+                    rt.frame(0.02);
+                    assert_eq!(rt.state.0.value(), before);
+                    assert_eq!(rt.state.1.len(), i)
+                } else {
+                    rt.pointer_up(x + 30., y);
+                    rt.frame(0.02);
+                    assert_eq!(rt.state.1.len(), i + 1)
+                }
+            }
+            let after = rt.state.0.value();
+            let undo = &rt.state.1.undo().unwrap().ops[0];
+            rt.state.0.set(undo.before);
+            assert_eq!(rt.state.0.value(), before);
+            let redo = &rt.state.1.redo().unwrap().ops[0];
+            rt.state.0.set(redo.after);
+            assert_eq!(rt.state.0.value(), after);
+        }
+    }
+    #[test]
+    fn modifier_dispatch() {
+        let mut rt = Runtime::new(
+            (false, false),
+            |_, _| {
+                Selection::bind_press(
+                    el().key("card").size(100., 40.),
+                    "a",
+                    |s: &mut (bool, bool), _, shift, toggle, _| *s = (shift, toggle),
+                )
+            },
+            (100., 40.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        for (shift, ctrl) in [(true, false), (true, true), (false, true), (false, false)] {
+            rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+                shift,
+                ctrl,
+                ..Default::default()
+            }));
+            rt.pointer_down(10., 10.);
+            rt.pointer_up(10., 10.);
+            rt.frame(0.02);
+            assert_eq!(rt.state, (shift, ctrl));
+        }
+    }
+    #[test]
+    fn stable_reorder_and_cancel() {
+        let mut rt = Runtime::new(
+            vec!["a", "b", "c"],
+            |s, _| {
+                s.iter()
+                    .fold(ReorderList::new("q", 32.), |list, &id| {
+                        list.item(id, id, text(id))
+                    })
+                    .build(paint(), |s: &mut Vec<&str>, id, to| {
+                        if let Some(from) = s.iter().position(|&k| k == id) {
+                            let v = s.remove(from);
+                            s.insert(to, v)
+                        }
+                    })
+            },
+            (240., 120.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        let [x, y, _, _] = rt.presented("q-grip-a").unwrap().0;
+        rt.pointer_down(x + 12., y + 12.);
+        rt.pointer_move(x + 12., y + 76.);
+        rt.frame(0.02);
+        assert_eq!(rt.state, ["b", "c", "a"]);
+        rt.cancel_pointer();
+        rt.frame(0.02);
+        assert_eq!(rt.state, ["a", "b", "c"]);
+        rt.update(|_, tx| tx.focus("q-grip-b", true));
+        rt.frame(0.02);
+        rt.key(KeyEvent {
+            key: Key::Up,
+            mods: Mods {
+                alt: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state, ["b", "a", "c"]);
     }
 }
