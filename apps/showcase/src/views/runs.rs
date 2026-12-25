@@ -1,7 +1,7 @@
 //! Training runs: a table of figures beside the report on the one selected.
 
 use rune_kit::{Cell, TableColumn};
-use rune::{Align, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, Cx, El, ScrollSpec, Tx, col, el, row, text};
 use rune_ui::{
     BentoGrid, Metric, ProgressRing, Button, ButtonSize, ButtonTone, CopyButton, DataTable, LineChart, Paint, Series, SplitPane, TabBar, TabItem, Toast, list,
     ornament, sparkline_about, surface, tabs,
@@ -11,8 +11,8 @@ use super::mail::TOOLBAR_H;
 use crate::data::{self, BASELINE, Outcome, RUNS, Run, signed, thousands};
 use crate::state::{App, Dialog, RunFilter};
 
-pub fn view(s: &App, p: Paint) -> El {
-    SplitPane::new("runs-split", table(s, p), report(s, p), &s.report, |s: &mut App| &mut s.report).build(p)
+pub fn view(s: &App, p: Paint, cx: &Cx<App>) -> El {
+    SplitPane::new("runs-split", table(s, p, cx), report(s, p), &s.report, |s: &mut App| &mut s.report).build(p)
 }
 
 /// Points in every validation curve.
@@ -79,7 +79,7 @@ fn column_min(p: Paint, key: &'static str, title: &str, sample: &str) -> f32 {
     })
 }
 
-fn table(s: &App, p: Paint) -> El {
+fn table(s: &App, p: Paint, cx: &Cx<App>) -> El {
     // The same filtered projection feeds virtual row identity and every cell. Never
     // interpret a display index as a run index when the filter is active.
     let visible = s.visible_runs();
@@ -100,7 +100,7 @@ fn table(s: &App, p: Paint) -> El {
         let table = table
             .column(column("id", "Run", 3., "v0.9.3-bathy30").row_header(true))
             .column(column("change", "What changed", 5., ""))
-            .column(column("rmse", "RMSE", 1., "11.2").align(Align::End))
+            .column(column("rmse", "RMSE", 1., "Failed").align(Align::End))
             .column(column("delta", "Δ", 1., "+2.8").align(Align::End))
             .column(column("gap", "vs base", 2., "00000000").align(Align::End))
             .on_select(|s, id, _| {
@@ -114,10 +114,20 @@ fn table(s: &App, p: Paint) -> El {
         }
     })
     .build(p, s, move |s, i, key| run_cell(s, p, visible[i], key), |_, _, _, _| {});
+    let mut foot = p.m.row_px;
+    if let Some([_, y, _, h]) = cx.layout("runs-table") {
+        let edge = y + h - foot - if p.spec.bg_well.is_some() { 2.0 * surface::WELL_INSET + 2.0 } else { 0.0 };
+        for run in RUNS {
+            if let Some([_, top, _, height]) = cx.layout_in("runs-scroll", run.id) && top < edge && edge < top + height {
+                foot += edge - top;
+                break;
+            }
+        }
+    }
     col().key("runs-table").w_full().h_full().min_w(0.0).min_h(0.0)
         .child(toolbar(s, p))
         .child(p.divider())
-        .child(table.grow(1.0).min_h(0.0).min_w(0.0).mb(p.m.row_px))
+        .child(table.grow(1.0).min_h(0.0).min_w(0.0).mb(foot))
 }
 
 fn run_cell(s: &App, p: Paint, index: usize, key: &str) -> Cell {
@@ -128,7 +138,7 @@ fn run_cell(s: &App, p: Paint, index: usize, key: &str) -> Cell {
         "change" => Cell::text(run.change),
         "rmse" => match outcome {
             Outcome::Running { .. } => Cell::text(format!("{:.0}%", run.progress() * 100.)).mono(),
-            Outcome::Diverged { .. } => Cell::text("NaN").mono(),
+            Outcome::Diverged { .. } => Cell::text("Failed").color(p.danger()),
             Outcome::Finished => Cell::text(run.rmse.map_or_else(|| "–".to_owned(), |r| format!("{r:.1}"))).mono(),
         },
         "delta" => Cell::text(signed(run.delta())).mono(),
@@ -257,7 +267,7 @@ fn figures(p: Paint, index: usize, outcome: Outcome) -> El {
             .item(Metric::new("f-now", format!("{:.1}", CURVES[index].validation.last().copied().unwrap_or(0.)), "validation now").unit("cm"))
             .item(Metric::new("f-left", "3 h 15 m", "left at this rate")),
         Outcome::Diverged { step } => strip
-            .lead(Metric::new("f-state", "NaN", "loss at the fault").ink(p.danger()))
+            .lead(Metric::new("f-state", "Invalid", "loss at the fault").ink(p.danger()))
             .item(Metric::new("f-step", thousands(step), "step it stopped on"))
             .item(Metric::new("f-last", "8.6", "last good validation").unit("cm")),
         Outcome::Finished => strip

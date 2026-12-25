@@ -202,16 +202,19 @@ fn inspector(s: &Folio, p: Paint) -> El {
             &lab.controls[I],
             |s: &mut Folio| &mut s.lab.controls[I],
         )
+        .slider_key(format!("slider-{I}"))
+        .scrub_key(format!("scrub-{I}"))
         .on_commit(|s, op, now| {
             s.lab.history[I.saturating_sub(1)].commit(NAMES[I], (I, op.before, op.after), None, now)
         })
         .build(p);
-        // ParamRow derives both keys from one prefix. Keep Folio's public automation IDs.
-        if let [head, slider] = row.children.as_mut_slice() {
-            slider.set_key(format!("slider-{I}"));
-            if let Some(field) = head.children.last_mut() {
-                field.set_key(format!("scrub-{I}"));
-            }
+        // Keep the captured scrub origin fixed even on sinking bevel controls.
+        if let Some(field) = row
+            .children
+            .first_mut()
+            .and_then(|head| head.children.last_mut())
+        {
+            *field = std::mem::replace(field, el()).press_offset(0., 0.);
         }
         row
     }
@@ -318,8 +321,17 @@ pub(super) fn view(
             renderer,
             lab.controls[2].value() as f32 / 100.,
         )),
-        2 => reactive_field::optical_surface_in(p, host, renderer, &lab.point)
-            .opacity(lab.controls[3].value() as f32 / 100.),
+        2 => {
+            let surface = reactive_field::optical_surface_in(p, host, renderer, &lab.point);
+            // Keep both softbox slots across a live motion preference change. The
+            // dormant layer has no pointer binding and never contributes paint.
+            let surface = if p.reduced_motion && !renderer.is_cpu() {
+                surface.child(reactive_field::light_in(p, renderer, &lab.point).opacity(0.))
+            } else {
+                surface
+            };
+            surface.opacity(lab.controls[3].value() as f32 / 100.)
+        }
         _ => {
             let phase = lab.phase.clone();
             let host = if p.reduced_motion || renderer.is_cpu() {
@@ -398,4 +410,29 @@ fn optical_pointer_updates_the_light_without_layout() {
             .all(|v| (*v - 0.8).abs() < 0.01)
     );
     assert_eq!((rt.stats.rebuilds, rt.stats.relayouts), before);
+}
+
+#[test]
+fn reduced_optics_keep_geometry_but_ignore_pointer_motion() {
+    let mut rt = app().headless_runtime((1280., 800.), rune::Env::new(false, 1.5));
+    rt.state.go("optical");
+    rt.frame(0.);
+    let layers = |rt: &rune::Runtime<Folio>| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref() == Some("light") && !e.exiting)
+            .map(|e| (e.path, e.rect))
+            .collect::<Vec<_>>()
+    };
+    let before = layers(&rt);
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.02);
+    rt.settle_all();
+    rt.frame(0.02);
+    assert_eq!(before, layers(&rt));
+    let [x, y, w, h] = before[0].1;
+    let point = rt.state.lab.point.get();
+    rt.pointer_move(x + w * 0.8, y + h * 0.8);
+    rt.frame(0.02);
+    assert_eq!(point, rt.state.lab.point.get());
 }

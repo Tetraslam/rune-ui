@@ -305,3 +305,41 @@ fn escape_during_merge_lock_cancels_even_after_the_deadline() {
     assert!(r.presented("merged").is_none());
     assert!(r.presented("merge").is_some());
 }
+
+#[test]
+fn review_ink_and_selected_file_stats_across_vanguard() {
+    let mut r = mount("comment-thread");
+    for &theme in rune_ui::DirectionTheme::VANGUARD {
+        for dark in [false, true] {
+            r.update(|s, _| s.appearance(theme, dark));
+            settle(&mut r);
+            let issues = r.a11y_audit_with(&rune::A11yAuditOptions::all());
+            assert!(issues.is_empty(), "{theme:?} dark={dark}: {issues:?}");
+        }
+    }
+}
+
+#[test]
+fn reduced_motion_never_interpolates_gutters_between_modes() {
+    let mut r = mount("unified");
+    r.set_system_reduced_motion(true);
+    settle(&mut r);
+    for key in ["tab-split", "tab-unified"] {
+        r.click(key);
+        for _ in 0..8 {
+            r.frame(1. / 120.);
+            for e in r
+                .elements()
+                .into_iter()
+                .filter(|e| e.path.contains("/patch/") && e.visible[3] > 0. && e.text.is_some())
+            {
+                assert!(!e.flying && e.scale == 1., "{}", e.path);
+                assert!(
+                    (e.rect[0] + e.scrolled[0] - e.target[0]).abs() < 0.25,
+                    "{}",
+                    e.path
+                );
+            }
+        }
+    }
+}

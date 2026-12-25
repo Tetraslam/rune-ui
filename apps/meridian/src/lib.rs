@@ -238,16 +238,13 @@ fn action(k: &str, t: &str) -> Button {
         .size(ButtonSize::Small)
         .tone(ButtonTone::GhostMuted)
 }
-fn stats(p: Paint, a: usize, d: usize, selected: bool) -> El {
+fn stats(p: Paint, a: usize, d: usize, selected: Option<rune::Color>) -> El {
     let count = |label: String, c| {
-        row()
-            .w(36.)
-            .justify_end()
-            .child(text(label).font(p.tabular(p.meta())).color(if selected {
-                p.spec.select_ink
-            } else {
-                c
-            }))
+        row().w(36.).justify_end().child(
+            text(label)
+                .font(p.tabular(p.meta()))
+                .color(selected.unwrap_or_else(|| diff::ink(c, p.spec.bg_panel))),
+        )
     };
     row()
         .center_y()
@@ -301,17 +298,20 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
                 } else {
                     "M"
                 };
+                // TreeView resolves a direction-specific selection surface and ink.
+                let selected = base
+                    .children
+                    .iter()
+                    .find(|c| r.selected && c.key_ref() == Some("label"))
+                    .and_then(|c| c.text.as_ref())
+                    .map(|t| t.color);
                 base.label(format!("{} +{} −{} {mark}", f.path, f.plus, f.minus))
                     .pr(16.)
-                    .child(stats(p, f.plus, f.minus, r.selected))
+                    .child(stats(p, f.plus, f.minus, selected))
                     .child(
                         text(mark)
                             .font(p.mono())
-                            .color(if r.selected {
-                                p.spec.select_ink
-                            } else {
-                                p.muted()
-                            })
+                            .color(selected.unwrap_or_else(|| p.muted()))
                             .ml(6.),
                     )
             })
@@ -342,8 +342,9 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
         .child(
             col()
                 .w_full()
-                .padding(18.)
-                .gap(13.)
+                .px(18.)
+                .py(12.)
+                .gap(10.)
                 .child(
                     row()
                         .w_full()
@@ -354,7 +355,7 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
                                 .color(p.text()),
                         )
                         .child(space())
-                        .child(stats(p, plus, minus, false)),
+                        .child(stats(p, plus, minus, None)),
                 )
                 .child(track)
                 .child(search),
@@ -365,8 +366,9 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
         .child(
             col()
                 .w_full()
-                .padding(18.)
-                .gap(12.)
+                .px(18.)
+                .py(14.)
+                .gap(11.)
                 .child(p.section_label("Labels"))
                 .child(labels(s, p))
                 .child(
@@ -460,9 +462,9 @@ fn view(s: &Meridian, cx: &mut Cx<Meridian>) -> El {
         .child(space())
         .children((width > 1070.).then(|| meta(p, "main  ←  gpu/world-grain     ·     7b3e8ad")));
     let content = if s.tab == "checks" {
-        checks::view(s, p, width - s.pane.width)
+        checks::view(s, p, width - s.pane.width, cx)
     } else {
-        diff::view(s, p)
+        diff::view(s, p, cx)
     };
     let left = col()
         .w_full()

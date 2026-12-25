@@ -169,7 +169,7 @@ fn view(s: &Folio, cx: &mut Cx<Folio>) -> El {
         };
     let mut layers = vec![];
     let body = match s.page {
-        "essay" | "notes" | "curve" => essay::view(s, p, room, &mut layers),
+        "essay" | "notes" | "curve" => essay::view(s, p, room, cx, &mut layers),
         _ => intake::view(s, p, cx.renderer_kind(), room, &mut layers),
     };
     let items = index()

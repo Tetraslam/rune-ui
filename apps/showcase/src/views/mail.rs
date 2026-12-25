@@ -1,7 +1,7 @@
 //! Correspondence: a list of threads beside the one being read, with the reply at its foot.
 
 use std::rc::Rc;
-use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Cx, El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_ui::{
     AttachmentChip, Button, ButtonSize, ButtonTone, Composer, Headline, KeyHintBar, ListRow, ListSectionHeader, Paint, Prose, SearchBar,
     SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, motion, ornament, surface, tabs,
@@ -10,8 +10,8 @@ use rune_ui::{
 use crate::data::{Mailbox, Message, Thread};
 use crate::state::{App, Split};
 
-pub fn view(s: &App, p: Paint) -> El {
-    SplitPane::new("mail-split", list_pane(s, p), reader(s, p), &s.reader, |s: &mut App| &mut s.reader).build(p)
+pub fn view(s: &App, p: Paint, cx: &Cx<App>) -> El {
+    SplitPane::new("mail-split", list_pane(s, p, cx), reader(s, p, cx), &s.reader, |s: &mut App| &mut s.reader).build(p)
 }
 
 /// Height of the toolbar that leads each pane, so the two panes' rules meet.
@@ -117,7 +117,7 @@ fn toolbar(s: &App, p: Paint) -> El {
         .child(search)
 }
 
-fn list_pane(s: &App, p: Paint) -> El {
+fn list_pane(s: &App, p: Paint, cx: &Cx<App>) -> El {
     let visible = s.visible();
     let ids: Rc<[String]> = visible.iter().map(|&i| s.threads[i].id.to_owned()).collect();
     let peek = s.reader.open;
@@ -128,11 +128,18 @@ fn list_pane(s: &App, p: Paint) -> El {
     if visible.is_empty() {
         rows = rows.push(nothing(s, p));
     }
+    // Headers occupy the same track as a message. Keep the viewport fixed
+    // across tab changes and archives, even when a whole group disappears.
+    let well = p.spec.bg_well.is_some();
+    let stride = list::row_height(p);
+    let chrome = TOOLBAR_H + ornament::divider_height(p) + 4.0
+        + if well { 2.0 * surface::WELL_INSET + 4.0 } else { 20.0 };
+    let trim = cx.layout_with("mail-list", move |r| (r[3] - chrome).max(0.0) % stride).unwrap_or_default();
     let mut day = "";
     for (pos, &ti) in visible.iter().enumerate() {
         let t = &s.threads[ti];
         if s.settings.group_by_day && t.day != day {
-            rows = rows.push(ListSectionHeader::new(format!("day-{}", t.day), t.day).first(day.is_empty()).build(p));
+            rows = rows.push(ListSectionHeader::new(format!("day-{}", t.day), t.day).first(day.is_empty()).build(p).h(stride));
             day = t.day;
         }
         let click_ids = Rc::clone(&ids);
@@ -161,16 +168,19 @@ fn list_pane(s: &App, p: Paint) -> El {
         rows = item.append(rows, p);
     }
 
+    let scroll = rows.build().key("mail-scroll").grow(1.0).min_h(0.0)
+        .scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p));
+    let viewport = if well { col().w_full().h_full().min_h(0.0).pb(trim).child(scroll) } else { scroll };
     col()
         .key("mail-list")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .pb(if p.spec.bg_well.is_some() { 0.0 } else { 20.0 })
+        .pb(if well { 0.0 } else { 20.0 + trim })
         .child(toolbar(s, p))
         .child(p.divider())
-        .child(surface::well(rows.build().key("mail-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
+        .child(surface::well(viewport, p).grow(1.0).min_h(0.0))
 }
 
 /// The list's empty state: what is not here, and the one thing to do about it.
@@ -196,7 +206,41 @@ fn nothing(s: &App, p: Paint) -> El {
 const MEASURE: f32 = 600.0;
 const READER_PX: f32 = 24.0;
 
-fn reader(s: &App, p: Paint) -> El {
+fn reading_font(p: Paint) -> rune::TextStyle {
+    let mut font = p.reading();
+    if p.spec.idiom.lead == rune_ui::Lead::Plain && font.line_height > 21.0 {
+        font.size = font.size.min(15.0);
+        font.line_height = 21.0;
+    }
+    font
+}
+
+// Keep the page anchored as the editor folds. Give a partial line's space
+// to the reply control instead, measuring from its natural (unadjusted) size.
+fn reply_height(cx: &Cx<App>, t: &Thread, p: Paint, open: bool) -> f32 {
+    let base = if open { 84.0 } else { 36.0 };
+    let field = if open { "reply-body" } else { "reply-bar" };
+    let gap = if p.spec.bg_well.is_some() { 2.0 * surface::WELL_INSET + 2.0 } else { 8.0 };
+    let edge = cx.layout("reader-foot").zip(cx.layout_size(field))
+        .map(|(foot, field)| foot[1] - gap + field[1] - base);
+    // Register each dependency on first mount, before any bounds exist.
+    for (i, m) in t.messages.iter().enumerate() {
+        let key = format!("msg-{i}");
+        let who = cx.layout(&format!("{key}/who"));
+        if let (Some(edge), Some([_, y, _, h])) = (edge, who) && y < edge && edge < y + h {
+            return base + edge - y;
+        }
+        for n in 1..=m.body.split("\n\n").count() {
+            let paragraph = cx.layout(&format!("{key}/body/p-{n}"));
+            if let (Some(edge), Some([_, y, _, h])) = (edge, paragraph) && y < edge && edge < y + h {
+                return base + (edge - y) % reading_font(p).line_height;
+            }
+        }
+    }
+    base
+}
+
+fn reader(s: &App, p: Paint, cx: &Cx<App>) -> El {
     let Some(t) = s.open_thread() else {
         return col()
             .key("reader-empty")
@@ -227,7 +271,7 @@ fn reader(s: &App, p: Paint) -> El {
                 .scroll_fade(surface::edge_fade(p)),
             p,
         ).grow(1.0).min_h(0.0).motion(motion::fold(p)))
-        .child(reply(s, t, &people, p))
+        .child(reply(s, t, &people, p, reply_height(cx, t, p, s.reply_open)))
 }
 
 fn head(t: &Thread, people: &[&str], p: Paint, measure: f32) -> El {
@@ -269,10 +313,8 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
     let mut body = Prose::new("body", m.body).lead(index == 0).build(p);
     // A split reader is narrower than an essay. Keep its face and tighten
     // long-form leading without displacing illuminated or raised initials.
-    let mut font = p.reading();
-    if p.spec.idiom.lead == rune_ui::Lead::Plain && font.line_height > 21.0 {
-        font.size = font.size.min(15.0);
-        font.line_height = 21.0;
+    let font = reading_font(p);
+    if font.line_height < p.reading().line_height {
         body = body.gap(9.0);
         for paragraph in &mut body.children {
             *paragraph = std::mem::replace(paragraph, el()).font(font);
@@ -301,18 +343,18 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
 }
 
 /// The reply: one quiet line until it is wanted, then the composer in its place.
-fn reply(s: &App, t: &Thread, people: &[&str], p: Paint) -> El {
+fn reply(s: &App, t: &Thread, people: &[&str], p: Paint, height: f32) -> El {
     let to = join(people);
     let body = if s.reply_open {
         Composer::new("reply", &s.composer, |s: &mut App| &mut s.composer)
             .placeholder(format!("Reply to {to}"))
             .submit_label("Send")
-            .min_height(84.0)
+            .min_height(height)
             .on_submit(|s: &mut App, tx: &mut Tx| s.send_reply(tx))
             .build(p)
             .instant_changes()
     } else {
-        row().key("reply-bar").w_full().h(36.0).px(11.0).gap(9.0).center_y()
+        row().key("reply-bar").w_full().h(height).px(11.0).gap(9.0).center_y()
             .role("button")
             .label(format!("Reply to {to}"))
             .on_press(|s: &mut App, tx: &mut Tx| s.open_reply(tx))
@@ -381,6 +423,23 @@ fn reading_clearance() {
                 let sender = rt.presented("row-expenses/lead/sender").unwrap().0;
                 assert!(sender[1] >= bottom(list) || bottom(sender) <= bottom(list));
             }
+        }
+    }
+}
+
+#[test]
+fn reader_opens_on_a_whole_line_before_any_input() {
+    for &theme in rune_ui::DirectionTheme::VANGUARD {
+        let mut rt = crate::app().headless_runtime(crate::state::WINDOW, rune::Env::new(false, 2.));
+        rt.state.set_theme(theme);
+        rt.frame(0.0);
+        let [_, y, _, h] = rt.presented("reader-scroll").unwrap().0;
+        for e in rt.elements().into_iter().filter(|e| e.path.contains("/reader-scroll/") && e.text.is_some()) {
+            let exposed = y + h - e.rect[1];
+            if exposed <= 0.0 || exposed >= e.rect[3] - 1.0 { continue; }
+            let line = e.text_style.unwrap().line_height;
+            let phase = exposed % line;
+            assert!(phase <= 1.0 || phase >= line - 1.0, "{theme:?} {}: {exposed}/{line}", e.path);
         }
     }
 }

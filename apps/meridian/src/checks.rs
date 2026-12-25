@@ -74,7 +74,21 @@ fn table<const N: usize>(
         |_, _, _, _| {},
     )
 }
-pub(super) fn view(s: &Meridian, p: Paint, w: f32) -> El {
+pub(super) fn view(s: &Meridian, p: Paint, w: f32, cx: &Cx<Meridian>) -> El {
+    let (stride, header) = match p.density {
+        Density::Compact => (26., 30.),
+        Density::Standard => (34., 36.),
+        Density::Roomy => (42., 44.),
+    };
+    let header = header
+        + if p.spec.bg_well.is_some() {
+            2. * surface::WELL_INSET + 4.
+        } else {
+            0.
+        };
+    let trim = cx
+        .layout_with("jobs-slot", move |r| (r[3] - header).max(0.) % stride)
+        .unwrap_or_default();
     col()
         .w_full()
         .grow(1.)
@@ -91,9 +105,17 @@ pub(super) fn view(s: &Meridian, p: Paint, w: f32) -> El {
                 .build(p),
         )
         .child(
-            table(s, p, w - 76., 0, &JOBS, ["Job", "Result", "Duration"])
+            col()
+                .key("jobs-slot")
+                .w_full()
                 .grow(1.)
-                .min_h(0.),
+                .min_h(0.)
+                .pb(trim)
+                .child(
+                    table(s, p, w - 76., 0, &JOBS, ["Job", "Result", "Duration"])
+                        .grow(1.)
+                        .min_h(0.),
+                ),
         )
         .child(p.section_label("RX 7900 XT   /   2560 × 1600   /   median of 500 frames"))
         .child(

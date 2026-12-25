@@ -323,3 +323,33 @@ fn reorder_by_keyboard_keeps_focus_on_the_same_film() {
     assert!(rect(&rt, "next-1")[1] < rect(&rt, "next-3")[1]);
     assert_eq!(rt.presented_focus_key(), grip.as_deref());
 }
+
+#[test]
+fn toggling_inspector_preserves_shelf_and_visible_selection() {
+    let mut rt = scene("library");
+    let initial = rt.state.columns();
+    let shelf_path = |rt: &Cinema| {
+        rt.elements()
+            .into_iter()
+            .find(|e| !e.exiting && e.key.as_deref() == Some("shelf"))
+            .map(|e| e.path)
+    };
+    let path = shelf_path(&rt);
+    assert!(path.is_some());
+    key(&mut rt, Key::End);
+    settle(&mut rt, 1.);
+    for open in [true, false] {
+        key(&mut rt, Key::Text("i".into()));
+        settle(&mut rt, if open { 2. } else { 3. });
+        assert_eq!(shelf_path(&rt), path);
+        assert_eq!(rt.state.columns() < initial, open);
+        assert_eq!(rt.state.selected(), Some(35));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("film-35")
+                    && !e.exiting
+                    && e.visible[3] >= e.rect[3] - 1.)
+        );
+    }
+}

@@ -103,7 +103,7 @@ fn figure(s: &Folio, p: Paint, available: f32, width: f32) -> El {
     .measure(available)
     .build()
 }
-pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
+pub(super) fn view(s: &Folio, p: Paint, room: f32, cx: &Cx<Folio>, layers: &mut Vec<El>) -> El {
     const SHEET_INSET: f32 = 10.;
     let room = room
         - if p.spec.bg_well.is_some() {
@@ -186,13 +186,26 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
             .child(Marginalia::new(body, math).measure(available).build());
     }
     if s.page != "notes" {
-        page = page.child(figure(s, p, available, layout.main_width()));
+        page = page.child(figure(s, p, available, layout.main_width()).key("figure"));
     }
     if s.page == "essay" {
+        // Move the first heading past the fold if there isn't room for its first line.
+        let inset =
+            cx.layout("read-essay")
+                .zip(cx.layout("figure"))
+                .map_or(0., |(page, figure)| {
+                    let room = page[1] + page[3] - figure[1] - figure[3] - 24.;
+                    if (0.0..30. * 1.12).contains(&room) {
+                        room
+                    } else {
+                        0.
+                    }
+                });
         for (i, (heading, copy)) in SECTIONS.iter().enumerate() {
             page = page.child(
                 col()
                     .w_full()
+                    .mt(if i == 0 { inset } else { 0. })
                     .max_w(650.)
                     .gap(12.)
                     .child(title(p, heading, 30.))

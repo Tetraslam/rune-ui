@@ -126,7 +126,7 @@ impl Library {
         &self.projection
     }
     pub fn columns(&self) -> usize {
-        view::layout(self).columns(18.)
+        view::layout(self, self.width).columns(18.)
     }
     fn in_section(&self, id: usize, scope: usize) -> bool {
         let t = self.editions[id].position;

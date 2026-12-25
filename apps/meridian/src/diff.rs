@@ -2,6 +2,7 @@ use super::*;
 use rune::{Color, Pixels, Span, TextStyle, rich, text_input};
 use rune_ui::color::{mix_srgb, srgb};
 use std::sync::OnceLock;
+const LINE_HEIGHT: f32 = 21.;
 
 // Same grain hash as the attached shader, sampled at two scales on the right.
 pub(super) fn plate() -> El {
@@ -45,7 +46,12 @@ pub(super) fn plate() -> El {
         .h_full()
         .label("CPU bands on the left, blue pigment granulation on the right")
 }
-fn code(p: Paint, src: &str, peer: Option<&str>, tint: Color, split: bool) -> El {
+// Keep the hue where possible, including over the double wash of a changed token.
+pub(super) fn ink(c: Color, bg: Color) -> Color {
+    rune_kit::legible_on_all(c, &[bg], 4.55)
+}
+fn code(p: Paint, src: &str, peer: Option<&str>, tint: Color, bg: Color, split: bool) -> El {
+    let highlight = mix_srgb(bg, tint, 0.18);
     let mut spans = vec![];
     let mut at = 0;
     let syntax = |dark, light| mix_srgb(p.text(), srgb(if p.dark() { dark } else { light }), 0.8);
@@ -91,7 +97,7 @@ fn code(p: Paint, src: &str, peer: Option<&str>, tint: Color, split: bool) -> El
         } else {
             p.text()
         };
-        let mut span = Span::new(at, at + len).color(color);
+        let mut span = Span::new(at, at + len);
         if word(first)
             && peer.is_some_and(|other| {
                 src.trim_start()
@@ -105,21 +111,22 @@ fn code(p: Paint, src: &str, peer: Option<&str>, tint: Color, split: bool) -> El
                         .any(|t| t == name)
             })
         {
-            span = span.bg(tint.alpha(0.21), 0.);
+            span = span.bg(highlight, 0.);
         }
         if color != p.text() || span.bg.is_some() {
-            spans.push(span);
+            let ground = if span.bg.is_some() { highlight } else { bg };
+            spans.push(span.color(ink(color, ground)));
         }
         at += len;
     }
     rich(src, spans)
         .font(TextStyle {
             size: if split { 12. } else { 13.5 },
-            line_height: 21.,
+            line_height: LINE_HEIGHT,
             tracking: 0.,
             ..p.mono()
         })
-        .color(p.text())
+        .color(ink(p.text(), bg))
         .grow(1.)
         .min_w(0.)
         .wrap()
@@ -138,10 +145,15 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
         (_, 0) => ("−", p.danger()),
         _ => (" ", p.muted()),
     };
+    let bg = if mark == " " {
+        p.spec.bg_panel
+    } else {
+        mix_srgb(p.spec.bg_panel, tint, if p.dark() { 0.11 } else { 0.08 })
+    };
     let number = |n| {
         row()
             .w(if split { 33. } else { 40. })
-            .h(21.)
+            .h(LINE_HEIGHT)
             .center_y()
             .justify_end()
             .child(
@@ -155,12 +167,12 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
                     line_height: 18.,
                     ..p.mono()
                 })
-                .color(mix_srgb(p.muted(), p.text(), 0.32)),
+                .color(ink(mix_srgb(p.muted(), p.text(), 0.32), bg)),
             )
     };
-    let mut r = row().grow(1.).min_w(0.).min_h(21.).pr(10.);
+    let mut r = row().grow(1.).min_w(0.).min_h(LINE_HEIGHT).pr(10.);
     if mark != " " {
-        r = r.fill(tint.alpha(if p.dark() { 0.11 } else { 0.08 }));
+        r = r.fill(bg);
     }
     if !split {
         r = r.child(number(l.old));
@@ -169,11 +181,11 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
         .child(
             row()
                 .w(if split { 22. } else { 30. })
-                .h(21.)
+                .h(LINE_HEIGHT)
                 .center()
-                .child(text(mark).font(p.mono()).color(tint)),
+                .child(text(mark).font(p.mono()).color(ink(tint, bg))),
         )
-        .child(code(p, l.src, l.peer, tint, split))
+        .child(code(p, l.src, l.peer, tint, bg, split))
 }
 fn pair(p: Paint, left: Line<'_>, right: Line<'_>) -> El {
     row()
@@ -321,12 +333,16 @@ fn thread(s: &Meridian, p: Paint, h: usize, n: usize) -> El {
     }
     col().w_full().child(rule(p)).child(body).child(rule(p))
 }
-pub(super) fn view(s: &Meridian, p: Paint) -> El {
+pub(super) fn view(s: &Meridian, p: Paint, cx: &Cx<Meridian>) -> El {
     let file = &s.files[s.file];
     let split = s.tab == "split";
     let mut old = file.start;
     let mut new = old;
-    let mut list = col().w_full().pb(18.);
+    // Unified and paired lines have different gutters. Never morph one into the other.
+    let mut list = col().key(s.tab).w_full().pb(18.);
+    if p.reduced_motion {
+        list = list.instant_changes().transition(rune::Transition::none());
+    }
     let mut h = 0;
     let mut anchor = true;
     let lines = &file.lines;
@@ -373,13 +389,18 @@ pub(super) fn view(s: &Meridian, p: Paint) -> El {
             let first_old = if before == 0 { 0 } else { old };
             let first_new = if after == 0 { 0 } else { new };
             let active = s.hunk == h;
+            let bg = mix_srgb(
+                p.spec.bg_panel,
+                p.accent(),
+                if active { 0.09 } else { 0.035 },
+            );
             list = list.child(
                 row()
                     .w_full()
                     .h(32.)
                     .center_y()
                     .key(format!("hunk-{h}"))
-                    .fill(p.accent().alpha(if active { 0.09 } else { 0.035 }))
+                    .fill(bg)
                     .child(
                         el().h_full()
                             .w(3.)
@@ -388,7 +409,7 @@ pub(super) fn view(s: &Meridian, p: Paint) -> El {
                     .child(
                         text(format!("@@ -{first_old},{before} +{first_new},{after} @@"))
                             .font(p.mono())
-                            .color(p.muted())
+                            .color(ink(p.muted(), bg))
                             .ml(20.),
                     )
                     .child(space())
@@ -470,6 +491,18 @@ pub(super) fn view(s: &Meridian, p: Paint) -> El {
             anchor = false;
         }
     }
+    // Trim the viewport, not the content, to the line grid below the last visible hunk.
+    let trim = cx
+        .layout("patch-slot")
+        .and_then(|[_, y, _, height]| {
+            (0..=h)
+                .rev()
+                .filter_map(|n| cx.layout(&format!("hunk-{n}")))
+                .map(|r| y + height - r[1] - r[3])
+                .find(|&room| room >= LINE_HEIGHT)
+                .map(|room| room % LINE_HEIGHT)
+        })
+        .unwrap_or_default();
     col()
         .w_full()
         .grow(1.)
@@ -487,7 +520,7 @@ pub(super) fn view(s: &Meridian, p: Paint) -> El {
                         .font(p.strong())
                         .color(p.text()),
                 )
-                .child(stats(p, file.plus, file.minus, false))
+                .child(stats(p, file.plus, file.minus, None))
                 .child(space())
                 .child(meta(
                     p,
@@ -496,12 +529,48 @@ pub(super) fn view(s: &Meridian, p: Paint) -> El {
         )
         .child(
             col()
-                .key("patch")
-                .w_full()
+                .key("patch-slot")
                 .grow(1.)
                 .min_h(0.)
-                .scroll(ScrollSpec::default())
-                .scroll_fade(surface::edge_fade(p))
-                .child(list),
+                .w_full()
+                .pb(trim)
+                .child(
+                    col()
+                        .key("patch")
+                        .w_full()
+                        .grow(1.)
+                        .min_h(0.)
+                        .scroll(ScrollSpec::default())
+                        .scroll_fade(surface::edge_fade(p))
+                        .child(list),
+                ),
         )
+}
+
+#[test]
+fn syntax_and_changes_have_contrast_on_their_own_washes() {
+    use rune_ui::color::wcag;
+    for &theme in DirectionTheme::VANGUARD {
+        for dark in [false, true] {
+            let p = Paint::themed(theme, dark, theme.recommended_density(), 2.);
+            for tint in [p.success(), p.danger()] {
+                let bg = mix_srgb(p.spec.bg_panel, tint, if dark { 0.11 } else { 0.08 });
+                let row = code(
+                    p,
+                    "    let grain = WashParams::new(origin, 7); // tile",
+                    Some("    let grain = old(origin);"),
+                    tint,
+                    bg,
+                    false,
+                );
+                let spec = row.text.as_ref().unwrap();
+                assert!(wcag(spec.color, bg) >= 4.5);
+                assert!(spec.spans.iter().any(|s| s.bg.is_some()));
+                for span in spec.spans.iter() {
+                    let ratio = wcag(span.color.unwrap_or(spec.color), span.bg.unwrap_or(bg));
+                    assert!(ratio >= 4.5, "{theme:?} dark={dark} {span:?}: {ratio}");
+                }
+            }
+        }
+    }
 }
