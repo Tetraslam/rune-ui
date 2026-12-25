@@ -196,7 +196,7 @@ impl TabBar {
             if layered {
                 let plate = el().key("tab-face").absolute(0., 0.).w_full().h_full().inert().a11y_hidden();
                 let plate = if style == TabStyle::Gloss {
-                    surface::aqua_gel(plate, p, h / 2.)
+                    surface::aqua_gel(plate, p, h / 2.).clip_rounded(h / 2.)
                 } else {
                     plate.fill(spec.primary_fill).border(1.5, spec.border_strong)
                         .child(el().key("cartouche").pin(Some(2.5), Some(2.5), Some(2.5), Some(2.5))

@@ -604,7 +604,7 @@ impl Button {
         // The caller may enlarge a transport key after building it. Clamp the
         // gel mask to the final box, not the nominal 30pt icon target.
         let radius = if self.circle && p.spec.surface_style == SurfaceStyle::AquaGloss {
-            999.
+            crate::surface::AQUA_CIRCLE
         } else if self.circle { height / 2. } else { size.radius(p) };
         let mut el = dress(el, p, tone, radius, live);
         if self.circle { el = el.radius(radius); }

@@ -399,6 +399,8 @@ pub(crate) fn sapphire(p: Paint) -> Color {
     crate::color::srgb(if p.dark() { 0x074382 } else { 0x0756a6 })
 }
 
+pub(crate) const AQUA_CIRCLE: f32 = 999.;
+
 /// Put the reflections below the content, independent of the caller's padding.
 pub(crate) fn aqua_gel(mut face: El, p: Paint, radius: f32) -> El {
     use crate::color::srgb;
@@ -412,15 +414,19 @@ pub(crate) fn aqua_gel(mut face: El, p: Paint, radius: f32) -> El {
         ]);
     let bounce = layer("caustic").pin(Some(2.), None, Some(2.), Some(1.)).h_frac(0.32)
         .radial_gradient([0.5, 1.], [72., 8.], [(0., water.alpha(0.62)), (1., water.alpha(0.))]);
-    // Clip only the internal reflections. A circular cap still casts its shadow
-    // outside the rim, and its keyboard ring must not be masked.
-    let lens = layer("gel-lens").absolute(0., 0.).w_full().h_full().clip_rounded(radius)
-        .child(bounce).child(meniscus);
+    // Only fully rounded caps need a separate mask. Keep the shadow and
+    // keyboard ring outside the clipped reflections.
+    let face = if radius == AQUA_CIRCLE {
+        face.child(layer("gel-lens").absolute(0., 0.).w_full().h_full().clip_rounded(radius)
+            .child(bounce).child(meniscus))
+    } else {
+        face.child(bounce).child(meniscus)
+    };
     face.radius(radius).fill(foot).gradient(srgb(if p.dark() { 0x0755a5 } else { 0x0962ad }), foot)
         .border(1., srgb(0x03386c))
         .box_shadow(Shadow { y: 1., inset: true, color: Color::WHITE.alpha(0.85), ..Shadow::default() })
         .box_shadow(Shadow { y: 1., blur: 2., color: srgb(0x003461).alpha(0.34), ..Shadow::default() })
-        .child(lens).children(content)
+        .children(content)
 }
 
 /// A sharp horizon between sky and water, with a second reflection at grazing incidence.
