@@ -41,8 +41,7 @@ fn every_overlay_draws() {
             assert!(!rt.elements().is_empty(), "{theme:?} {dialog:?}");
         }
         let mut rt = runtime(theme, true, View::Mail(Mailbox::Inbox));
-        rt.state.palette.open();
-        rt.state.palette.push_step(commands::theme_step(theme));
+        rt.state.directions(&mut Tx::default());
         rt.state.reply_open = true;
         rt.frame(0.0);
         assert!(!rt.elements().is_empty(), "{theme:?} palette");
@@ -717,4 +716,23 @@ fn palette_focus_lands_on_the_editor_and_typing_filters() {
     assert_eq!(rt.state.palette.query().text, "archive");
     let search = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("palette-search")).unwrap();
     assert!(search.rect[3] >= 24.);
+}
+
+#[test]
+fn workspace_shortcuts_preserve_view_commands_and_modal_ownership() {
+    let mut rt = live();
+    press(&mut rt, rune::Key::Command('a'));
+    assert_eq!(rt.state.list.picked.len(), rt.state.visible().len());
+    press(&mut rt, rune::Key::Text("?".into()));
+    let theme = rt.state.theme;
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Command(']'),
+        mods: rune::Mods { alt: true, ..rune::Mods::NONE },
+    });
+    rt.frame(0.01);
+    assert_ne!(theme, rt.state.theme);
+    assert!(rt.state.layers.hit("dialog").is_some());
+    press(&mut rt, rune::Key::Escape);
+    assert!(rt.state.layers.hit("dialog").is_none());
+    assert!(rt.state.dialog.is_none());
 }

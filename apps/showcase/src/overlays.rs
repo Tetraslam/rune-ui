@@ -1,9 +1,9 @@
 //! What opens over the window: the new-message sheet and the questions the app asks before it
 //! does something that cannot be undone.
 
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col};
 use rune_ui::{
-    Button, ButtonTone, ModalPanel, ModalSheet, ModalWidth, Paint, TextField, Toast, Tone, icons, surface,
+    Button, ButtonTone, ModalPanel, ModalSheet, ModalWidth, Paint, ShortcutSheet, TextField, Toast, Tone, icons, surface,
 };
 
 use crate::data::{RUNS, thousands};
@@ -113,26 +113,19 @@ fn compose(s: &App, p: Paint) -> El {
         .build(p)
 }
 
-/// A key or chord, and what it does.
-type Binding = (&'static [&'static str], &'static str);
-
-/// Every key the app answers to, in the order you would learn them.
-pub const SHORTCUTS: [(&str, &[Binding]); 2] = [
-    (
-        "Anywhere",
-        &[
+fn shortcuts(s: &App, p: Paint) -> El {
+    ShortcutSheet::new("shortcuts-dialog", "Keys")
+        .close_button_tx(App::close_dialog)
+        .section("Anywhere", &[
             (&[PRIMARY, "K"], "Commands"),
-            (&["["], "Previous direction"),
-            (&["]"], "Next direction"),
-            (&[PRIMARY, "Alt", "]"], "Next, with anything open"),
+            (&["["], "Previous theme"),
+            (&["]"], "Next theme"),
+            (&[PRIMARY, "Alt", "]"], "Next (global)"),
             (&["T"], "Light or dark"),
-            (&[PRIMARY, "B"], "Hide the sidebar"),
+            (&[PRIMARY, "B"], "Toggle sidebar"),
             (&[","], "Settings"),
-        ],
-    ),
-    (
-        "Mail",
-        &[
+        ])
+        .section("Mail", &[
             (&["J"], "Next thread"),
             (&["K"], "Previous thread"),
             (&["R"], "Reply"),
@@ -140,36 +133,8 @@ pub const SHORTCUTS: [(&str, &[Binding]); 2] = [
             (&["E"], "Archive"),
             (&["U"], "Read or unread"),
             (&["/"], "Search"),
-            (&["V"], "Show or hide the reader"),
-        ],
-    ),
-];
-
-fn shortcuts(s: &App, p: Paint) -> El {
-    let destinations: Vec<_> = s.chord.available(Default::default())
-        .map(|cmd| (cmd.keycaps().into_iter().flatten().collect::<Vec<_>>(), cmd.label)).collect();
-    let nav: Vec<_> = destinations.iter().map(|(caps, label)| (caps.as_slice(), *label)).collect();
-    let mut body = row().key("shortcut-columns").w_full().px(p.m.row_px).gap(28.0).items_start();
-    for (i, (title, keys)) in SHORTCUTS.iter().chain([&("Go to", nav.as_slice())]).enumerate() {
-        let mut column = col().key(format!("group-{i}")).grow(1.0).min_w(0.0).gap(2.0).child(
-            row().w_full().pb(6.0).child(rune_ui::ornament::section_label(p, "section-label", title, 3).grow(1.0).shrink().min_w(0.0)),
-        );
-        for (j, (caps, what)) in keys.iter().enumerate() {
-            column = column.child(
-                row()
-                    .key(format!("key-{j}"))
-                    .w_full()
-                    .h(26.0)
-                    .gap(8.0)
-                    .center_y()
-                    .child(text(*what).font(p.row_title()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0))
-                    .child(surface::mini_caps(p, "caps", caps, 18.0)),
-            );
-        }
-        body = body.child(column);
-    }
-    ModalPanel::new("shortcuts-dialog", "Keys", ModalWidth::Wide)
-        .close_button_tx(App::close_dialog)
-        .body(body)
+            (&["V"], "Toggle reader"),
+        ])
+        .from_registry(&s.commands, "Go to")
         .build(p)
 }

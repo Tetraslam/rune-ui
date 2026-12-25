@@ -1,5 +1,5 @@
 //! The rune-ui specimen: one small working app (a forecasting lab's mail, its training runs,
-//! its settings) drawn in any of the 43 directions, light or dark, at full size.
+//! its settings) drawn in any direction, light or dark, at full size.
 
 #![forbid(unsafe_code)]
 
@@ -11,8 +11,7 @@ mod state;
 mod views;
 
 use rune::{App as RuneApp, AppSpec, Chrome, Key, KeyEvent, Tx, WindowOptions};
-use rune_ui::behaviors::{Context, Dispatch};
-use rune_ui::{ListKeyAction, Tickable, dispatch_list_key, fonts};
+use rune_ui::{ListKeyAction, dispatch_list_key, fonts};
 
 pub use state::App;
 use state::{Dialog, View, WINDOW};
@@ -21,50 +20,30 @@ use state::{Dialog, View, WINDOW};
 const MIN: (f32, f32) = (560.0, 480.0);
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    s.chord.advance(tx.clock());
-    if s.is_typing() || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
-        s.chord.cancel();
-    }
-    let bare = !ev.mods.shift && !ev.mods.alt;
-    // Stepping the direction works from anywhere, whatever is open or focused, so a state can
-    // be looked at (and rendered) in every direction without leaving it.
-    if ev.mods.alt && (ev.is_command(']') || ev.is_command('[')) {
-        s.step_theme(if ev.is_command(']') { 1 } else { -1 });
-        return true;
-    }
-    if ev.is_command('k') && bare {
-        if s.dialog.is_none() {
-            s.palette.toggle();
-            if !s.palette.is_open() { tx.focus(s.view_focus(), true); }
-            tx.instant();
-        }
-        return true;
-    }
-    if s.dialog.is_some() || s.palette.is_open() {
+    // ModalSheet owns Escape so closing also clears the typed dialog payload.
+    if (s.dialog.is_some() || s.palette.is_open()) && ev.key == Key::Escape {
         return false;
     }
-    if (ev.is_command('b') || ev.is_command('\\')) && bare {
-        s.sidebar.toggle();
+    // Rune also delivers primary shortcuts as Command(c) without modifier bits.
+    let primary;
+    let shortcut = if let Key::Command(c) = ev.key {
+        primary = KeyEvent { key: Key::Text(c.to_string()), mods: rune::Mods { cmd: true, ..ev.mods } };
+        &primary
+    } else { ev };
+    let typing = s.is_typing() || s.view == View::Settings && tx.focused().is_some();
+    if typing || shortcut.mods.cmd || shortcut.mods.ctrl || shortcut.mods.alt {
+        s.commands.cancel();
+    }
+    let mut command = None;
+    let focus = s.palette.is_open().then(|| s.view_focus());
+    if s.workspace.handle_key::<App>(shortcut, typing, tx, || focus.unwrap_or_default(), |id, _| command = Some(id)) {
+        if let Some(id) = command {
+            commands::run(s, id, tx);
+        }
         return true;
     }
-
-    let typing = s.is_typing() || s.view == View::Settings && tx.focused().is_some();
-    if let Key::Text(name) = &ev.key {
-        let context = Context { typing, ..Context::default() };
-        match s.chord.press_named(name, ev.mods, context, false, tx.clock()) {
-            Dispatch::Pass => {}
-            Dispatch::Consumed => return true,
-            Dispatch::Pending => {
-                s.chord.tick(tx.clock(), tx);
-                return true;
-            }
-            Dispatch::Run(id) => {
-                commands::run(s, id, tx);
-                return true;
-            }
-        }
-    } else if s.chord.cancel() && ev.key == Key::Escape {
-        return true;
+    if s.palette.is_open() || s.dialog.is_some() {
+        return false;
     }
     if s.reply_open && ev.key == Key::Escape {
         s.reply_open = false;
@@ -77,12 +56,6 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         && let Key::Text(t) = &ev.key
     {
         match t.as_str() {
-            "[" => s.step_theme(-1),
-            "]" => s.step_theme(1),
-            "t" => {
-                let next = !s.is_dark();
-                s.set_dark(Some(next), tx);
-            }
             "," => s.go(View::Settings),
             "?" => s.open_dialog(Dialog::Shortcuts),
             "c" => s.start_compose(tx),
@@ -157,7 +130,7 @@ fn list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
-    s.tick(now, tx)
+    s.workspace.tick(now, tx, &mut [])
 }
 
 pub fn spec() -> AppSpec<App> {
@@ -187,10 +160,7 @@ pub fn spec() -> AppSpec<App> {
                 s.search.edit = rune::TextEdit::new("harbour master");
             }),
             ("palette", |s| s.palette.open()),
-            ("directions", |s| {
-                s.palette.open();
-                s.palette.push_step(commands::theme_step(s.theme));
-            }),
+            ("directions", |s| s.directions(&mut Tx::default())),
             ("compose", |s| {
                 s.open_dialog(Dialog::Compose);
                 s.compose.to = rune::TextEdit::new("Elif Demir");

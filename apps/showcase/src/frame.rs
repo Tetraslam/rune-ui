@@ -4,7 +4,7 @@
 use rune::{Cx, El, Tx, col, el, icon, row, text};
 use rune_ui::{
     Button, ButtonTone,
-    AppShell, CommandPalette, NavItem, Paint, ToastOverlay, icons, nav_group, ornament, surface,
+    AppShell, CommandPalette, NavItem, Paint, ToastOverlay, icons, SidebarSection,
 };
 
 use crate::data::Mailbox;
@@ -13,7 +13,7 @@ use crate::{commands, overlays, views};
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.keyboard_focus_only();
-    let p = Paint::from_cx_themed(cx, s.theme, s.dark, s.density);
+    let p = s.paint(cx);
     let mut layer = Vec::new();
     let body = match s.view {
         View::Mail(_) => views::mail::view(s, p),
@@ -38,8 +38,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar)
         .build(p);
 
-    if let [prefix] = s.chord.prefix() && !s.palette.is_open() && s.dialog.is_none() {
-        let hints = s.chord.hints(Default::default())
+    if let [prefix] = s.commands.prefix() && !s.palette.is_open() && s.dialog.is_none() {
+        let hints = s.commands.hints(Default::default())
             .filter_map(|cmd| cmd.keys.get(1).map(|k| rune_ui::ChordHint::new(k.key, cmd.label)))
             .collect();
         rune_ui::ChordBar::new(prefix.key, hints).mount(p, &mut layer);
@@ -84,11 +84,7 @@ fn switcher(s: &App, p: Paint) -> El {
         .focus_ring(2.0, 0.0, p.k.c.border_focus)
         .hover(p.k.c.hover)
         .press(p.k.c.pressed)
-        .on_press(|s: &mut App, tx: &mut Tx| {
-            s.palette.open();
-            s.palette.push_step(commands::theme_step(s.theme));
-            tx.instant();
-        })
+        .on_press(App::directions)
         .child(swatch(p, 22.0))
         .child(
             col()
@@ -127,54 +123,41 @@ fn compose(p: Paint) -> El {
         .key("compose")
         .tone(ButtonTone::Neutral)
         .icon(&icons::PENCIL)
-        .shortcut("c")
+        .shortcut_caps(&["C"])
         .on_press(|s: &mut App, tx: &mut Tx| s.start_compose(tx))
         .build(p)
         .w_full();
     row().key("compose-slot").w_full().pt(8.0).pb(14.0).child(field)
 }
 
-/// A count at the end of a navigation item: a plain figure in the row's own ink.
-fn count(p: Paint, n: usize, on: bool) -> Option<El> {
-    let knocked = on && ornament::selection_is_solid(p);
-    let ink = if knocked { ornament::selected_inks(p).1 } else if on { p.text() } else { p.faint() };
-    (n > 0).then(|| text(n.to_string()).key("count").font(p.tabular(p.meta())).color(ink).nowrap())
-}
-
-fn nav(s: &App, p: Paint) -> Vec<El> {
+fn nav(s: &App, p: Paint) -> impl Iterator<Item = El> {
     let mailbox = |m: Mailbox, glyph| {
-        let on = s.view == View::Mail(m);
+        let item = NavItem::new(format!("nav-{}", m.key()), glyph, m.title())
+            .selected(s.view == View::Mail(m))
+            .on_press(move |s: &mut App| s.go(View::Mail(m)));
         let n = match m {
             Mailbox::Inbox => s.unread_in(m),
             Mailbox::Drafts => s.count_in(m),
             _ => 0,
         };
-        NavItem::new(format!("nav-{}", m.key()), glyph, m.title())
-            .selected(on)
-            .shell(s.shell)
-            .on_press(move |s: &mut App| s.go(View::Mail(m)))
-            .trailing_opt(count(p, n, on))
-            .build(p)
-            .label(if n > 0 { format!("{} {n}", m.title()) } else { m.title().to_owned() })
+        if n > 0 { item.count(n) } else { item }
     };
-    vec![
-        mailbox(Mailbox::Inbox, &icons::INBOX),
-        mailbox(Mailbox::Drafts, &icons::FILE),
-        mailbox(Mailbox::Sent, &icons::SEND),
-        mailbox(Mailbox::Archive, &icons::ARCHIVE),
-        nav_group(p, "group-lab", "Lab"),
+    let mail = SidebarSection::new("group-mail", "")
+        .item(mailbox(Mailbox::Inbox, &icons::INBOX))
+        .item(mailbox(Mailbox::Drafts, &icons::FILE))
+        .item(mailbox(Mailbox::Sent, &icons::SEND))
+        .item(mailbox(Mailbox::Archive, &icons::ARCHIVE));
+    let lab = SidebarSection::new("group-lab", "Lab").item(
         NavItem::new("nav-runs", &icons::CHART, "Runs")
             .selected(s.view == View::Runs)
-            .shell(s.shell)
-            .on_press(|s: &mut App| s.go(View::Runs))
-            .build(p),
-    ]
+            .on_press(|s: &mut App| s.go(View::Runs)),
+    );
+    [mail, lab].into_iter().flat_map(move |section| section.build(p, s.shell))
 }
 
 /// The two things that are not places in the work: every command, and the settings.
 fn foot(s: &App, p: Paint) -> El {
     let on = s.view == View::Settings;
-    let keys = |key: &str, caps: &[&str]| surface::mini_caps(p, key, caps, 17.0);
     col()
         .key("sidebar-foot")
         .w_full()
@@ -182,7 +165,7 @@ fn foot(s: &App, p: Paint) -> El {
             NavItem::new("nav-commands", &icons::SEARCH, "Commands")
                 .utility(true)
                 .shell(s.shell)
-                .trailing(keys("commands-keys", &[PRIMARY, "K"]))
+                .shortcut(&[PRIMARY, "K"])
                 .on_press_tx(|s: &mut App, tx: &mut Tx| {
                     s.palette.open();
                     tx.instant();
@@ -194,7 +177,7 @@ fn foot(s: &App, p: Paint) -> El {
                 .utility(true)
                 .selected(on)
                 .shell(s.shell)
-                .trailing_opt((!on).then(|| keys("settings-keys", &[","])))
+                .shortcut(if on { &[] } else { &[","] })
                 .on_press(|s: &mut App| s.go(View::Settings))
                 .build(p),
         )

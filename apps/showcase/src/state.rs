@@ -2,10 +2,9 @@
 //! reader has done to the mail and the runs.
 
 use rune::{Shortcut, TextEdit, Tx};
-use rune_ui::layers::{DismissReason, FocusReturn, Layer, LayerKind, LayerStack, ModalScope};
 use rune_ui::{
-    ComposerState, CopyButtonState, Density, DirectionTheme, ListState, PaletteState, PickerState,
-    SearchBarState, ShellStyle, ShortcutRecorderState, SidebarState, SplitState, Toast, ToastHost,
+    ComposerState, CopyButtonState, DirectionTheme, ListState, PickerState, SearchBarState,
+    ShortcutRecorderState, SplitState, Toast, WorkspaceState, layers::{DismissReason, ModalScope},
 };
 
 use crate::data::{self, Mailbox, Thread};
@@ -176,17 +175,9 @@ impl Default for Settings {
 }
 
 pub struct App {
-    pub theme: DirectionTheme,
-    pub dark: Option<bool>,
-    pub density: Density,
-    pub shell: ShellStyle,
+    pub workspace: WorkspaceState,
     pub view: View,
-    pub sidebar: SidebarState,
-    pub palette: PaletteState,
-    pub toasts: ToastHost,
     pub dialog: Option<Dialog>,
-    layers: LayerStack,
-    pub chord: rune_ui::behaviors::CommandRegistry<&'static str>,
     pub compose: Compose,
 
     pub threads: Vec<Thread>,
@@ -213,23 +204,13 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
-        let env = |name: &str| std::env::var(name).ok();
-        let theme = env("RUNE_THEME").and_then(|id| DirectionTheme::from_id(&id)).unwrap_or(DirectionTheme::BraunFunctionalism);
-        let dark = Some(matches!(env("RUNE_DARK").as_deref(), Some("1" | "true" | "dark")));
-        let view = env("RUNE_VIEW").and_then(|k| View::from_key(&k)).unwrap_or(View::Mail(Mailbox::Inbox));
-        let density = theme.recommended_density();
         Self {
-            theme,
-            dark,
-            density,
-            shell: theme.recommended_shell(),
-            view,
-            sidebar: SidebarState::new(SIDEBAR_W),
-            palette: PaletteState::default(),
-            toasts: ToastHost::new(),
+            workspace: WorkspaceState {
+                commands: crate::commands::navigation(),
+                ..WorkspaceState::from_env(DirectionTheme::BraunFunctionalism, false)
+            },
+            view: std::env::var("RUNE_VIEW").ok().and_then(|k| View::from_key(&k)).unwrap_or(View::Mail(Mailbox::Inbox)),
             dialog: None,
-            layers: LayerStack::default(),
-            chord: crate::commands::navigation(),
             compose: Compose::default(),
             threads: data::threads(),
             split: Split::default(),
@@ -256,12 +237,19 @@ impl Default for App {
     }
 }
 
-/// The sidebar's width: enough for the longest direction name, no more.
-pub const SIDEBAR_W: f32 = 244.0;
+// Keep the lab's direct field access to palette, toasts and appearance.
+impl std::ops::Deref for App {
+    type Target = WorkspaceState;
+    fn deref(&self) -> &Self::Target { &self.workspace }
+}
+
+impl std::ops::DerefMut for App {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.workspace }
+}
 
 impl App {
     pub fn go(&mut self, view: View) {
-        self.chord.cancel();
+        self.commands.cancel();
         if self.view != view {
             self.list = ListState::new();
             self.reply_open = false;
@@ -270,35 +258,10 @@ impl App {
         self.settings.mark_read_picker.close();
     }
 
-    pub fn set_theme(&mut self, theme: DirectionTheme) {
-        self.theme = theme;
-        self.shell = theme.recommended_shell();
-        self.density = theme.recommended_density();
-    }
-
-    /// Steps to the next or previous direction in the catalogue, wrapping.
-    pub fn step_theme(&mut self, by: isize) {
-        let all = DirectionTheme::VANGUARD;
-        let at = all.iter().position(|&t| t == self.theme).unwrap_or(0) as isize;
-        self.set_theme(all[(at + by).rem_euclid(all.len() as isize) as usize]);
-        self.sync_direction_list();
-    }
-
-    /// Keeps the palette's open list of directions ticking the one actually in use.
-    pub fn sync_direction_list(&mut self) {
-        if self.palette.is_open() && self.palette.breadcrumbs().last().is_some_and(|step| step.id == "directions") {
-            self.palette.pop_step();
-            self.palette.push_step(crate::commands::theme_step(self.theme));
-        }
-    }
-
-    pub fn is_dark(&self) -> bool {
-        self.dark.unwrap_or(false)
-    }
-
-    pub fn set_dark(&mut self, dark: Option<bool>, tx: &mut Tx) {
-        self.dark = dark;
-        tx.color_motion(rune::Spring::new(0.28, 0.0));
+    pub fn directions(&mut self, tx: &mut Tx) {
+        self.palette.open();
+        self.run_builtin("direction", tx);
+        tx.instant();
     }
 
     pub fn toast(&mut self, toast: Toast, tx: &mut Tx) {
@@ -432,37 +395,23 @@ impl App {
             Dialog::Shortcuts if self.view == View::Settings => "all-shortcuts",
             Dialog::Shortcuts => "direction-switcher",
         };
-        let mut layer = Layer::new("dialog", LayerKind::Modal { scope: ModalScope::Window });
-        layer.focus_return = FocusReturn::Key(trigger.into());
-        if self.layers.push(None, layer).is_some() {
+        if self.open_modal("dialog", trigger, ModalScope::Window) {
             self.dialog = Some(dialog);
         }
     }
 
     pub fn close_dialog(&mut self, tx: &mut Tx) {
         let Some(dialog) = self.dialog.take() else { return };
-        let owner = self.layers.hit("dialog")
-            .map(|id| self.layers.close(id, DismissReason::Imperative, tx.clock()).focus)
-            .unwrap_or_default();
-        let target = match dialog {
-            // Confirming a stop replaces the trigger in the same commit.
-            Dialog::StopRun(i) if self.stopped.contains(&i) => "copy-run".into(),
-            _ => owner.resolve(|key| self.sidebar.open || !matches!(key, "compose" | "direction-switcher"))
-                .map(str::to_owned).unwrap_or_else(|| self.view_focus()),
-        };
-        let ring = tx.by_keys();
-        if matches!(target.as_str(), "compose" | "direction-switcher") {
-            // Compact windows have no sidebar tools, even if the desktop sidebar was open.
-            tx.read_layout(target.clone(), move |s: &mut App, rect, tx| {
-                tx.focus(if rect.is_some() { target } else { s.view_focus() }, ring);
-            });
+        // A confirmed stop replaces its opener before the next layout pass.
+        if let Dialog::StopRun(i) = dialog && self.stopped.contains(&i) && let Some(id) = self.layers.hit("dialog") {
+            self.layers.close(id, DismissReason::Imperative, tx.clock());
+            tx.focus("copy-run", tx.by_keys());
         } else {
-            tx.focus(target, ring);
+            self.close_modal("dialog", tx, App::view_focus);
         }
     }
 
     pub fn start_compose(&mut self, tx: &mut Tx) {
-        self.palette.close();
         self.open_dialog(Dialog::Compose);
         tx.focus_when_shown("compose-to-input", false);
     }
@@ -486,9 +435,5 @@ impl App {
     /// The runs the table shows, as indices into [`data::RUNS`].
     pub fn visible_runs(&self) -> Vec<usize> {
         (0..data::RUNS.len()).filter(|&i| self.run_filter.holds(&data::RUNS[i])).collect()
-    }
-
-    pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
-        rune_ui::Tickable::tick(&mut rune_ui::TickGroup([&mut self.toasts, &mut self.chord]), now, tx)
     }
 }

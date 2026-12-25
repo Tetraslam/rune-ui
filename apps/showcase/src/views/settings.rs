@@ -1,12 +1,11 @@
 //! Settings: the controls a direction has to carry, each one changing something real.
 
-use rune::{El, Tx};
+use rune::El;
 use rune_ui::{
     Button, ButtonSize, ButtonTone, Density, FactRow, Paint, Picker, PickerOption, PickerStyle, RecorderLayout, Reserved,
     SecretRow, Segmented, SettingsRow, SettingsSection, ShellStyle, ShortcutRecorder, icons, page,
 };
 
-use crate::commands;
 use crate::state::{APPEARANCES, App, Dialog, MARK_READ, MARK_READ_IDS};
 
 pub fn view(s: &App, p: Paint, layer: &mut Vec<El>) -> El {
@@ -33,11 +32,7 @@ fn appearance(s: &App, p: Paint) -> El {
                     Button::new("Change")
                         .key("change-direction")
                         .size(ButtonSize::Small)
-                        .on_press(|s: &mut App, tx: &mut Tx| {
-                            s.palette.open();
-                            s.palette.push_step(commands::theme_step(s.theme));
-                            tx.instant();
-                        })
+                        .on_press_tx(App::directions)
                         .build(p),
                 )
                 .build(p),
@@ -48,7 +43,10 @@ fn appearance(s: &App, p: Paint) -> El {
                     Segmented::new("appearance-seg", &APPEARANCES, Some(appearance))
                         .fit()
                         .columns(SEGMENT_W)
-                        .on_pick(|s: &mut App, i, tx| s.set_dark([Some(false), Some(true), None][i.min(2)], tx))
+                        .on_pick(|s: &mut App, i, tx| {
+                            s.dark = [Some(false), Some(true), None][i.min(2)];
+                            tx.color_motion(rune::Spring::new(0.28, 0.0));
+                        })
                         .build(segment),
                 )
                 .build(p),

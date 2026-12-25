@@ -1,9 +1,9 @@
 //! Training runs: a table of figures beside the report on the one selected.
 
 use rune_kit::{Cell, TableColumn};
-use rune::{Align, Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, El, ScrollSpec, Tx, col, el, row, text};
 use rune_ui::{
-    Button, ButtonSize, ButtonTone, CopyButton, DataTable, LineChart, Paint, Series, SplitPane, TabBar, TabItem, Toast, list,
+    BentoGrid, Metric, ProgressRing, Button, ButtonSize, ButtonTone, CopyButton, DataTable, LineChart, Paint, Series, SplitPane, TabBar, TabItem, Toast, list,
     ornament, sparkline_about, surface, tabs,
 };
 
@@ -218,6 +218,9 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
                         .min_w(0.0)
                         .selectable(true),
                 )
+                .children(matches!(outcome, Outcome::Running { .. }).then(|| {
+                    ProgressRing::new("run-progress", run.progress()).label("Training progress").build(p).mt(6.)
+                }))
                 .child(action),
         )
         .child(if p.theme == rune_ui::DirectionTheme::EvangelionNerv {
@@ -247,78 +250,25 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
 /// The run in three figures, each over what it is.
 fn figures(p: Paint, index: usize, outcome: Outcome) -> El {
     let run = &RUNS[index];
-    let supporting = {
-        let mut f = p.tabular(p.display());
-        f.size = (f.size * 0.64).round();
-        f.line_height = (f.line_height * 0.64).round();
-        f
-    };
-    // The first figure is the finding; the others support it and are set smaller.
-    let figure = |key: &str, value: String, unit: &str, caption: String, ink: Color| {
-        let lead = matches!(key, "f-delta" | "f-progress" | "f-state");
-        // In a tile of its own the finding is set as large as the tile allows.
-        let finding = {
-            let mut f = p.tabular(p.display());
-            if surface::blocks(p) {
-                f.size = (f.size * 1.9).round();
-                f.line_height = (f.line_height * 1.9).round();
-            }
-            f
-        };
-        let mut value_row = row().gap(4.0).items_baseline().child(text(value).font(if lead { finding } else { supporting }).color(ink).nowrap());
-        if !unit.is_empty() {
-            value_row = value_row.child(text(unit.to_owned()).font(p.description()).color(p.muted()).nowrap());
-        }
-        col().key(key.to_owned()).grow(1.0).min_w(0.0).gap(2.0).justify_end().child(value_row).child(text(caption).font(p.meta()).color(p.faint()).truncate())
-    };
-    let cells = match outcome {
-        Outcome::Running { step } => [
-            figure("f-progress", format!("{:.0}%", 100.0 * step as f32 / run.steps as f32), "", "of the schedule".to_owned(), p.text()),
-            figure("f-now", format!("{:.1}", CURVES[index].validation.last().copied().unwrap_or(0.0)), "cm", "validation now".to_owned(), p.text()),
-            figure("f-left", "3 h 15 m".to_owned(), "", "left at this rate".to_owned(), p.text()),
-        ],
-        Outcome::Diverged { step } => [
-            figure("f-state", "NaN".to_owned(), "", "loss at the fault".to_owned(), p.danger()),
-            figure("f-step", thousands(step), "", "step it stopped on".to_owned(), p.text()),
-            figure("f-last", "8.6".to_owned(), "cm", "last good validation".to_owned(), p.text()),
-        ],
-        Outcome::Finished => [
-            figure("f-delta", signed(run.delta()), if run.delta().is_some() { "cm" } else { "" }, format!("against {BASELINE}"), p.text()),
-            figure("f-rmse", run.rmse.map_or_else(|| "–".to_owned(), |r| format!("{r:.1}")), "cm", "72-hour RMSE".to_owned(), p.text()),
-            // Where the change is: the station group that moved furthest.
-            match data::station_groups(run).and_then(|g| g[..2].iter().copied().max_by(|a, b| (a.3 - a.2).abs().total_cmp(&(b.3 - b.2).abs()))) {
-                Some((name, _, base, this)) => figure("f-where", signed(Some(this - base)), "cm", name.to_owned(), p.text()),
-                None => figure("f-steps", thousands(run.steps), "", "steps".to_owned(), p.text()),
-            },
-        ],
-    };
-    if p.spec.idiom.chart == rune_ui::theme::ChartStyle::Cells {
-        return row().key("figures").w_full().mt(18.0).border(1.0, p.spec.border_strong)
-            .children(cells.into_iter().enumerate().map(|(i, cell)| {
-                cell.w(0.0).px(10.0).py(12.0).fill(p.spec.bg_card)
-                    .border_sides([0.0, 0.0, 0.0, if i > 0 { 1.0 } else { 0.0 }], p.spec.border_strong)
-            }));
-    }
-    if surface::blocks(p) {
-        // Three blocks of unequal span: the finding takes the room, the two that support it share the rest.
-        let [lead, a, b] = cells;
-        return row()
-            .key("figures")
-            .w_full()
-            .gap(10.0)
-            .mt(16.0)
-            .items_stretch()
-            .child(surface::block(lead, p, 0).grow(1.7))
-            .child(col().grow(1.0).min_w(0.0).gap(10.0).child(surface::block(a, p, 1)).child(surface::block(b, p, 2)));
-    }
-    row()
-        .key("figures")
-        .w_full()
-        .gap(16.0)
-        .mt(22.0)
-        .py(16.0)
-        .border_sides([p.hair.max(0.5), 0.0, p.hair.max(0.5), 0.0], p.spec.border)
-        .children(cells)
+    let strip = BentoGrid::new("figures");
+    match outcome {
+        Outcome::Running { .. } => strip
+            .lead(Metric::new("f-progress", format!("{:.0}%", 100. * run.progress()), "of the schedule"))
+            .item(Metric::new("f-now", format!("{:.1}", CURVES[index].validation.last().copied().unwrap_or(0.)), "validation now").unit("cm"))
+            .item(Metric::new("f-left", "3 h 15 m", "left at this rate")),
+        Outcome::Diverged { step } => strip
+            .lead(Metric::new("f-state", "NaN", "loss at the fault").ink(p.danger()))
+            .item(Metric::new("f-step", thousands(step), "step it stopped on"))
+            .item(Metric::new("f-last", "8.6", "last good validation").unit("cm")),
+        Outcome::Finished => strip
+            .lead(Metric::new("f-delta", signed(run.delta()), format!("against {BASELINE}"))
+                .unit(if run.delta().is_some() { "cm" } else { "" }))
+            .item(Metric::new("f-rmse", run.rmse.map_or_else(|| "–".to_owned(), |r| format!("{r:.1}")), "72-hour RMSE").unit("cm"))
+            .item(match data::station_groups(run).and_then(|g| g[..2].iter().copied().max_by(|a, b| (a.3 - a.2).abs().total_cmp(&(b.3 - b.2).abs()))) {
+                Some((name, _, base, this)) => Metric::new("f-where", signed(Some(this - base)), name).unit("cm"),
+                None => Metric::new("f-steps", thousands(run.steps), "steps"),
+            }),
+    }.build(p).mt(18.)
 }
 
 fn section(p: Paint, key: &str, title: &str, content: El) -> El {
