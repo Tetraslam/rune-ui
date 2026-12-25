@@ -109,7 +109,7 @@ fn card(s: &Library, p: Paint, id: usize, w: f32, wide: bool, selected: bool) ->
         ),
     );
     let progress = e.position / duration(id);
-    let mut artwork = art::poster(id, &e.title, w, wide);
+    let mut artwork = art::poster(id, &e.title, w, wide).clip_rounded(p.round(p.m.radii.md));
     if progress > 0. && progress < 1. {
         let track = w - 16.;
         artwork = artwork.child(

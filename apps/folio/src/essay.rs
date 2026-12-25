@@ -1,6 +1,8 @@
 use super::*;
 use rune::{ScrollSpec, el};
-use rune_ui::{Composer, HoverCard, LineChart, Marginalia, Prose, Series, TitlePlate};
+use rune_ui::{
+    Composer, HoverCard, LineChart, Marginalia, Prose, Series, SurfaceLevel, TitlePlate, surface,
+};
 
 fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
     let (key, link, heading, copy) = if depth == 0 {
@@ -65,8 +67,7 @@ fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
     link_el
 }
 const LOSS: [f32; 9] = [4.76, 4.13, 3.61, 3.09, 2.75, 2.49, 2.34, 2.25, 2.19];
-fn figure(s: &Folio, p: Paint, available: f32, wide: bool) -> El {
-    let width = if wide { available - 240. } else { available };
+fn figure(s: &Folio, p: Paint, available: f32, width: f32) -> El {
     let chart = LineChart::new("context-loss", width, 178.)
         .series(Series::new("Bits per letter", LOSS.to_vec(), p.accent()).lead())
         .range(2., 5.)
@@ -103,9 +104,19 @@ fn figure(s: &Folio, p: Paint, available: f32, wide: bool) -> El {
     .build()
 }
 pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
+    const SHEET_INSET: f32 = 10.;
+    let room = room
+        - if p.spec.bg_well.is_some() {
+            2. * (surface::WELL_INSET + 2.)
+        } else if p.spec.detail_sheet {
+            2. * SHEET_INSET
+        } else {
+            0.
+        };
     let pad = ((room - 856.) / 2.).max(24.);
     let available = room - 2. * pad - 42.;
-    let wide = Marginalia::new(el(), el()).measure(available).wide();
+    let layout = Marginalia::new(el(), el()).measure(available);
+    let wide = layout.wide();
     let mut page = col()
         .key(format!("read-{}", s.page))
         .scroll(ScrollSpec::default())
@@ -175,7 +186,7 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
             .child(Marginalia::new(body, math).measure(available).build());
     }
     if s.page != "notes" {
-        page = page.child(figure(s, p, available, wide));
+        page = page.child(figure(s, p, available, layout.main_width()));
     }
     if s.page == "essay" {
         for (i, (heading, copy)) in SECTIONS.iter().enumerate() {
@@ -189,7 +200,8 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
             );
         }
     }
-    page.child(p.divider())
+    let page = page
+        .child(p.divider())
         .child(label(p, "Field notes   /   Reading journal"))
         .child(
             Composer::new("journal", &s.journal, |s: &mut Folio| &mut s.journal)
@@ -209,7 +221,22 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
                         .min_w(0.)
                         .shrink(),
                 ),
+        );
+    if p.spec.bg_well.is_some() {
+        surface::well(page, p).grow(1.).min_h(0.)
+    } else if p.spec.detail_sheet {
+        let radius = p.round(p.m.radii.md);
+        surface::apply(
+            col().grow(1.).min_h(0.).mx(SHEET_INSET).my(SHEET_INSET),
+            p,
+            SurfaceLevel::Panel,
+            radius,
         )
+        .clip_rounded(radius)
+        .child(page)
+    } else {
+        page
+    }
 }
 
 const LEAD: &str = "Ask a friend to finish the word ‘tele’. A phone, a scope, a gram? Now tell them the sentence began with an astronomer. You have changed the price of the next letter without changing the word.¹";

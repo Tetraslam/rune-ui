@@ -97,6 +97,8 @@ impl ShortcutSheet {
                         .label(format!("{what}, {}", keys.join(" ")))
                         .child(
                             text(what)
+                                .key("description")
+                                .truncate()
                                 .font(p.row_title())
                                 .color(p.text())
                                 .grow(1.)
@@ -137,19 +139,25 @@ mod tests {
                     .unwrap();
                 ShortcutSheet::new("keys", "Keys")
                     .from_registry(&commands, "Go to")
-                    .section("Mail", &[(&["Ctrl", "K"], "Search")])
+                    .section("Mail", &[(&["Ctrl", "K"], "Search the entire workspace including every archived message and attachment")])
                     .build(Paint::from_cx(cx, Some(false), crate::Density::Standard))
             },
         );
         let mut rt = App::new(spec).headless_runtime(size, Env::new(false, 1.));
         rt.frame(0.);
-        for label in ["Inbox, G I", "Search, Ctrl K"] {
+        for label in [
+            "Inbox, G I",
+            "Search the entire workspace including every archived message and attachment, Ctrl K",
+        ] {
             assert!(
                 rt.elements()
                     .iter()
                     .any(|e| e.label.as_deref() == Some(label))
             );
         }
+        let [x, _, w, _] = rt.presented("shortcut-1-0/description").unwrap().0;
+        let [caps, _, _, _] = rt.presented("shortcut-1-0/caps").unwrap().0;
+        assert!(x + w + 8. <= caps);
         assert!(rt.find("shortcut-group-1").unwrap().0 > rt.find("shortcut-group-0").unwrap().0);
     }
 }

@@ -149,10 +149,13 @@ impl WorkspaceState {
         view_focus: impl FnOnce() -> String,
         on_cmd: impl FnOnce(&'static str, &mut Tx),
     ) -> bool {
-        let mods = ev.mods;
+        let mut mods = ev.mods;
+        let mut encoded = [0; 4];
+        mods.cmd |= matches!(ev.key, Key::Command(_));
         let primary = mods.cmd || mods.ctrl;
         let key = match &ev.key {
             Key::Text(name) => name.as_str(),
+            Key::Command(c) => c.encode_utf8(&mut encoded),
             _ => "",
         };
         let step = match key {
@@ -360,10 +363,26 @@ impl WorkspaceState {
 fn restore<S: 'static>(owner: FocusReturn, tx: &mut Tx, fallback: impl Fn(&S) -> String + 'static) {
     if let Some(key) = owner.resolve(|_| true).map(str::to_owned) {
         let ring = tx.by_keys();
-        tx.read_layout(key.clone(), move |s: &mut S, rect, tx| {
-            // A collapsed sidebar stays mounted just left of the window.
-            let visible = rect.is_some_and(|[x, _, w, h]| x + w > 0. && w > 0. && h > 0.);
-            tx.focus(if visible { key } else { fallback(s) }, ring);
+        // The pinned runtime reads layout before committing a handler, and an
+        // exiting opener can still have a rect. Use its post-layout hook with
+        // an empty highlight batch, then inspect the committed focus targets.
+        tx.read_highlights_after_layout(key.clone(), [""; 0], move |_: &mut S, _, tx| {
+            tx.read_elements(move |s: &mut S, elements, tx| {
+                let live = |key: &str| {
+                    elements.iter().any(|e| {
+                        let [x, _, w, h] = e.target;
+                        (e.key.as_deref() == Some(key) || e.path == key)
+                            && e.focusable
+                            && !e.exiting
+                            && !e.disabled
+                            && !e.inert
+                            && x + w > 0.
+                            && w > 0.
+                            && h > 0.
+                    })
+                };
+                tx.focus(if live(&key) { key } else { fallback(s) }, ring);
+            });
         });
     }
 }
@@ -377,6 +396,8 @@ pub struct AppFrame<'a, S: 'static> {
     state: &'a WorkspaceState,
     lens: Lens<S, WorkspaceState>,
     sections: Vec<SidebarSection>,
+    no_sidebar: bool,
+    content: Option<El>,
     switcher: bool,
     primary: Option<Button>,
     items: Vec<PaletteItem>,
@@ -394,6 +415,8 @@ impl<'a, S: 'static> AppFrame<'a, S> {
             state,
             lens: ws,
             sections: vec![],
+            no_sidebar: false,
+            content: None,
             switcher: false,
             primary: None,
             items: vec![],
@@ -421,6 +444,24 @@ impl<'a, S: 'static> AppFrame<'a, S> {
     }
     pub fn nav_sections(mut self, sections: impl IntoIterator<Item = SidebarSection>) -> Self {
         self.sections.extend(sections);
+        self
+    }
+    /// The body owns navigation at every window width.
+    pub fn no_sidebar(mut self) -> Self {
+        self.no_sidebar = true;
+        self
+    }
+    pub fn sidebar_head(mut self, el: El) -> Self {
+        self.shell = self.shell.head(el);
+        self
+    }
+    pub fn sidebar_foot(mut self, el: El) -> Self {
+        self.shell = self.shell.foot(el);
+        self
+    }
+    /// Fill the desktop navigation lane. Compact windows still use `nav_sections`.
+    pub fn sidebar_content(mut self, el: El) -> Self {
+        self.content = Some(el);
         self
     }
     pub fn direction_switcher(mut self) -> Self {
@@ -474,29 +515,64 @@ impl<'a, S: 'static> AppFrame<'a, S> {
         let ws = self.state;
         let lens = self.lens;
         let p = ws.paint(cx);
-        let mut shell = self
-            .shell
-            .sidebar(&ws.sidebar, move |s: &mut S| &mut (lens.get_mut)(s).sidebar);
-        if self.switcher {
-            shell = shell.head(switcher(p, lens));
+        let mut shell = self.shell;
+        if !self.no_sidebar {
+            shell = shell.sidebar(&ws.sidebar, move |s: &mut S| &mut (lens.get_mut)(s).sidebar);
+            if self.switcher {
+                shell = shell.head(switcher(p, lens));
+            }
+            if let Some(button) = self.primary {
+                shell = shell.head(
+                    row()
+                        .key("primary-slot")
+                        .w_full()
+                        .pt(8.)
+                        .pb(14.)
+                        .child(button.build(p).w_full()),
+                );
+            }
+            if self.content.is_none() || p.layout.compact_nav {
+                shell = shell.nav(
+                    self.sections
+                        .into_iter()
+                        .flat_map(|section| section.build(p, ws.shell)),
+                );
+            }
         }
-        if let Some(button) = self.primary {
-            shell = shell.head(
-                row()
-                    .key("primary-slot")
-                    .w_full()
-                    .pt(8.)
-                    .pb(14.)
-                    .child(button.build(p).w_full()),
-            );
+        let mut window = shell.build(p);
+        // AppShell always emits a navigation slot. Restrict surgery to its
+        // chrome, never matching keys inside the host's body or dock.
+        let lane = match window
+            .children
+            .iter()
+            .position(|e| e.key_ref() == Some("workspace"))
+        {
+            Some(i) => &mut window.children[i],
+            None => &mut window,
+        };
+        if self.no_sidebar {
+            lane.children
+                .retain(|e| !matches!(e.key_ref(), Some("sidebar" | "topbar")));
+        } else if let Some(content) = self.content
+            && let Some(inner) = lane
+                .children
+                .iter_mut()
+                .find(|e| e.key_ref() == Some("sidebar"))
+                .and_then(|e| {
+                    e.children
+                        .iter_mut()
+                        .find(|c| c.key_ref() == Some("sidebar-inner"))
+                })
+        {
+            inner.children.retain(|c| c.key_ref() != Some("spacer"));
+            if let Some(nav) = inner
+                .children
+                .iter_mut()
+                .find(|c| c.key_ref() == Some("nav"))
+            {
+                *nav = col().key("nav").w_full().grow(1.).min_h(0.).child(content);
+            }
         }
-        let window = shell
-            .nav(
-                self.sections
-                    .into_iter()
-                    .flat_map(|section| section.build(p, ws.shell)),
-            )
-            .build(p);
         let mut layers = vec![];
         let prefix = ws.commands.prefix();
         if !prefix.is_empty() && !ws.palette.is_open() && !ws.blocked() {
@@ -536,7 +612,8 @@ impl<'a, S: 'static> AppFrame<'a, S> {
             .restore_focus_on_run(true);
             if let Some(key) = self.focus {
                 palette = palette.focus_return(key);
-            } else if self.switcher && ws.sidebar.open && !p.layout.compact_nav {
+            } else if !self.no_sidebar && self.switcher && ws.sidebar.open && !p.layout.compact_nav
+            {
                 palette = palette.focus_return("direction-switcher");
             }
             palette.mount(p, &mut layers);
@@ -807,6 +884,103 @@ mod tests {
         rt.frame(0.01);
     }
 
+    #[test]
+    fn command_key_opens_palette_while_typing() {
+        let mut ws = workspace();
+        assert!(ws.handle_key::<Host>(
+            &KeyEvent {
+                key: Key::Command('K'),
+                mods: Mods::NONE
+            },
+            true,
+            &mut Tx::default(),
+            String::new,
+            |_, _| panic!()
+        ));
+        assert!(ws.palette.is_open());
+    }
+
+    #[test]
+    fn custom_sidebar_and_top_tabs() {
+        for width in [640., 1100.] {
+            let mut rt = Runtime::new(
+                Host {
+                    ws: workspace(),
+                    ran: false,
+                },
+                |s, cx| {
+                    let frame =
+                        AppFrame::new("Tabs", s, crate::lens!(Host=>ws), el().key("tabs").h(28.))
+                            .fill_body(true)
+                            .bottom_dock(el().key("transport").h(32.))
+                            .sidebar_head(el().key("head-slot").h(24.))
+                            .sidebar_content(el().key("tree-slot").h_full())
+                            .sidebar_foot(el().key("foot-slot").h(24.));
+                    if s.ran { frame.no_sidebar() } else { frame }.build(cx)
+                },
+                (width, 700.),
+                Env::new(false, 1.),
+            );
+            settle(&mut rt);
+            if width > 800. {
+                assert!(rt.presented("tree-slot").unwrap().0[3] > 400.);
+                assert!(rt.find("head-slot").is_some() && rt.find("foot-slot").is_some());
+            }
+            rt.update(|s, _| s.ran = true);
+            settle(&mut rt);
+            assert!(rt.find("tabs").is_some() && rt.find("transport").is_some());
+            for key in ["sidebar", "topbar", "tree-slot"] {
+                assert!(rt.find(key).is_none(), "{key}");
+            }
+        }
+    }
+    #[test]
+    fn replaced_opener_uses_live_fallback() {
+        let mut rt = Runtime::new(
+            Host {
+                ws: workspace(),
+                ran: false,
+            },
+            |s, cx| {
+                let control = el()
+                    .key(if s.ran { "copy-run" } else { "stop-run" })
+                    .size(120., 32.)
+                    .focusable(true);
+                AppFrame::new("Runs", s, crate::lens!(Host=>ws), control)
+                    .no_sidebar()
+                    .fill_body(true)
+                    .overlays(|p, layers| {
+                        if s.ws.layers.hit("stop").is_some() {
+                            crate::ModalSheet::new(
+                                "stop",
+                                el().key("confirm").size(100., 32.).focusable(true),
+                            )
+                            .mount(p, layers);
+                        }
+                    })
+                    .build(cx)
+            },
+            (400., 300.),
+            Env::new(false, 1.),
+        );
+        settle(&mut rt);
+        rt.update(|s, tx| {
+            assert!(s.ws.open_modal("stop", "stop-run", ModalScope::Window));
+            tx.focus_when_shown("confirm", true);
+        });
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("confirm"));
+        rt.update(|s, tx| {
+            s.ran = true;
+            s.ws.close_modal("stop", tx, |_: &Host| "copy-run".into());
+        });
+        settle(&mut rt);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.focused && e.key.as_deref() == Some("copy-run"))
+        );
+    }
     #[test]
     fn frame_dispatches_palette_leaves_and_mounts_host_overlays() {
         let mut rt = frame(1100.);

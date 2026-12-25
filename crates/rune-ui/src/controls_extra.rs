@@ -1160,6 +1160,8 @@ pub struct ParamRow<'a, S> {
     label: String,
     number: &'a ScrubNumber,
     access: fn(&mut S) -> &mut ScrubNumber,
+    scrub_key: Option<String>,
+    slider_key: Option<String>,
     commit: Commit<S>,
 }
 impl<'a, S: 'static> ParamRow<'a, S> {
@@ -1174,8 +1176,18 @@ impl<'a, S: 'static> ParamRow<'a, S> {
             label: label.into(),
             number,
             access,
+            scrub_key: None,
+            slider_key: None,
             commit: Rc::new(|_, _, _| {}),
         }
+    }
+    pub fn scrub_key(mut self, key: impl Into<String>) -> Self {
+        self.scrub_key = Some(key.into());
+        self
+    }
+    pub fn slider_key(mut self, key: impl Into<String>) -> Self {
+        self.slider_key = Some(key.into());
+        self
     }
     pub fn on_commit(mut self, f: impl Fn(&mut S, ParamChange, f64) + 'static) -> Self {
         self.commit = Rc::new(f);
@@ -1191,6 +1203,8 @@ impl<'a, S: 'static> ParamRow<'a, S> {
             label,
             access,
             number,
+            scrub_key,
+            slider_key,
             commit,
         } = self;
         let id = key.clone();
@@ -1210,7 +1224,7 @@ impl<'a, S: 'static> ParamRow<'a, S> {
         let scrub = record.clone();
         let field = number.observe(
             p,
-            &format!("{key}-value"),
+            &scrub_key.unwrap_or_else(|| format!("{key}-value")),
             &label,
             access,
             move |s, _, value, origin, tx| {
@@ -1220,7 +1234,7 @@ impl<'a, S: 'static> ParamRow<'a, S> {
             },
         );
         let slider = Slider::parameter(
-            format!("{key}-slider"),
+            slider_key.unwrap_or_else(|| format!("{key}-slider")),
             number.value,
             number.min..=number.max,
             number.step,
@@ -1288,15 +1302,23 @@ impl<I: Clone + 'static> crate::behaviors::Selection<I> {
 pub struct ReorderList {
     key: String,
     height: f32,
+    grip_key: Option<GripKey>,
     items: Vec<(String, String, El)>,
 }
+type GripKey = Box<dyn Fn(&str) -> String>;
 impl ReorderList {
     pub fn new(key: impl Into<String>, height: f32) -> Self {
         Self {
             key: key.into(),
             height: height.max(24.),
+            grip_key: None,
             items: vec![],
         }
+    }
+    /// Derive the grip key from the stable item ID, never its position.
+    pub fn grip_key(mut self, key: impl Fn(&str) -> String + 'static) -> Self {
+        self.grip_key = Some(Box::new(key));
+        self
     }
     pub fn item(mut self, id: impl Into<String>, label: impl Into<String>, content: El) -> Self {
         self.items.push((id.into(), label.into(), content));
@@ -1308,19 +1330,27 @@ impl ReorderList {
         p: Paint,
         reorder: impl Fn(&mut S, &str, usize) + 'static,
     ) -> El {
-        let Self { key, height, items } = self;
+        let Self {
+            key,
+            height,
+            items,
+            grip_key,
+        } = self;
         let count = items.len();
         let reorder = Rc::new(reorder);
         let mut list = col().key(key.clone()).role("list").w_full();
         for (index, (id, label, content)) in items.into_iter().enumerate() {
             let row_id = format!("{key}-row-{id}");
-            let handle = format!("{key}-grip-{id}");
+            let handle = grip_key
+                .as_ref()
+                .map_or_else(|| format!("{key}-grip-{id}"), |key| key(&id));
             let focus = handle.clone();
             let drag = reorder.clone();
             let keys = reorder.clone();
             let target = id.clone();
             let grip = interact_grip(p)
                 .key(handle)
+                .role("button")
                 .focusable(true)
                 .label(format!(
                     "Move {label}, {} of {count}. Alt+Up or Alt+Down",
@@ -1453,6 +1483,22 @@ mod direct_tests {
         }
     }
     #[test]
+    fn custom_param_keys() {
+        let mut rt = Runtime::new(
+            ScrubNumber::new(25., 0., 100., 1.).unwrap(),
+            |s, _| {
+                ParamRow::new("mix", "Mix", s, |s| s)
+                    .slider_key("gain")
+                    .scrub_key("level")
+                    .build(paint())
+            },
+            (300., 100.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        assert!(rt.find("gain").is_some() && rt.find("level").is_some());
+    }
+    #[test]
     fn modifier_dispatch() {
         let mut rt = Runtime::new(
             (false, false),
@@ -1488,6 +1534,7 @@ mod direct_tests {
                     .fold(ReorderList::new("q", 32.), |list, &id| {
                         list.item(id, id, text(id))
                     })
+                    .grip_key(|id| format!("move-{id}"))
                     .build(paint(), |s: &mut Vec<&str>, id, to| {
                         if let Some(from) = s.iter().position(|&k| k == id) {
                             let v = s.remove(from);
@@ -1499,7 +1546,13 @@ mod direct_tests {
             Env::new(false, 1.),
         );
         rt.frame(0.);
-        let [x, y, _, _] = rt.presented("q-grip-a").unwrap().0;
+        let issues = rt.a11y_audit_with(&rune::A11yAuditOptions::all());
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(
+            rt.elements().iter().any(|e| e.role == "button"
+                && e.label.as_deref().is_some_and(|l| l.starts_with("Move a,")))
+        );
+        let [x, y, _, _] = rt.presented("move-a").unwrap().0;
         rt.pointer_down(x + 12., y + 12.);
         rt.pointer_move(x + 12., y + 76.);
         rt.frame(0.02);
@@ -1507,7 +1560,7 @@ mod direct_tests {
         rt.cancel_pointer();
         rt.frame(0.02);
         assert_eq!(rt.state, ["a", "b", "c"]);
-        rt.update(|_, tx| tx.focus("q-grip-b", true));
+        rt.update(|_, tx| tx.focus("move-b", true));
         rt.frame(0.02);
         rt.key(KeyEvent {
             key: Key::Up,

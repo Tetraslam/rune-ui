@@ -19,7 +19,9 @@ impl InlineEdit {
     pub fn is_editing(&self) -> bool {
         self.editing
     }
-    fn begin(&mut self) {
+    /// Select the current value for replacement. Request focus with
+    /// `tx.focus_when_shown(format!("{key}-input"), true)` in the same action.
+    pub fn begin(&mut self) {
         self.draft = TextEdit::new(&self.value);
         self.draft.anchor = 0;
         self.draft.focus = self.value.len();
@@ -246,6 +248,20 @@ mod tests {
         );
         rt.frame(0.);
         rt
+    }
+    #[test]
+    fn external_rename() {
+        let mut rt = mount();
+        rt.update(|s, tx| {
+            s.0.begin();
+            tx.focus_when_shown("title-input", true);
+        });
+        rt.frame(0.01);
+        rt.key(key(Key::Text("New".into())));
+        rt.key(key(Key::Enter));
+        rt.frame(0.02);
+        assert_eq!(rt.state.0.value, "New");
+        assert_eq!(rt.state.1, 1);
     }
     #[test]
     fn rename_and_revert() {
