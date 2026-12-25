@@ -11,18 +11,37 @@ pub struct Slider {
     fill: bool,
     size: ControlSize,
     state: State,
+    accent: Option<rune::Color>,
 }
 impl Slider {
     pub fn new(key: impl Into<String>, value: f32) -> Self {
+        Self::from_inner(rune_headless::Slider::new(key, value))
+    }
+    fn from_inner(inner: rune_headless::Slider) -> Self {
         Self {
-            inner: rune_headless::Slider::new(key, value),
+            inner,
             label: None,
             hide: false,
             width: 180.,
             fill: false,
             size: ControlSize::Regular,
             state: State::Rest,
+            accent: None,
         }
+    }
+    pub(crate) fn parameter<S: 'static>(
+        key: String,
+        value: f64,
+        range: std::ops::RangeInclusive<f64>,
+        step: f64,
+        change: impl Fn(&mut S, f64, bool, &mut Tx) + 'static,
+    ) -> Self {
+        let inner = rune_headless::Slider::new_f64(key, value)
+            .range_f64(range)
+            .step_f64(step)
+            .keyboard_step_f64(step)
+            .on_change_f64_tx(change);
+        Self::from_inner(inner)
     }
     pub fn label(mut self, l: impl Into<String>) -> Self {
         self.label = Some(l.into());
@@ -99,42 +118,35 @@ impl Slider {
         self.inner = self.inner.on_cancel_tx(f);
         self
     }
+    pub fn accent(mut self, color: rune::Color) -> Self {
+        self.accent = Some(color);
+        self
+    }
+    /// Kit-only compatibility path: neutral geometry, caller's exact palette.
     pub fn build(self, k: &Kit) -> El {
-        // Legacy callers supply only a kit, sometimes a local clone with a custom accent.
-        let theme = [
-            Theme::RetroWin95,
-            Theme::HardwareSpecimen,
-            Theme::EvangelionNerv,
-            Theme::FrutigerAero,
-            Theme::WarmPaper,
-            Theme::Lens,
-        ]
-        .into_iter()
-        .find(|t| {
-            let s = t.spec(k.dark);
-            s.bg_panel == k.c.bg_base && s.ink == k.c.text_base
-        })
-        .unwrap_or_default();
-        self.render(
-            k,
-            Paint::themed(theme, k.dark, crate::Density::Standard, 1.),
-        )
+        self.render(k, None)
     }
     pub fn build_themed(self, p: Paint) -> El {
-        self.render(p.k, p)
+        self.build_paint(p)
     }
-    fn render(self, k: &Kit, p: Paint) -> El {
-        let hit: f32 = match self.size {
+    pub fn build_paint(self, p: Paint) -> El {
+        self.render(p.k, Some(p))
+    }
+    fn render(self, k: &Kit, paint: Option<Paint>) -> El {
+        let accent = self.accent.unwrap_or(k.c.bg_accent);
+        let visual: f32 = match self.size {
             ControlSize::Mini => 16.,
             ControlSize::Small => 20.,
             ControlSize::Large => 28.,
             ControlSize::ExtraLarge => 36.,
             _ => 24.,
         };
-        let glass = p.theme == Theme::FrutigerAero;
-        let pin = matches!(p.theme, Theme::WarmPaper | Theme::Lens);
-        let bar = if pin { 2. } else { (hit / 6.).round() };
-        let height = (hit * 0.68).round();
+        let hit = visual.max(24.);
+        let theme = paint.map(|p| p.theme);
+        let glass = theme == Some(Theme::FrutigerAero);
+        let pin = matches!(theme, Some(Theme::WarmPaper | Theme::Lens));
+        let bar = if pin { 2. } else { (visual / 6.).round() };
+        let height = (visual * 0.68).round();
         let width = if self.inner.is_knobless() {
             0.
         } else if pin {
@@ -153,7 +165,7 @@ impl Slider {
         let spec = self.inner.spec();
         let f = spec.frac(spec.value);
         let disabled = self.state == State::Disabled;
-        let mut rail = el().min_w(footprint).h(hit).grid_columns(&[
+        let mut rail = el().min_w(24.).h(hit).grid_columns(&[
             GridTrack::new(0., 2. * f),
             GridTrack::fixed(footprint),
             GridTrack::new(0., 2. * (1. - f).max(0.)),
@@ -168,7 +180,23 @@ impl Slider {
         };
         rail = rail.child(line("track", 3).fill(k.c.border_base));
         if !self.inner.is_mixed() {
-            rail = rail.child(line("fill", 2).mr(footprint / 2.).fill(k.c.bg_accent));
+            let mut fill = line("fill", 2).mr(footprint / 2.).fill(accent);
+            if glass {
+                fill = fill
+                    .gradient(
+                        crate::color::mix_srgb(accent, rune::Color::WHITE, 0.25),
+                        accent,
+                    )
+                    .child(
+                        el().key("specular")
+                            .pin(Some(1.), Some(0.), Some(1.), None)
+                            .h(1.)
+                            .radius(0.5)
+                            .fill(rune::Color::WHITE.alpha(0.75))
+                            .inert(),
+                    );
+            }
+            rail = rail.child(fill);
             if width > 0. {
                 let mut knob = el()
                     .key("thumb")
@@ -179,7 +207,7 @@ impl Slider {
                     .a11y_hidden();
                 if glass {
                     knob = knob
-                        .fill(k.c.bg_accent)
+                        .fill(accent)
                         .border_gradient(1., rune::Color::WHITE, k.c.border_base)
                         .child(
                             el().size(width * 0.6, height * 0.28)
@@ -206,7 +234,7 @@ impl Slider {
         rail = if self.fill {
             rail.w_full().shrink()
         } else {
-            rail.w(self.width.max(footprint))
+            rail.w(self.width.max(24.))
         };
         let id = self.inner.key().to_owned();
         let mut inner = self.inner.knob_size(footprint).disabled(disabled);
@@ -216,8 +244,10 @@ impl Slider {
         let control = inner.content(k.disabled_dim(rail, disabled)).build();
         let control = if disabled {
             control
-        } else {
+        } else if let Some(p) = paint {
             crate::interact::focus_ring(crate::motion::tactile_press(control, p), p, 1.)
+        } else {
+            control.focus_ring(1., 1., accent)
         };
         if !self.hide
             && let Some(l) = self.label
@@ -239,6 +269,52 @@ impl Slider {
             }
         } else {
             control
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn target_and_glass_across_directions() {
+        for theme in Theme::ALL {
+            for dark in [true, false] {
+                let p = Paint::themed(theme, dark, crate::Density::Standard, 2.);
+                let mut rt = rune::Runtime::new(
+                    p,
+                    |p, _| {
+                        rune::col().children(
+                            [
+                                ControlSize::Mini,
+                                ControlSize::Small,
+                                ControlSize::Regular,
+                                ControlSize::Large,
+                                ControlSize::ExtraLarge,
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, size)| {
+                                Slider::new(i.to_string(), 0.5)
+                                    .control_size(size)
+                                    .accent(rune::Color::WHITE)
+                                    .build_paint(*p)
+                            }),
+                        )
+                    },
+                    (300., 300.),
+                    rune::Env::new(dark, 2.),
+                );
+                rt.frame(0.);
+                for i in 0..5 {
+                    let [_, _, w, h] = rt.presented(&i.to_string()).unwrap().0;
+                    assert!(w >= 24. && h >= 24., "{theme:?} {i} {h}");
+                }
+                assert_eq!(
+                    rt.presented("specular").is_some(),
+                    theme == Theme::FrutigerAero
+                );
+            }
         }
     }
 }
