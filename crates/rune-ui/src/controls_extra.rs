@@ -243,7 +243,9 @@ impl ScrubNumber {
             );
         }
         let display = format!("{}{}", self.number(), self.unit);
-        let base = crate::interact::focus_ring(crate::motion::tactile_press(base, p), p, 1.);
+        // Keep the scrub origin fixed: a button-style sink would move the drag target.
+        let pressed = crate::color::mix_srgb(surface::control_fill(p, false), p.accent(), crate::color::WASH);
+        let base = crate::interact::focus_ring(base.press_fill(pressed), p, 1.);
         let set_value = access.clone();
         let focus = access.clone();
         let drag_value = access.clone();
@@ -920,6 +922,31 @@ mod runtime_tests {
         rt.frame(0.1);
         assert_eq!(rt.state.value(), 25.);
     }
+    #[test]
+    fn pressed_scrub_keeps_its_origin_in_both_motion_modes() {
+        for reduced in [false, true] {
+            let mut rt = Runtime::new(
+                ScrubNumber::new(62., 0., 100., 1.).unwrap(),
+                |n, cx| {
+                    let p = Paint::from_cx_themed(cx, crate::DirectionTheme::RetroWin95, None, crate::Density::Compact);
+                    col().child(n.build(p, "size", "Size", |n: &mut ScrubNumber| n).w(100.))
+                },
+                (240., 52.),
+                Env::new(true, 2.),
+            );
+            rt.set_system_reduced_motion(reduced);
+            rt.frame(0.);
+            let (x, y) = rt.find("size").unwrap();
+            rt.pointer_down(x, y);
+            rt.frame(0.1);
+            assert_eq!(rt.find("size"), Some((x, y)));
+            rt.pointer_move(x + 60., y);
+            rt.pointer_up(x + 60., y);
+            rt.frame(0.1);
+            assert_eq!(rt.state.value(), 77.);
+        }
+    }
+
     #[test]
     fn escape_rolls_back_a_captured_drag() {
         let mut rt = Runtime::new(

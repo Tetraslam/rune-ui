@@ -30,7 +30,7 @@ fn vanguard_chrome_keeps_its_material_in_both_appearances() {
     for dark in [false, true] {
         let paint = |theme| Paint::themed(theme, dark, Density::Standard, 1.25);
         let win = paint(DirectionTheme::RetroWin95);
-        let face = color::srgb(if dark { 0x343b44 } else { 0xc0c0c0 });
+        let face = color::srgb(if dark { 0x4f5864 } else { 0xc0c0c0 });
         assert_eq!(win.spec.bg_window, face);
         let well = color::srgb(if dark { 0x1b2028 } else { 0xffffff });
         assert_eq!(win.spec.bg_well, Some(well));
@@ -53,11 +53,12 @@ fn signal_inks_and_knockouts_survive_contrast_calibration() {
     use color::srgb;
     let rain = RetroWin95.spec(true);
     assert_eq!(rain.header_fill, srgb(0x244a8a));
-    assert_eq!(rain.select_fill, srgb(0x295299));
+    assert_eq!(rain.select_fill, srgb(0x193c80));
+    assert!(wcag(rain.select_fill, rain.bg_sidebar) >= 1.25);
     assert_eq!(rain.select_ink, srgb(0xffffff));
-    assert_eq!(rain.accent_ink, srgb(0x6ea8ff));
+    assert_eq!(rain.accent_ink, srgb(0xb0d6ff));
     let bevel = [rain.bevel_light, rain.bg_panel, rain.bevel_dark, rain.border_strong];
-    assert!(bevel.windows(2).all(|pair| luminance(pair[0]) > luminance(pair[1])));
+    assert!(bevel.windows(2).all(|pair| luminance(pair[0]) - luminance(pair[1]) >= 0.038));
     assert_eq!(SwissTypographic.spec(true).accent_ink, srgb(0xff3b30));
     assert_eq!(Lens.spec(true).select_fill, srgb(0x1e3c59));
     for dark in [false, true] {
@@ -258,5 +259,47 @@ fn corners_follow_the_direction() {
     for theme in DirectionTheme::ALL {
         let p = Paint::themed(theme, true, Density::Standard, 2.0);
         assert!(p.round(p.spec.radii.lg) <= p.spec.radii.lg, "{}: rounding never grows a corner", theme.id());
+    }
+}
+
+#[test]
+fn workspace_backdrop_tracks_the_host_renderer() {
+    use rune::{Env, RendererKind, Runtime};
+    assert_eq!(Paint::new(false, Density::Standard, 1.).renderer, RendererKind::Gpu);
+    let mut rt = Runtime::new(
+        crate::WorkspaceState::new(DirectionTheme::RisographZine, false),
+        |ws, cx| {
+            let p = ws.paint(cx);
+            assert_eq!(p.renderer, cx.renderer_kind());
+            assert_eq!(Paint::from_cx(cx, None, ws.density).renderer, p.renderer);
+            rune::el().key("root").size(320., 200.).children(crate::ornament::backdrop(p))
+        },
+        (320., 200.),
+        Env::new(false, 1.),
+    );
+    for renderer in [RendererKind::Gpu, RendererKind::Cpu, RendererKind::Gpu] {
+        rt.set_renderer_kind(renderer);
+        rt.frame(0.016);
+        assert!(rt.presented("atmosphere").is_some());
+        let fallback = rt.elements().iter().any(|e| !e.exiting && e.path.ends_with("/atmosphere/material"));
+        assert_eq!(fallback, renderer.is_cpu(), "{renderer:?}");
+    }
+}
+
+#[test]
+fn editorial_spot_inks_survive_contrast_calibration() {
+    for theme in [DirectionTheme::RisographZine, DirectionTheme::IlluminatedManuscript] {
+        for dark in [false, true] {
+            let s = theme.spec(dark);
+            let [_, a, b, _] = s.accent.to_oklab();
+            let [_, x, y, _] = s.accent_ink.to_oklab();
+            let chroma = (a.hypot(b) - x.hypot(y)).abs();
+            let hue = (a * y - b * x).atan2(a * x + b * y).to_degrees().abs();
+            assert!(chroma <= 0.05 && hue <= 12., "{theme:?} dark={dark}: {chroma}, {hue}");
+            assert!(wcag(s.accent_on, s.accent) >= 4.5);
+            for bg in [s.bg_card, s.bg_panel, s.bg_sidebar] {
+                assert!(wcag(s.accent_ink, bg) >= 4.5);
+            }
+        }
     }
 }

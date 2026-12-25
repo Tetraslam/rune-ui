@@ -379,6 +379,8 @@ pub const SECTION_LABEL_LINE: f32 = 16.0;
 /// density, display scale, responsive breakpoint, and motion preference.
 #[derive(Clone, Copy, Debug)]
 pub struct Paint {
+    /// Active backend for renderer-specific fallback art. Context-free paints assume GPU.
+    pub renderer: rune::RendererKind,
     pub theme: DirectionTheme,
     pub spec: &'static ThemeSpec,
     pub k: &'static Kit,
@@ -401,6 +403,7 @@ impl Paint {
             theme,
             spec,
             k: kit_for(theme, dark, density),
+            renderer: rune::RendererKind::Gpu,
             m,
             density,
             hair: 1.0 / scale,
@@ -419,6 +422,7 @@ impl Paint {
         let dark = dark.unwrap_or_else(|| cx.system_dark());
         let mut p = Self::themed(theme, dark, density, cx.env().scale);
         p.layout = ShellLayout::measure(cx);
+        p.renderer = cx.renderer_kind();
         p.reduced_motion = cx.is_reduced_motion();
         p
     }
