@@ -47,6 +47,8 @@ pub use lens::{Change, ChangeReason, Lens, TickGroup, Tickable};
 
 pub mod about;
 pub mod atmosphere;
+pub mod audio_controls;
+pub use audio_controls::{KnobState, LevelMeter, RotaryKnob, StepMatrix};
 pub mod badge;
 pub mod behaviors;
 pub mod button;
