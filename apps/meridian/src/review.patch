@@ -1,0 +1,228 @@
+@atmosphere.rs 82
+ pub fn watercolor_wash(p: Paint, rect: Rect) -> El {
+     let ink = p.spec.accent;
+-    let origin = rect.local_origin();
++    let origin = rect.world_origin();
+     let scale = p.scale.max(1.0);
+-    let grain = grain_at(origin, scale);
+-    wash_strips(rect, ink, grain)
++    let grain = WashParams::new(origin, scale);
++    el().bounds(rect).shader(wash(ink, grain))
+ }
+
+ impl WashParams {
+     fn new(origin: Point, scale: f32) -> Self {
+         Self {
+             offset: (origin * scale).into(),
+             scale,
+             seed: PAPER_SEED,
+         }
+     }
+ }
+
+ // Stable across tiles and frames.
+ const PAPER_SEED: u32 = 71;
+
+ pub fn panel_wash(p: Paint, rect: Rect) -> El {
+-    let rect = rect.snap_to_pixels(p.scale);
+-    watercolor_wash(p, rect).clip()
++    watercolor_wash(p, rect)
++        .clip_soft(p.round(6.0))
++        .a11y_hidden()
+ }
+
+-fn wash_strips(r: Rect, ink: Color, grain: f32) -> El {
+-    let mut layer = el().bounds(r);
+-    for strip in r.rows(2.0) {
+-        let alpha = grain * strip.coverage();
+-        layer = layer.child(strip.tint(ink, alpha));
+-    }
+-    layer
++fn wash(ink: Color, grain: WashParams) -> Shader {
++    Shader::new(WATERCOLOR_WASH)
++        .uniform("pigment", ink.premultiplied())
++        .uniform("world_offset", grain.offset)
++        .uniform("device_scale", grain.scale)
++        .uniform("seed", grain.seed)
+ }
+@watercolor_wash.wgsl 1
++struct Wash {
++    pigment: vec4f,
++    world_offset: vec2f,
++    device_scale: f32,
++    seed: u32,
++}
++
++@group(1) @binding(0) var<uniform> wash: Wash;
++
++fn paper_hash(cell: vec2i) -> f32 {
++    let p = bitcast<vec2u>(cell);
++    var x = p.x * 1597334677u ^ p.y * 3812015801u;
++    x ^= wash.seed;
++    x = (x ^ (x >> 16u)) * 2246822519u;
++    x = (x ^ (x >> 13u)) * 3266489917u;
++    return f32(x >> 8u) / 16777216.0;
++}
++
++fn noise(p: vec2f) -> f32 {
++    let i = vec2i(floor(p));
++    let t = fract(p);
++    let w = t * t * (3.0 - 2.0 * t);
++    let a = paper_hash(i);
++    let b = paper_hash(i + vec2i(1, 0));
++    let c = paper_hash(i + vec2i(0, 1));
++    let d = paper_hash(i + vec2i(1, 1));
++    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
++}
++
++fn granulation(world: vec2f) -> f32 {
++    let pools = noise(world / 48.0);
++    let fiber = noise(world * vec2f(0.4, 1.2));
++    let tooth = paper_hash(vec2i(floor(world)));
++    return pools * 0.55 + fiber * 0.3 + tooth * 0.15;
++}
++
++@fragment
++fn fragment(@location(0) local: vec2f) -> @location(0) vec4f {
++    let device = local * wash.device_scale;
++    let world = (device + wash.world_offset) / wash.device_scale;
++    let density = granulation(world);
++    return wash.pigment * mix(0.04, 0.18, density);
++}
+@surface.rs 226
+ pub fn panel(node: El, p: Paint) -> El {
+-    let fill = p.spec.bg_panel;
+-    node.fill(fill).clip()
++    let base = node.fill(p.spec.bg_panel);
++    if p.theme != Watercolor {
++        return base.clip();
++    }
++    base.underlay(move |bounds| {
++        panel_wash(p, bounds.world_rect())
++    }).clip()
+ }
+
+ pub fn inset(node: El, p: Paint) -> El {
+-    panel(node, p).padding(8.)
++    node.padding(8.)
++        .fill(p.spec.bg_control)
++        .clip_soft(p.round(4.))
+ }
+@tree.rs 64
+ impl TreeStyle {
+     fn row(&self, row: El, selected: bool) -> El {
+-        let row = panel(row, self.paint);
+-        row.fill(if selected {
+-            self.selected
+-        } else {
+-            self.background
+-        })
++        if selected {
++            row.fill(self.selected)
++        } else {
++            // Let the parent supply continuous paper.
++            row
++        }
+     }
+ }
+@chart.rs 1
+-use super::Paint;
+-use rune::{El, el};
+-
+-// Legacy strip swatch for the CPU preview.
+-pub fn wash_sample(p: Paint, bands: usize) -> El {
+-    let mut sample = el();
+-    for i in 0..bands {
+-        let opacity = i as f32 / bands as f32;
+-        let fill = p.accent().alpha(opacity);
+-        sample = sample.child(el().h(2.).fill(fill));
+-    }
+-    sample
+-}
+@theme_tests.rs 393
+ #[test]
+-fn wash_uses_local_origin() {
+-    assert_eq!(wash_at(20.), wash_at(80.));
++fn adjacent_tiles_share_the_same_grain() {
++    for scale in [1., 1.25, 1.5, 2.] {
++        let left = render_tile(0., 120., scale);
++        let right = render_tile(96., 120., scale);
++        let overlap = (24. * scale) as usize;
++        assert_eq!(left.tail(overlap), right.head(overlap));
++    }
++}
++
++#[test]
++fn scrolling_does_not_reseed_paper() {
++    let mut scene = paper_scene();
++    let before = scene.frame();
++    scene.scroll_by(0., 48.);
++    let after = scene.frame();
++    assert_eq!(before.row(80), after.row(32));
++}
++
++#[test]
++fn transparent_pigment_preserves_the_backdrop() {
++    let mut scene = paper_scene();
++    scene.set_pigment(Color::TRANSPARENT);
++    assert_eq!(scene.frame(), scene.backdrop());
+ }
+@gpu/shader.rs 37
+-const CPU_WASH: bool = true;
++use bytemuck::{Pod, Zeroable};
++use wgpu::BufferSize;
+ pub const BLUR: &str = include_str!("blur.wgsl");
++pub const WATERCOLOR_WASH: &str =
++    include_str!("../watercolor_wash.wgsl");
++
++#[repr(C)]
++#[derive(Clone, Copy, Debug, Pod, Zeroable)]
++pub struct WashUniform {
++    pub pigment: [f32; 4],
++    pub world_offset: [f32; 2],
++    pub device_scale: f32,
++    pub seed: u32,
++}
++
++const _: () = assert!(size_of::<WashUniform>() == 32);
+
+ pub fn register(cache: &mut PipelineCache) {
+     cache.insert("blur", BLUR);
++    cache.insert("watercolor", WATERCOLOR_WASH);
+ }
++
++impl WashUniform {
++    pub fn pack(ink: Color, origin: Point, scale: f32, seed: u32) -> Self {
++        let [r, g, b, a] = ink.to_linear_rgba();
++        Self {
++            pigment: [r * a, g * a, b * a, a],
++            world_offset: [origin.x * scale, origin.y * scale],
++            device_scale: scale,
++            seed,
++        }
++    }
++
++    pub fn binding_size() -> BufferSize {
++        BufferSize::from_size_of::<Self>()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn uniform_matches_wgsl() {
++        use std::mem::offset_of;
++        assert_eq!(offset_of!(WashUniform, pigment), 0);
++        assert_eq!(offset_of!(WashUniform, world_offset), 16);
++        assert_eq!(offset_of!(WashUniform, device_scale), 24);
++        assert_eq!(offset_of!(WashUniform, seed), 28);
++    }
++}
+@Cargo.toml 18
+ [dependencies]
+-rune = { workspace = true }
++rune = { workspace = true, features = ["shader"] }
++bytemuck = { version = "1.22", features = ["derive"] }
+ rune-kit.workspace = true
