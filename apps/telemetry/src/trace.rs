@@ -1,8 +1,8 @@
 use super::*;
 use rune::{Color, ScrollSpec};
 use rune_ui::{
-    FactRow, SplitPane, SplitState, TreeView,
-    color::mix_srgb,
+    CopyButtonState, FactRow, SplitPane, SplitState, TreeView,
+    color::srgb,
     prefs::{Breakpoint, BreakpointMemory},
     tree::{Node, TreeModel},
 };
@@ -20,8 +20,13 @@ struct Span {
     start: usize,
     len: usize,
     critical: bool,
+    children: usize,
 }
 pub(super) struct Trace {
+    id: String,
+    samples: HashMap<String, logs::Event>,
+    duration: usize,
+    copy: CopyButtonState,
     tree: TreeModel<Node>,
     spans: HashMap<String, Span>,
     panes: BreakpointMemory<SplitState>,
@@ -41,6 +46,7 @@ impl Default for Trace {
                     start,
                     len,
                     critical,
+                    children: 0,
                 },
             );
         };
@@ -80,10 +86,30 @@ impl Default for Trace {
                 false,
             );
         }
+        // Parallel children consume wall time only once. Merge intervals in start order.
+        let mut end = HashMap::new();
+        let mut ids: Vec<_> = spans.keys().cloned().collect();
+        ids.sort_by_key(|id| spans[id].start);
+        for id in ids {
+            let child = &spans[&id];
+            if let Some(parent) = tree.parent(&id) {
+                let last = end.entry(parent).or_insert(0);
+                let until = child.start + child.len;
+                let covered = until.saturating_sub(child.start.max(*last));
+                *last = until.max(*last);
+                if let Some(span) = spans.get_mut(parent) {
+                    span.children += covered;
+                }
+            }
+        }
         tree.expand_all();
         tree.set_expanded("19", false);
         tree.select("12");
         Self {
+            id: "e94cb251ad6f".into(),
+            samples: HashMap::new(),
+            duration: 240,
+            copy: Default::default(),
             tree,
             spans,
             panes: BreakpointMemory(
@@ -93,15 +119,65 @@ impl Default for Trace {
         }
     }
 }
+impl Trace {
+    pub fn write_path(&mut self) {
+        if !self.samples.is_empty() {
+            *self = Self {
+                panes: self.panes.clone(),
+                ..Self::default()
+            };
+        }
+    }
+    pub fn open_events(&mut self, selected: usize, rows: Vec<(usize, logs::Event)>) {
+        let Some(origin) = rows.iter().map(|(i, e)| logs::arrival(*i) - e.ms).min() else {
+            return;
+        };
+        self.tree = TreeModel::new().key("samples");
+        self.spans.clear();
+        self.samples.clear();
+        self.cursor = None;
+        self.copy = Default::default();
+        self.duration = 0;
+        for (i, e) in rows {
+            let id = i.to_string();
+            let start = logs::arrival(i) - e.ms - origin;
+            self.duration = self.duration.max(start + e.ms);
+            self.tree.insert(
+                None,
+                &id,
+                Node::new(e.message.split(" · ").next().unwrap_or(&e.message)),
+            );
+            let service = SERVICES
+                .iter()
+                .position(|s| *s == e.service)
+                .unwrap_or(if e.service == "replicator" { 6 } else { 7 });
+            self.spans.insert(
+                id.clone(),
+                Span {
+                    service,
+                    start,
+                    len: e.ms,
+                    children: 0,
+                    critical: false,
+                },
+            );
+            self.id.clone_from(&e.trace);
+            self.samples.insert(id, e);
+        }
+        self.tree.select(&selected.to_string());
+    }
+}
 fn ink(p: Paint, idx: usize) -> Color {
-    [
-        p.accent(),
-        mix_srgb(p.muted(), p.text(), 0.68),
-        mix_srgb(p.accent(), p.text(), 0.45),
-        p.success(),
-        mix_srgb(p.warning(), p.success(), 0.37),
-        mix_srgb(p.success(), p.text(), 0.55),
-    ][idx]
+    let palette = if p.dark() {
+        [
+            0x77bfff, 0xd8a1ff, 0xf5c55c, 0x58dfac, 0xff9077, 0x75deed, 0xff94bf, 0xc1d570,
+        ]
+    } else {
+        [
+            0x155494, 0x8247ab, 0x965600, 0x00714c, 0xb34527, 0x037288, 0x9a245e, 0x596500,
+        ]
+    };
+    srgb(palette[idx])
 }
 fn inspector(t: &Trace, p: Paint) -> El {
     let id = t.tree.cursor().unwrap_or("0");
@@ -114,8 +190,8 @@ fn inspector(t: &Trace, p: Paint) -> El {
         })
         .child(
             row()
-                .h(44.)
-                .px(16.)
+                .h(32.)
+                .px(20.)
                 .center_y()
                 .child(tag(p, "SPAN INSPECTOR")),
         )
@@ -124,7 +200,7 @@ fn inspector(t: &Trace, p: Paint) -> El {
         panel = panel.child(
             col()
                 .w_full()
-                .px(16.)
+                .px(20.)
                 .py(16.)
                 .gap(6.)
                 .child(
@@ -135,32 +211,86 @@ fn inspector(t: &Trace, p: Paint) -> El {
                 )
                 .child(
                     text(format!(
-                        "{} ms   /   {:.1}% of trace",
+                        "{} ms · {:.1}% of trace",
                         span.len,
-                        span.len as f32 / 2.4
+                        100. * span.len as f32 / t.duration as f32
                     ))
                     .font(p.strong())
                     .color(ink(p, span.service)),
                 ),
         );
     }
+    let event = t.samples.get(id);
     for (key, value) in [
-        ("service.name", SERVICES[span.service].into()),
+        (
+            "service.name",
+            event
+                .map_or_else(|| SERVICES[span.service], |e| e.service)
+                .into(),
+        ),
         (
             "span.id",
             format!("7f2b10a3{:08x}", id.parse::<usize>().unwrap_or_default()),
         ),
         ("start.offset", format!("+{} ms", span.start)),
         ("end.offset", format!("+{} ms", span.start + span.len)),
-        ("status.code", "OK".into()),
-        ("deployment.zone", "iad-03".into()),
+        (
+            "status.code",
+            if event.is_some_and(|e| e.level == 5) {
+                "ERROR"
+            } else {
+                "OK"
+            }
+            .into(),
+        ),
+        (
+            "deployment.zone",
+            event.map_or_else(|| "iad-03".into(), |e| e.node.clone()),
+        ),
         ("critical.path", span.critical.to_string()),
     ] {
-        panel = panel
-            .child(rule(p))
-            .child(FactRow::new(key, key, value).monospace(true).build(p));
+        let mut fact = FactRow::new(key, key, &value).monospace(true);
+        if key == "span.id" {
+            fact = fact.copy(&t.copy, |s: &mut App| &mut s.trace.copy, value);
+        }
+        panel = panel.child(rule(p)).child(fact.build(p).px(20.));
     }
-    panel
+    panel = panel.child(rule(p)).child(
+        row()
+            .h(38.)
+            .px(20.)
+            .center_y()
+            .child(tag(p, "TIMING BREAKDOWN")),
+    );
+    for (label, ms) in [
+        ("Self time", span.len - span.children),
+        ("Children", span.children),
+    ] {
+        panel = panel.child(
+            row()
+                .px(20.)
+                .w_full()
+                .h(26.)
+                .center_y()
+                .child(tag(p, label))
+                .child(space())
+                .child(
+                    text(format!(
+                        "{ms} ms · {:.0}%",
+                        100. * ms as f32 / span.len as f32
+                    ))
+                    .font(p.mono())
+                    .color(p.text()),
+                ),
+        );
+    }
+    panel.children((id == "12").then(|| {
+        row().px(20.).h(36.).center_y().child(
+            text("Quorum met · 3/3 fsyncs acknowledged")
+                .font(p.meta())
+                .color(p.success()),
+        )
+    }))
 }
 fn grid(p: Paint, w: f32, h: f32, cursor: Option<f32>) -> El {
     let mut lane = el().w(w).h(h);
@@ -191,44 +321,64 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
     let names = (width * 0.31).clamp(200., 310.);
     // The trailing column uses 62 pt, 4 pt of row gap and a 12 pt inset.
     let plot = (width - names - 78.).max(84.);
+    let extent = t.duration.div_ceil(6) * 6;
     let tree = TreeView::new(|s: &App| &s.trace.tree, |s| &mut s.trace.tree)
         .configure(|tree| {
-            tree.row(|node, _| rune_kit::TreeItem::new(&node.name))
-                .row_el(move |s, _, r, base| {
-                    let span = &s.trace.spans[r.id];
-                    let x = plot * span.start as f32 / 240.;
-                    let len = (plot * span.len as f32 / 240.).max(2.);
-                    let ink = ink(p, span.service);
-                    let thick: f32 = if span.critical { 11. } else { 6. };
-                    let bar = el()
-                        .absolute(x.round(), ((25. - thick) / 2.).round())
-                        .w(len.round())
-                        .h(thick)
-                        .fill(ink);
-                    let track = grid(p, plot, 25., s.trace.cursor)
-                        .key(format!("track-{}", r.id))
-                        .child(bar)
-                        .on_pointer_move_local(|s: &mut App, ev, tx| {
-                            s.trace.cursor = Some((ev.x / ev.w).clamp(0., 1.));
-                            tx.instant();
-                        })
-                        .on_hover_change(|s: &mut App, over, _| {
-                            if !over {
-                                s.trace.cursor = None;
-                            }
-                        });
-                    base.pr(12.).child(track).child(
+            tree.row(|node, r| {
+                let item = rune_kit::TreeItem::new(&node.name);
+                if r.id == "19" && r.expanded == Some(false) {
+                    item.badge("+512")
+                } else {
+                    item
+                }
+            })
+            .row_el(move |s, node, r, base| {
+                let span = &s.trace.spans[r.id];
+                let x = plot * span.start as f32 / extent as f32;
+                let len = (plot * span.len as f32 / extent as f32).max(2.);
+                let ink = ink(p, span.service);
+                let thick: f32 = if span.critical { 11. } else { 6. };
+                let bar = el()
+                    .absolute(x.round(), ((25. - thick) / 2.).round())
+                    .w(len.round())
+                    .h(thick)
+                    .fill(ink);
+                let track = grid(p, plot, 25., s.trace.cursor)
+                    .key(format!("track-{}", r.id))
+                    .child(bar)
+                    .on_pointer_move_local(|s: &mut App, ev, tx| {
+                        s.trace.cursor = Some((ev.x / ev.w).clamp(0., 1.));
+                        tx.instant();
+                    })
+                    .on_hover_change(|s: &mut App, over, _| {
+                        if !over {
+                            s.trace.cursor = None;
+                        }
+                    });
+                let badge = if r.id == "19" && r.expanded == Some(false) {
+                    " +512"
+                } else {
+                    ""
+                };
+                base.label(format!("{}{badge} {} ms", node.name, span.len))
+                    .pr(12.)
+                    .child(track)
+                    .child(
                         row().w(62.).justify_end().child(
                             text(format!("{} ms", span.len))
                                 .font(p.tabular(p.meta()))
                                 .color(if r.selected {
-                                    p.spec.select_ink
+                                    if p.theme == DirectionTheme::EvangelionNerv {
+                                        p.accent_on()
+                                    } else {
+                                        p.spec.select_ink
+                                    }
                                 } else {
                                     p.text()
                                 }),
                         ),
                     )
-                })
+            })
         })
         .build(p, s)
         .grow(1.)
@@ -236,18 +386,20 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
     let mut ruler = el().key("ruler").w(plot).h(24.);
     for i in 0..=6 {
         if plot > 300. || i % 2 == 0 {
-            ruler =
-                ruler.child(tag(p, format!("{}", 40 * i)).absolute(plot * i as f32 / 6. - 6., 4.));
+            let label = (extent * i / 6).to_string();
+            let size = rune::text::measure(&label, &[], p.label(), None).0;
+            let x = ((plot * i as f32 / 6.).round() - size / 2.).clamp(0., plot - size);
+            ruler = ruler.child(tag(p, label).absolute(x, 4.));
         }
     }
     let header = row()
         .w_full()
-        .h(44.)
+        .h(32.)
         .center_y()
-        .child(row().w(names).pl(16.).child(tag(p, "OPERATION")))
+        .child(row().w(names).pl(20.).child(tag(p, "OPERATION")))
         .child(ruler)
         .child(space())
-        .child(tag(p, "MS").mr(16.));
+        .child(tag(p, "MS").mr(12.));
     let left = col()
         .w_full()
         .h_full()
@@ -258,34 +410,62 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
         &mut s.trace.panes.0[bp as usize]
     })
     .build(p);
+    let split = target(split, "split-divider", |el| el.min_h(24.));
     let top = row()
         .w_full()
-        .h(66.)
-        .px(16.)
+        .h(44.)
+        .px(20.)
         .gap(18.)
         .center_y()
-        .child(text("POST /v1/batches").font(p.title()).color(p.text()))
-        .child(tag(p, format!("{} SPANS   /   240 MS", t.tree.len())))
+        .child(
+            text(if t.samples.is_empty() {
+                "POST /v1/batches"
+            } else {
+                "Sampled events"
+            })
+            .font(p.title())
+            .color(p.text()),
+        )
+        .child(tag(
+            p,
+            format!("{} SPANS · {} MS", t.tree.len(), t.duration),
+        ))
+        .children((w > 1000.).then(|| tag(p, &t.id)))
         .child(space())
         .child(tag(
             p,
             t.cursor.map_or_else(
-                || "THICK BAR  /  CRITICAL PATH".into(),
-                |x| format!("+{:.2} ms", x * 240.),
+                || {
+                    if t.samples.is_empty() {
+                        "CRITICAL PATH · 240 MS".into()
+                    } else {
+                        "LOG SAMPLE".into()
+                    }
+                },
+                |x| format!("+{:.2} ms", x * extent as f32),
             ),
         ))
-        .child(action(
-            p,
-            "toggle-inspector",
-            if pane.open {
+        .child(
+            Button::new(if pane.open {
                 "Hide details"
             } else {
                 "Show details"
-            },
-            move |s, _| s.trace.panes.0[bp as usize].toggle(),
-        ));
-    let mut legend = row().w_full().px(16.).gap(12.).h(46.).center_y();
-    for (i, service) in SERVICES.into_iter().enumerate() {
+            })
+            .key("toggle-inspector")
+            .on_press(move |s: &mut App| s.trace.panes.0[bp as usize].toggle())
+            .build(p),
+        );
+    let mut legend = row().w_full().px(20.).gap(12.).h(46.).center_y();
+    for (i, service) in SERVICES
+        .into_iter()
+        .chain(["replicator", "compactor"])
+        .enumerate()
+    {
+        if !t.samples.is_empty() && !t.samples.values().any(|e| e.service == service)
+            || t.samples.is_empty() && i >= 6
+        {
+            continue;
+        }
         legend = legend
             .child(el().size(8., 8.).fill(ink(p, i)))
             .child(text(service).font(p.meta()).color(p.text()));

@@ -7,64 +7,102 @@ const WINDOW: usize = 10_000;
 // Evict a page at once. Shifting the first key on every append makes Rune
 // re-index all 10,000 keys at 30 Hz, even though only one row was added.
 const PAGE: usize = 1_024;
-const EVENTS: [(&str, &str); 12] = [
-    ("edge-gateway", "POST /v1/batches   202 Accepted"),
-    ("ingest", "Decoded envelope   codec=zstd"),
-    ("journal", "Committed segment   quorum=3/3"),
-    ("shard-router", "Resolved partition   zone=iad-03b"),
-    ("indexer", "Merged posting lists   target=events"),
-    ("replicator", "Applied checkpoint   peer=iad-03c"),
-    ("auth-proxy", "Validated service token   scope=write"),
-    ("compactor", "Sealed block   tier=warm"),
-    ("journal", "Flushed page cache   fsync=ok"),
-    ("ingest", "Forwarded batch   stream=metrics"),
-    ("edge-gateway", "Drained queue   transport=h2"),
-    ("replicator", "Heartbeat received   term=48"),
+// A sampled stream interleaves write traces with background maintenance.
+// Each source supplies its own severity, operation and upper-tail latency.
+const EVENTS: &[(&str, usize, &str, &str, usize)] = &[
+    ("edge-gateway", 3, "POST /v1/batches", "202 Accepted", 84),
+    ("ingest", 2, "Decode envelope", "codec=zstd", 68),
+    ("journal", 3, "Commit segment", "quorum=3/3", 42),
+    ("shard-router", 1, "Resolve partition", "cache=hit", 17),
+    ("indexer", 2, "Merge postings", "index=events", 31),
+    ("replicator", 3, "Apply checkpoint", "term=48", 57),
+    ("auth-proxy", 1, "Validate service token", "scope=write", 9),
+    ("compactor", 3, "Seal block", "tier=warm", 152),
+    ("journal", 2, "Flush page cache", "fsync=ok", 42),
+    ("ingest", 3, "Forward batch", "stream=metrics", 68),
+    ("edge-gateway", 2, "Drain send queue", "transport=h2", 84),
+    ("replicator", 1, "Receive heartbeat", "term=48", 7),
+    ("indexer", 3, "Publish manifest", "schema=v6", 31),
+    ("auth-proxy", 2, "Refresh signing keys", "issuer=edge", 9),
+    ("shard-router", 3, "Renew lease", "ttl=30s", 17),
+    ("compactor", 2, "Merge cold extents", "policy=retain", 152),
+    ("ingest", 1, "Verify checksum", "crc32c=ok", 6),
 ];
-struct Event {
-    level: usize,
-    service: &'static str,
-    message: &'static str,
+pub(super) struct Event {
+    pub level: usize,
+    pub service: &'static str,
+    pub message: String,
+    pub node: String,
+    pub trace: String,
+    shard: usize,
+    pub ms: usize,
 }
-fn event(i: usize) -> Event {
-    let (service, message) = EVENTS[(i * 7 + i / 7) % EVENTS.len()];
-    match i % 53 {
-        31 => Event {
-            level: 5,
-            service: "edge-gateway",
-            message: "POST /v1/batches   503 upstream reset",
-        },
-        5 | 17 | 42 => Event {
-            level: 4,
-            service: "journal",
-            message: "Slow fsync   retry scheduled in 50 ms",
-        },
-        _ => Event {
-            level: [3, 2, 3, 1, 3, 3, 2][i % 7],
-            service,
-            message,
-        },
+fn event(i: usize, incident: Incident) -> Event {
+    let slot = sample(i, 16);
+    let trace = (i.saturating_sub(sample(i, 2) % 5)) / 2;
+    let shard = sample(trace, 3) % 64;
+    let zone = ["iad-03a", "iad-03b", "iad-03c"][sample(trace, 4) % 3];
+    let (service, level, op, detail, tail) = match (incident, slot % 40) {
+        (Incident::Alarm, 0..=3) => ("journal", 5, "Replica 07 outside quorum", "lag=92s", 116),
+        (Incident::Alarm, 4..=8) => ("journal", 4, "Slow fsync on replica 07", "retry=50ms", 116),
+        (Incident::Halted, 0..=22) => ("edge-gateway", 3, "Queue batch", "writes=halted", 5),
+        (_, 0) => (
+            "edge-gateway",
+            5,
+            "POST /v1/batches",
+            "503 upstream reset",
+            240,
+        ),
+        (_, 1..=3) => ("journal", 4, "Slow fsync", "retry=50ms", 83),
+        _ => EVENTS[sample(i, 5) % EVENTS.len()],
+    };
+    let detail = match service {
+        "ingest" | "edge-gateway" => format!(
+            "{detail} · batch={:06x} · rows={}",
+            sample(trace, 12) % 0xffffff,
+            128 + sample(trace, 13) % 4096
+        ),
+        "journal" | "replicator" => format!(
+            "{detail} · lsn={:08x}",
+            0x8a220000 + i * 17 + sample(i, 12) % 17
+        ),
+        "auth-proxy" => format!("{detail} · principal=svc-{:03}", sample(trace, 12) % 128),
+        "shard-router" => format!("{detail} · map=v{} · peers=3", 134 + i / 2048),
+        _ => format!("{detail} · segment={:08x}", sample(trace, 12) % 0xffffffff),
+    };
+    let ms = if level >= 4 {
+        tail
+    } else {
+        1 + (sample(i, 6) % tail) * (sample(i, 7) % tail) / tail
+    };
+    Event {
+        level,
+        service,
+        message: format!("{op} · {detail}"),
+        node: format!("{zone}-{:02}", 1 + sample(i, 14) % 24),
+        trace: format!("{:012x}", sample(trace, 8) & 0xffffffffffff),
+        shard,
+        ms,
     }
 }
+pub(super) fn arrival(i: usize) -> usize {
+    // Sort arrivals inside each 100 ms bucket without requiring prior rows.
+    let mut offsets = [
+        sample(i / 3, 9) % 100,
+        sample(i / 3, 10) % 100,
+        sample(i / 3, 11) % 100,
+    ];
+    offsets.sort_unstable();
+    51_510_000 + i / 3 * 100 + offsets[i % 3]
+}
 fn time(i: usize) -> String {
-    let ms = 51_510_000 + i * 100 / 3;
+    let ms = arrival(i);
     format!(
         "{:02}:{:02}:{:02}.{:03}",
         ms / 3600000 % 24,
         ms / 60000 % 60,
         ms / 1000 % 60,
         ms % 1000
-    )
-}
-fn trace(i: usize) -> String {
-    format!("{:08x}", (i / 4).wrapping_mul(0x9e3779b9) as u32)
-}
-fn message(i: usize, e: &Event) -> String {
-    format!(
-        "{}   shard={:02}   {} ms",
-        e.message,
-        i % 32,
-        1 + i * 17 % 89
     )
 }
 pub(super) struct Stream {
@@ -77,7 +115,7 @@ pub(super) struct Stream {
     anchor: ScrollAnchor,
     revision: u64,
     query: String,
-    start: Option<f64>,
+    incident: Incident,
     delivered: usize,
 }
 impl Default for Stream {
@@ -95,12 +133,16 @@ impl Default for Stream {
             anchor,
             revision: 0,
             query: String::new(),
-            start: None,
+            incident: Incident::Clear,
             delivered: 0,
         }
     }
 }
 impl Stream {
+    pub fn incident(&mut self, incident: Incident) {
+        self.incident = incident;
+        self.filter();
+    }
     fn visible(&self) -> &VecDeque<usize> {
         self.reading.as_ref().unwrap_or(&self.rows)
     }
@@ -114,16 +156,22 @@ impl Stream {
         }
     }
     fn matches(&self, i: usize) -> bool {
-        let e = event(i);
+        if self.level == 0 && self.query.is_empty() {
+            return true;
+        }
+        let e = event(i, self.incident);
         (self.level == 0 || self.level == e.level)
             && (self.query.is_empty()
                 || format!(
-                    "{} {} {} {} {}",
+                    "{} {} {} {} {} {} shard={:02} {} ms",
                     time(i),
                     LEVELS[e.level],
                     e.service,
-                    trace(i),
-                    message(i, &e)
+                    e.trace,
+                    e.message,
+                    e.node,
+                    e.shard,
+                    e.ms
                 )
                 .to_ascii_lowercase()
                 .contains(&self.query))
@@ -155,10 +203,8 @@ impl Stream {
             }
         }
     }
-    pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let start = *self.start.get_or_insert(now);
-        let due = ((now - start) * 30.) as usize;
-        tx.wake_at(start + (due + 1) as f64 / 30.);
+    pub fn tick(&mut self, elapsed: f64) -> bool {
+        let due = (elapsed * 30.) as usize;
         let n = due.saturating_sub(self.delivered);
         self.delivered = due;
         if n > 0 {
@@ -176,8 +222,8 @@ impl Stream {
         n > 0
     }
 }
-fn line(p: Paint, i: usize, w: f32) -> El {
-    let e = event(i);
+fn line(p: Paint, i: usize, incident: Incident, wide: bool) -> El {
+    let e = event(i, incident);
     let ink = match e.level {
         5 => p.danger(),
         4 => p.warning(),
@@ -197,17 +243,51 @@ fn line(p: Paint, i: usize, w: f32) -> El {
         .center_y()
         .px(20.)
         .hover(p.k.c.hover)
-        .child(cell(time(i), 128., p.muted()))
-        .child(cell(LEVELS[e.level].to_uppercase(), 80., ink))
-        .child(cell(e.service.into(), 148., p.accent()))
-        .children((w > 1000.).then(|| cell(trace(i), 112., p.muted())))
+        .child(cell(time(i), 112., p.muted()))
+        .child(cell(LEVELS[e.level].to_uppercase(), 64., ink))
+        .child(cell(e.service.into(), 116., p.text()))
         .child(
-            text(message(i, &e))
+            row()
+                .key(format!("trace-{i}"))
+                .role("link")
+                .label(e.trace.clone())
+                .focusable(true)
+                .focus_ring(1., 1., p.accent())
+                .h(25.)
+                .center_y()
+                .hover(p.k.c.hover)
+                .child(cell(e.trace.clone(), 116., p.muted()))
+                .on_press(move |s: &mut App| {
+                    // A trace can only include neighbours within five event slots.
+                    let rows = (i.saturating_sub(5)..=(i + 5).min(s.stream.next - 1))
+                        .map(|j| (j, event(j, incident)))
+                        .filter(|(_, row)| row.trace == e.trace)
+                        .collect::<Vec<_>>();
+                    s.trace.open_events(i, rows);
+                    s.go("waterfall")
+                }),
+        )
+        .child(
+            text(e.message)
                 .font(font)
                 .color(p.text())
                 .grow(1.)
                 .min_w(0.)
                 .truncate(),
+        )
+        .children(wide.then(|| cell(e.node, 94., p.muted())))
+        .child(
+            row()
+                .w(68.)
+                .justify_end()
+                .child(text(format!("{:02}", e.shard)).font(font).color(p.muted())),
+        )
+        .child(
+            row().w(88.).justify_end().child(
+                text(format!("{} ms", e.ms))
+                    .font(font)
+                    .color(if e.level >= 4 { ink } else { p.text() }),
+            ),
         )
 }
 pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
@@ -226,15 +306,22 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
     let search = SearchBar::new("filter", &stream.search, |s: &mut App| &mut s.stream.search)
         .width((w * 0.28).min(420.))
         .always_open(true)
-        .placeholder("Filter events   /")
+        .placeholder("Filter events")
         .on_change(|s, _| s.stream.filter())
         .build(p);
+    let search = target(search, "filter-input", |e| e.min_h(24.));
+    let search = target(search, "search-clear", |e| {
+        e.size(24., 24.)
+            .role("button")
+            .focusable(true)
+            .label("Clear filter")
+    });
     let toolbar = row()
         .w_full()
         .px(20.)
         .h(58.)
         .center_y()
-        .child(el().w(490.).child(tabs))
+        .child(tabs.shrink().min_w(0.))
         .child(space())
         .child(search);
     let header = row()
@@ -242,11 +329,14 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
         .h(38.)
         .center_y()
         .w_full()
-        .child(tag(p, "TIME  /  UTC").w(128.))
-        .child(tag(p, "LEVEL").w(80.))
-        .child(tag(p, "SERVICE").w(148.))
-        .children((w > 1000.).then(|| tag(p, "TRACE ID").w(112.)))
-        .child(tag(p, "EVENT"));
+        .child(tag(p, "TIME UTC").w(112.))
+        .child(tag(p, "LEVEL").w(64.))
+        .child(tag(p, "SERVICE").w(116.))
+        .child(tag(p, "TRACE ID").w(116.))
+        .child(tag(p, "MESSAGE").grow(1.))
+        .children((w > 1080.).then(|| tag(p, "NODE").w(94.)))
+        .child(row().w(68.).justify_end().child(tag(p, "SHARD")))
+        .child(row().w(88.).justify_end().child(tag(p, "LATENCY")));
     let rows = col()
         .key("events")
         .w_full()
@@ -256,14 +346,14 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
             stream.visible().front().copied(),
             s.theme.id(),
             s.dark,
-            w > 1000.,
+            w > 1080.,
         ))
         .virtual_rows_append_only()
         .virtual_rows(
             stream.visible().len(),
             27.,
             |s: &App, i| format!("event-{}", s.stream.visible()[i]).into(),
-            move |s: &App, i| line(p, s.stream.visible()[i], w),
+            move |s: &App, i| line(p, s.stream.visible()[i], s.stream.incident, w > 1080.),
         );
     let viewport = col()
         .key(format!("tail-{}", stream.revision))
@@ -279,23 +369,32 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
         .h(44.)
         .center_y()
         .gap(18.)
-        .child(tag(p, format!("{} EVENTS", stream.visible().len())))
+        .child(tag(
+            p,
+            format!("{} EVENTS", grouped(stream.visible().len())),
+        ))
         .child(space())
         .child(if sticky.at_bottom {
-            text("Live   /   30 events per second")
-                .font(p.strong())
-                .color(p.success())
+            text(if s.playing.is_some() {
+                "Replaying · 30/s"
+            } else {
+                "Paused"
+            })
+            .font(p.strong())
+            .color(p.success())
         } else {
-            action(
-                p,
-                "jump",
-                format!("{} new   ·   Jump to live", sticky.unseen_count),
-                |s, tx| {
-                    s.stream.reading = None;
-                    s.stream.anchor.jump_to_bottom();
-                    tx.scroll_to_bottom_instant(format!("tail-{}", s.stream.revision));
-                },
-            )
+            Button::new(if sticky.unseen_count == 0 {
+                "Jump to latest".into()
+            } else {
+                format!("{} new · Jump to latest", grouped(sticky.unseen_count))
+            })
+            .key("jump")
+            .on_press_tx(|s: &mut App, tx| {
+                s.stream.reading = None;
+                s.stream.anchor.jump_to_bottom();
+                tx.scroll_to_bottom_instant(format!("tail-{}", s.stream.revision));
+            })
+            .build(p)
         });
     col()
         .w_full()
@@ -319,6 +418,21 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_has_ordered_arrivals_and_incident_specific_faults() {
+        for i in WINDOW - 100..WINDOW {
+            assert!(time(i) <= time(i + 1));
+        }
+        let tail = WINDOW - 18..WINDOW;
+        assert!(tail.clone().any(|i| event(i, Incident::Clear).level == 5));
+        for level in [4, 5] {
+            assert!(tail.clone().any(|i| {
+                let e = event(i, Incident::Alarm);
+                e.service == "journal" && e.level == level && e.message.contains("07")
+            }));
+        }
+    }
 
     #[test]
     fn eviction_keeps_the_readers_snapshot_until_reattachment() {
