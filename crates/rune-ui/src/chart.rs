@@ -24,7 +24,10 @@ fn scale(values: &[f32], lo: f32, hi: f32, total: usize, w: f32, h: f32, pad: f3
     values
         .iter()
         .enumerate()
-        .map(|(i, v)| [i as f32 * step, pad + (1.0 - ((v - lo) / span).clamp(0.0, 1.0)) * (h - 2.0 * pad)])
+        .map(|(i, v)| {
+            let y = if v.is_finite() { pad + (1.0 - ((v - lo) / span).clamp(0.0, 1.0)) * (h - 2.0 * pad) } else { f32::NAN };
+            [i as f32 * step, y]
+        })
         .collect()
 }
 
@@ -51,6 +54,20 @@ fn jitter(i: usize, seed: u32) -> f32 {
 
 /// Draws one series into `shape` the way `style` draws a line.
 fn draw_series(shape: Shape, style: ChartStyle, points: &[[f32; 2]], width: f32, color: Color, lead: bool) -> Shape {
+    // Preserve missing time on the x axis. Never send NaNs to the renderer, or
+    // imply that a continuous sample was observed during a collector outage.
+    if points.iter().any(|p| !p[1].is_finite()) {
+        let mut shape = shape;
+        let mut previous = None;
+        for run in points.split(|p| !p[1].is_finite()).filter(|r| !r.is_empty()) {
+            if let Some(last) = previous {
+                shape = dotted(shape, last, run[0], 4.0, 1.0, color);
+            }
+            shape = draw_series(shape, style, run, width, color, lead);
+            previous = run.last().copied();
+        }
+        return shape;
+    }
     if points.len() < 2 {
         return shape;
     }
@@ -126,7 +143,7 @@ pub fn sparkline_about(
     let sw = stroke_width(p).min(1.5);
     let points = scale(values, lo, hi, total, width, height, sw + 1.0);
     let mut shape = Shape::new();
-    if let Some(datum) = datum {
+    if let Some(datum) = datum.filter(|d| d.is_finite()) {
         let y = scale(&[datum], lo, hi, 2, width, height, sw + 1.0)[0][1].round() + p.hair.max(0.5) / 2.0;
         shape = shape.stroke(vec![[0.0, y], [width, y]], p.hair.max(0.5), p.spec.border_strong);
     }
@@ -138,7 +155,7 @@ pub fn sparkline_about(
         other => other,
     };
     shape = draw_series(shape, style, &points, sw, color, true);
-    if let (true, Some(&[x, y])) = (values.len() < total, points.last()) {
+    if let (true, Some(&[x, y])) = (values.len() < total, points.last().filter(|p| p[1].is_finite())) {
         shape = shape.rounded_rect([x - 2.0, y - 2.0, 4.0, 4.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.0 }, color);
     }
     canvas(shape.view_box(width, height)).key("sparkline").size(width, height).a11y_hidden()
@@ -148,6 +165,7 @@ pub fn sparkline_about(
 #[derive(Clone, Debug)]
 pub struct Series {
     pub label: String,
+    /// Non-finite samples reserve their time slots. A dotted bridge marks interior gaps.
     pub values: Vec<f32>,
     pub color: Color,
     /// The series the chart is about: drawn heavier, labelled in full ink.
@@ -305,7 +323,7 @@ impl LineChart {
         for s in order {
             let points = scale(&s.values, lo, hi, self.total, plot_w, plot_h, pad);
             shape = draw_series(shape, style, &points, if s.lead { sw } else { (sw - 0.5).max(1.0) }, s.color, s.lead);
-            if let Some(&[x, y]) = points.last() {
+            if let Some(&[x, y]) = points.last().filter(|p| p[1].is_finite()) {
                 if s.values.len() < self.total {
                     shape = shape.rounded_rect([x - 2.5, y - 2.5, 5.0, 5.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.5 }, s.color);
                 }
@@ -332,10 +350,10 @@ impl LineChart {
         }
         let sample = self.inspected.filter(|&i| i < self.total);
         if let Some(i) = sample {
-            let x = i as f32 * plot_w / (self.total - 1) as f32;
+            let x = i as f32 * plot_w / (self.total.max(2) - 1) as f32;
             shape = shape.stroke(vec![[x, pad], [x, plot_h - pad]], hair, p.spec.accent);
             for series in &self.series {
-                if let Some(&v) = series.values.get(i) {
+                if let Some(&v) = series.values.get(i).filter(|v| v.is_finite()) {
                     shape = shape.rounded_rect([x - 2.5, y_of(v) - 2.5, 5.0, 5.0], 2.5, series.color);
                 }
             }
@@ -356,7 +374,7 @@ impl LineChart {
         for (i, (x, top, s)) in placed.into_iter().enumerate() {
             plot = plot.child(
                 text(match (style, sample, s.values.last()) {
-                    (_, Some(i), _) => s.values.get(i).map_or_else(|| "–".into(), |v| format!("{v:.3}")),
+                    (_, Some(i), _) => s.values.get(i).filter(|v| v.is_finite()).map_or_else(|| "–".into(), |v| format!("{v:.3}")),
                     // Each line carries its own last figure; no legend, no rule to read it off.
                     (ChartStyle::RangeFrame, None, Some(last)) => format!("{}  {last:.1}", s.label),
                     _ => s.label.clone(),
@@ -433,6 +451,15 @@ mod tests {
                 .description("Two lines falling")
                 .build(p);
         }
+    }
+
+    #[test]
+    fn missing_samples_keep_their_time_slots() {
+        let data = [0., f32::NAN, f32::INFINITY, 1.];
+        let pts = scale(&data, 0., 1., 4, 90., 30., 0.);
+        assert_eq!(pts[0], [0., 30.]);
+        assert!(pts[1][1].is_nan() && pts[2][1].is_nan());
+        assert_eq!(pts[3], [90., 0.]);
     }
 
     #[test]

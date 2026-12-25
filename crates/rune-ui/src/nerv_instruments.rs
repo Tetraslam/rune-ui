@@ -177,7 +177,9 @@ impl VoteCells<'_> {
         for (i, (label, vote)) in self.0.into_iter().enumerate() {
             let (mark, word, ink) = match vote {
                 Vote::Approve => ("+", "approved", p.success()),
-                Vote::Refuse => ("×", "refused", p.accent()),
+                // An accent can be the same mint as approval. Refusal alone is
+                // not an alarm: invert the neutral ink instead of spending red.
+                Vote::Refuse => ("×", "refused", p.text()),
                 Vote::Unknown => ("?", "unknown", p.muted()),
             };
             let mut cell = row()
@@ -191,9 +193,9 @@ impl VoteCells<'_> {
                 .label(format!("{label}: {word}"))
                 .border(1., ink);
             if vote == Vote::Refuse {
-                cell = cell.fill(p.accent_fill());
+                cell = cell.fill(ink);
             }
-            let fg = if vote == Vote::Refuse { p.accent_on() } else { ink };
+            let fg = if vote == Vote::Refuse { p.spec.bg_panel } else { ink };
             cells = cells.child(
                 cell.child(text(mark).font(p.strong()).color(fg))
                     .child(text(p.format_label(label)).font(p.label()).color(fg).truncate()),
@@ -214,17 +216,13 @@ impl ActionBand<'_> {
     pub fn build<S: 'static>(self, p: Paint, key: &str, act: impl Fn(&mut S, &mut Tx) + 'static) -> El {
         let loud = console(p);
         let signal = if loud { srgb(0xff2a1a) } else { p.danger() };
+        let on_signal = if crate::color::wcag(Color::BLACK, signal) >= 4.5 { Color::BLACK } else { Color::WHITE };
         let title = text(self.title.to_owned())
             .wrap()
             .w_full()
-            .font(if loud { p.display() } else { p.strong() })
-            .color(if loud { Color::BLACK } else { p.text() });
-        let heading = row().w_full().px(12.).py(6.).child(title);
-        let heading = if loud {
-            heading.fill(signal)
-        } else {
-            heading.fill(signal.alpha(0.08))
-        };
+            .font(if loud { rune::TextStyle { size: 42., line_height: 48., ..p.display() } } else { p.title() })
+            .color(on_signal);
+        let heading = row().w_full().px(12.).py(6.).fill(signal).child(title);
         let line = if loud && p.dark() { signal } else { p.danger() };
         let button = row()
             .key(format!("{key}-action"))
