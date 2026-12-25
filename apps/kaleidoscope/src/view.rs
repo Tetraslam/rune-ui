@@ -202,10 +202,10 @@ fn grid(s: &Library, p: Paint) -> El {
     let wide = matches!(layout.aspect, Aspect::Landscape);
     let gap = 18.;
     let (cols, w, h) = layout.geometry(p, gap, p.meta().line_height + 6.);
-    // Fit two complete lines when the natural stride lands within 10% of
+    // Fit two complete lines when the natural stride lands near
     // half a viewport. Keep the artwork at 2:3 and give surplus to gutters.
     let target = s.height / 2.;
-    let fit = !wide && (h - target).abs() <= target * 0.1;
+    let fit = !wide && (h - target).abs() <= target * 0.2 && w - (h - target) / 1.5 >= 120.;
     let w = if fit {
         w - (h - target).max(0.) / 1.5
     } else {
@@ -352,14 +352,19 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
         .w_full()
         .h_full()
         .min_w(0.)
-        .gap(11.)
+        .gap(7.)
         .padding(18.)
         .scroll(ScrollSpec::default())
+        .scroll_fade(surface::edge_fade(p))
         .child(
             row()
                 .w_full()
                 .center_y()
                 .child(heading(p, &e.title, 21.).grow(1.).min_w(0.))
+                .child(
+                    tool(p, "Edit metadata", &icons::PENCIL)
+                        .on_press(|s: &mut Library, tx: &mut Tx| s.run("edit", tx)),
+                )
                 .child(
                     tool(p, "Close inspector", &icons::CLOSE)
                         .on_press(|s: &mut Library| s.detail.open = false),
@@ -468,9 +473,10 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
         }
     }
     detail = detail.child(p.section_label("Chapters"));
+    let mut chapters = col().w_full();
     for (name, fraction) in CHAPTERS {
         let t = duration(id) * fraction;
-        detail = detail.child(
+        chapters = chapters.child(
             row()
                 .key(name)
                 .w_full()
@@ -485,12 +491,7 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
                 .child(caption(p, stamp(t))),
         )
     }
-    detail.child(
-        Button::new("Edit metadata")
-            .icon(&icons::PENCIL)
-            .on_press_tx(|s: &mut Library, tx| s.run("edit", tx))
-            .build(p),
-    )
+    detail.child(chapters)
 }
 fn preview(s: &Library, p: Paint, layer: &mut Vec<El>) {
     let Some(&id) = s.preview.open() else { return };
@@ -627,20 +628,18 @@ pub fn window(s: &Library, cx: &mut Cx<Library>) -> El {
     let p = Paint::from_cx_themed(cx, s.prefs.theme, Some(s.prefs.dark), Density::Standard);
     let mut layer = vec![];
     let width = cx.layout_with("window", |r| r[2]).unwrap_or(1280.);
+    // Six shutter leaves around a negative-space aperture.
+    static APERTURE: Icon = Icon {
+        name: "kaleidoscope-aperture",
+        view: 24.,
+        body: r#"<path fill="currentColor" d="M12.60 1.20L20.30 5.65L10.00 5.65ZM21.65 7.12L21.65 16.01L16.50 7.09ZM21.05 17.92L13.35 22.36L18.50 13.44ZM11.40 22.80L3.70 18.35L14.00 18.35ZM2.35 16.88L2.35 7.99L7.50 16.91ZM2.95 6.08L10.65 1.64L5.50 10.56Z"/>"#,
+    };
     let mark = el()
         .size(34., 34.)
-        .clip_rounded(p.round(8.))
-        .child(reactive_field::warp(
-            cx.renderer_kind(),
-            &rune::Live::new(0.6),
-            true,
-        ))
-        .child(
-            el().absolute(0., 0.)
-                .size(34., 34.)
-                .center()
-                .child(icon(&PLAY, 17.).color(rune::Color::WHITE)),
-        );
+        .radius(p.round(8.))
+        .fill(p.accent_fill())
+        .center()
+        .child(icon(&APERTURE, 26.).color(p.accent_on()));
     let head = row()
         .w_full()
         .gap(9.)

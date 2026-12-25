@@ -445,5 +445,5 @@ pub fn spec() -> AppSpec<Library> {
     }
 }
 pub fn app() -> rune::App<Library> {
-    rune::App::new(spec()).prewarm_shaders(reactive_field::shaders())
+    rune::App::new(spec())
 }

@@ -180,3 +180,13 @@ fn picker_inside_inspector_keeps_transport() {
     settle(&mut rt, 3.);
     assert!(rect(&rt, "split-detail")[2] > 260.)
 }
+
+#[test]
+fn inspector_clears_dock_and_transport_thumbs_match() {
+    let rt = scene("inspector");
+    let [_, y, _, h] = rect(&rt, "Credits");
+    assert!(y + h <= rect(&rt, "split-detail")[1] + rect(&rt, "split-detail")[3]);
+    let [_, _, w, h] = rect(&rt, "seek-thumb");
+    assert_eq!([w, h], [12., 12.]);
+    assert_eq!(rect(&rt, "knob")[2..], [w, h]);
+}

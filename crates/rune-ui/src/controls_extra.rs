@@ -262,13 +262,15 @@ impl MediaCard {
             .size(width, h)
             .clip_rounded(r)
             .fill(p.spec.bg_card)
-            .child(self.artwork.w_full().h_full())
-            .child(
+            .child(self.artwork.w_full().h_full());
+        let art = if progress > 0. {
+            art.child(
                 el().absolute(0., h - 4.)
                     .size(width, 4.)
-                    .fill(rune::Color::BLACK.alpha(0.55))
-                    .child(el().size(width * progress, 4.).fill(p.spec.accent)),
-            );
+                    .fill(p.accent_on())
+                    .child(el().size(width * progress, 4.).fill(p.accent_fill())),
+            )
+        } else { art };
         let art = if selected {
             art.child(el().absolute(0., 0.).size(width, h).radius(r).border(2., p.accent()))
         } else { art };

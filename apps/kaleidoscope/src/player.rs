@@ -197,11 +197,20 @@ fn timeline(s: &Library, p: Paint, w: f32) -> El {
                 .fill(p.accent()),
         );
     for (_, v) in &CHAPTERS[1..] {
-        rail = rail.child(
-            el().absolute(w * v, 10.)
-                .size(2., 8.)
-                .fill(p.text().alpha(0.68)),
-        )
+        let tick = el()
+            .absolute(w * v - 1., 10.)
+            .size(2., 8.)
+            .fill(p.text().alpha(0.68));
+        // The played portion can invert the polarity of the rail.
+        rail = rail.child(if w * v < x {
+            tick.child(
+                el().absolute(0., 2.)
+                    .size(2., 4.)
+                    .fill(ornament::ink_on(p, p.accent())),
+            )
+        } else {
+            tick
+        });
     }
     if let Some(t) = s.player.hover {
         let name = CHAPTERS
@@ -235,7 +244,8 @@ fn timeline(s: &Library, p: Paint, w: f32) -> El {
     }
     let r = 6. + s.player.hit.pulse * 2.;
     rail.child(
-        el().absolute(x - r, 14. - r)
+        el().key("seek-thumb")
+            .absolute(x - r, 14. - r)
             .size(r * 2., r * 2.)
             .radius(r)
             .fill(p.accent())
@@ -407,6 +417,12 @@ pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
             .color(p.muted())
             .nowrap()
     };
+    let mut volume = p.k.clone();
+    volume.c.knob = p.accent();
+    volume.c.bg_accent = p.accent();
+    volume.c.border_base = p.spec.bg_card;
+    volume.c.layer_03 = p.text().alpha(0.23);
+    volume.elevation.knob = Default::default();
     row()
         .key("transport")
         .h(84.)
@@ -426,16 +442,19 @@ pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
             view::tool(p, "Previous chapter", &PREV).on_press(|s: &mut Library| s.chapter(false)),
         )
         .child(
-            el().key("play-pause")
-                .label(if playing { "Pause" } else { "Play" })
-                .size(40., 40.)
-                .center()
-                .radius(p.round(20.))
-                .fill(p.accent_fill())
-                .hover(p.accent())
-                .focusable(true)
-                .on_press(Library::toggle)
-                .child(icon(if playing { &PAUSE } else { &PLAY }, 21.).color(p.accent_on())),
+            button::dress(
+                el().key("play-pause")
+                    .label(if playing { "Pause" } else { "Play" })
+                    .size(40., 40.)
+                    .center(),
+                p,
+                ButtonTone::Primary,
+                p.round(20.),
+                true,
+            )
+            .focusable(true)
+            .on_press(Library::toggle)
+            .child(icon(if playing { &PAUSE } else { &PLAY }, 21.).color(p.spec.primary_ink)),
         )
         .child(view::tool(p, "Next chapter", &NEXT).on_press(|s: &mut Library| s.chapter(true)))
         .child(el().grow(1.))
@@ -449,6 +468,7 @@ pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
         )
         .child(
             Slider::new("volume", if s.player.mute { 0. } else { s.player.volume })
+                .control_size(rune_kit::ControlSize::Mini)
                 .label("Volume")
                 .hide_label()
                 .width(if compact { 68. } else { 94. })
@@ -456,7 +476,7 @@ pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
                     s.player.volume = v;
                     s.player.mute = false
                 })
-                .build(p.k),
+                .build(&volume),
         )
         .child(queue(s, p, layer))
 }
