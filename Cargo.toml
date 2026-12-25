@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/rune-ui", "apps/showcase", "tools/rune-ui-lab"]
+members = ["crates/rune-ui", "apps/showcase", "apps/telemetry", "tools/rune-ui-lab"]
 
 [workspace.package]
 version = "0.1.0"

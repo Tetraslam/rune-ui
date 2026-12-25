@@ -42,6 +42,8 @@ impl<S: 'static> DataTable<S> {
     pub fn configure(self, f: impl FnOnce(Table<S>) -> Table<S>) -> Self {
         Self(f(self.0))
     }
+    /// Bound the virtual viewport: use `.h(height)` or, in a bounded column,
+    /// `.grow(1.).min_h(0.)`. Virtual rows don't contribute an intrinsic height.
     pub fn build(
         self,
         p: Paint,

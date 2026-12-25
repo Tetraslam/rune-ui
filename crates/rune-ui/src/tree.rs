@@ -37,6 +37,9 @@ impl<S: 'static> TreeView<S> {
     pub fn configure(self, f: impl FnOnce(Tree<S, Node>) -> Tree<S, Node>) -> Self {
         Self(f(self.0))
     }
+    /// Bound the virtual viewport with `.h(height)` or `.grow(1.).min_h(0.)`
+    /// in a bounded column. Add synchronized columns through `configure`
+    /// and the native `row_el`, so navigation and expansion share one scroll.
     pub fn build(self, p: Paint, s: &S) -> El {
         let mut style = TreeStyle::from_kit(p.k)
             .label(p.row_title(), p.text(), p.spec.select_ink)
