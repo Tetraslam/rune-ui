@@ -5,6 +5,7 @@ use rune_ui::{
     controls_extra::Aspect,
     popover::{ContextEntry, ContextItem},
 };
+use std::sync::LazyLock;
 fn heading(p: Paint, title: &str, size: f32) -> El {
     let size = p.spec.type_voice.display_size(size);
     text(p.format_title(title))
@@ -23,36 +24,60 @@ fn caption(p: Paint, label: impl Into<String>) -> El {
         .truncate()
 }
 fn picker(s: &Library, p: Paint, i: usize, layer: &mut Vec<El>) -> El {
-    let opts: Vec<_> = FILTERS[i]
-        .iter()
-        .map(|&name| PickerOption::new(name, name))
-        .collect();
+    static OPTIONS: LazyLock<[Vec<PickerOption>; 5]> = LazyLock::new(|| {
+        FILTERS.map(|names| {
+            names
+                .iter()
+                .map(|&name| PickerOption::new(name, name))
+                .collect()
+        })
+    });
     let id = s.selected().unwrap_or_default();
     let current = if i < 3 {
         s.prefs.filters[i]
     } else {
         s.editions[id].tracks[i - 3]
     };
-    let trigger = Picker::new(
-        format!("facet-{i}"),
-        &opts,
-        Some(FILTERS[i][current]),
-        &s.pickers[i],
-        move |s: &mut Library| &mut s.pickers[i],
-    )
-    .label(["Genre", "Year", "Order", "Audio", "Subtitles"][i])
-    .on_choose(move |s, name, tx| {
-        if let Some(index) = FILTERS[i].iter().position(|&v| v == name) {
-            if i < 3 {
-                s.prefs.filters[i] = index;
-                s.refresh();
-                tx.scroll_to_instant("shelf", 0., 0.)
-            } else {
-                s.editions[id].tracks[i - 3] = index
+    let build = |out: &mut Vec<El>| {
+        Picker::new(
+            format!("facet-{i}"),
+            &OPTIONS[i],
+            Some(FILTERS[i][current]),
+            &s.pickers[i],
+            move |s: &mut Library| &mut s.pickers[i],
+        )
+        .label(["Genre", "Year", "Order", "Audio", "Subtitles"][i])
+        .on_choose(move |s, name, tx| {
+            if let Some(index) = FILTERS[i].iter().position(|&v| v == name) {
+                if i < 3 {
+                    s.prefs.filters[i] = index;
+                    s.refresh();
+                    tx.scroll_to_instant("shelf", 0., 0.)
+                } else {
+                    s.editions[id].tracks[i - 3] = index
+                }
             }
-        }
-    })
-    .build(p, layer);
+        })
+        .build(p, out)
+    };
+    // Open popovers own focus and their overlay list. Cache only closed triggers.
+    let trigger = if s.pickers[i].is_open() {
+        build(layer)
+    } else {
+        rune::memo(
+            format!("facet-{i}-trigger"),
+            (
+                p.theme,
+                p.dark(),
+                p.density,
+                p.hair.to_bits(),
+                p.reduced_motion,
+                current,
+                if i < 3 { 0 } else { id },
+            ),
+            || build(layer),
+        )
+    };
     if segmented::SegLook::of(p) == segmented::SegLook::Ruled && !s.pickers[i].is_open() {
         trigger.border_sides(
             [0., 0., p.spec.border_width.max(1.), 0.],
@@ -82,7 +107,6 @@ fn cell(s: &Library, p: Paint, id: usize, w: f32, wide: bool) -> El {
     })
 }
 fn card(s: &Library, p: Paint, id: usize, w: f32, wide: bool, selected: bool) -> El {
-    let f = &FILMS[id];
     let e = &s.editions[id];
     let badge = (hdr(id) && s.facet != 2).then(|| {
         el().px(5.)
@@ -96,20 +120,9 @@ fn card(s: &Library, p: Paint, id: usize, w: f32, wide: bool, selected: bool) ->
                     .color(rune::Color::WHITE),
             )
     });
-    let subtitle = caption(
-        p,
-        format!(
-            "{} · {}",
-            f.year,
-            if id >= SERIES {
-                "6 episodes".into()
-            } else {
-                format!("{} min", f.minutes)
-            }
-        ),
-    );
+    let subtitle = caption(p, &metadata(id).subtitle);
     let progress = e.position / duration(id);
-    let mut artwork = art::poster(id, &e.title, w, wide).clip_rounded(p.round(p.m.radii.md));
+    let mut artwork = art::poster(id, &e.title, w, wide);
     if progress > 0. && progress < 1. {
         let track = w - 16.;
         artwork = artwork.child(
@@ -147,7 +160,6 @@ fn card(s: &Library, p: Paint, id: usize, w: f32, wide: bool, selected: bool) ->
     // Keep the selection outside the print and its progress rail.
     let mut slot = card
         .build_with(p, aspect, w, false, Some(subtitle), badge)
-        .label(format!("{}, {:.0}%", e.title, progress * 100.))
         .a11y_selected(selected);
     if selected {
         slot = slot.child(
@@ -177,12 +189,12 @@ fn card(s: &Library, p: Paint, id: usize, w: f32, wide: bool, selected: bool) ->
         s.menu.open(point)
     })
 }
-pub fn layout(s: &Library) -> PosterGrid {
+pub fn layout(s: &Library, width: f32) -> PosterGrid {
     let wide = matches!(s.section, 1 | 2 | 4);
-    let large = *s.prefs.large.get(Breakpoint::of(s.width));
+    let large = *s.prefs.large.get(Breakpoint::of(width));
 
     PosterGrid {
-        width: s.width - 8.,
+        width: width - 8.,
         min_card: match (wide, large) {
             (true, true) => 296.,
             (true, false) => 223.,
@@ -198,7 +210,7 @@ pub fn layout(s: &Library) -> PosterGrid {
         cursor: 0,
     }
 }
-fn grid(s: &Library, p: Paint) -> El {
+fn grid(s: &Library, p: Paint, width: f32) -> El {
     if s.visible().is_empty() {
         return col().grow(1.).center().child(
             EmptyState::new(
@@ -223,16 +235,26 @@ fn grid(s: &Library, p: Paint) -> El {
             .build(p),
         );
     }
-    let layout = layout(s);
+    let layout = layout(s, width);
     let wide = matches!(layout.aspect, Aspect::Landscape);
     let gap = 18.;
     let (cols, w, h) = layout.geometry(p, gap, p.meta().line_height + 6.);
-    // Fit two complete lines when the natural stride lands near
-    // half a viewport. Keep the artwork at 2:3 and give surplus to gutters.
-    let target = (s.height - 8.) / 2.;
-    let fit = !wide && (h - target).abs() <= target * 0.2 && w - (h - target) / 1.5 >= 120.;
+    // Wrapping the filters adds one compact row and its gap. Use that
+    // destination height immediately, then reconcile against native layout.
+    let extra = |w: f32| {
+        if w < 760. {
+            10. + p.m.row_h_compact.min(28. + 2. * tabs::STRIP_PAD)
+        } else {
+            0.
+        }
+    };
+    let height = s.height + extra(s.width) - extra(width);
+    // Fit two complete rows without changing the artwork aspect ratio.
+    let target = (height - 8.) / 2.;
+    let aspect = if wide { 9. / 16. } else { 1.5 };
+    let fit = (h - target).abs() <= target * 0.2 && w - (h - target).max(0.) / aspect >= 120.;
     let w = if fit {
-        w - (h - target).max(0.) / 1.5
+        w - (h - target).max(0.) / aspect
     } else {
         w
     };
@@ -251,7 +273,10 @@ fn grid(s: &Library, p: Paint) -> El {
             cols,
             s.projection_rev,
             w.to_bits(),
+            h.to_bits(),
+            gap.to_bits(),
             wide,
+            p.reduced_motion,
             p.theme,
             p.dark(),
             p.density,
@@ -283,6 +308,10 @@ fn grid(s: &Library, p: Paint) -> El {
             s.width = rect[2];
             s.height = rect[3];
             let cols = s.columns();
+            if (rect[2] - width).abs() < 0.01 && (rect[3] - height).abs() < 0.01 {
+                // Only keyboard navigation needs the committed dimensions.
+                tx.live_only();
+            }
             if old != cols
                 && let Some(at) = s.visible().iter().position(|i| Some(*i) == s.selected())
             {
@@ -303,16 +332,16 @@ fn grid(s: &Library, p: Paint) -> El {
                 .child(list),
         )
 }
-fn search(s: &Library, p: Paint) -> El {
+fn search(s: &Library, p: Paint, width: f32) -> El {
     SearchBar::new("find", &s.search, |s: &mut Library| &mut s.search)
         .always_open(true)
         .placeholder("Search library")
         .shortcut_hint("/")
         .on_change(|s, _| s.refresh())
-        .width(if s.width > 600. { 239. } else { 155. })
+        .width(if width > 600. { 239. } else { 155. })
         .build(p)
 }
-fn browser(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
+fn browser(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
     let mut header = row()
         .w_full()
         .gap(10.)
@@ -324,7 +353,7 @@ fn browser(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
             settings::COLLAPSED_SLOT + 12.
         })
         .child(heading(p, SECTIONS[s.section], 25.).shrink());
-    if s.width > 520. {
+    if width > 520. {
         header = header.child(caption(
             p,
             if s.selection.picked.len() > 1 {
@@ -344,7 +373,7 @@ fn browser(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
                 .on_press(|s: &mut Library| s.detail.toggle())
                 .build(p),
         )
-        .child(search(s, p))
+        .child(search(s, p, width))
         .child(
             Button::icon_only("Poster size", &icons::SLIDERS, "Poster size")
                 .on_press(|s: &mut Library| {
@@ -396,7 +425,7 @@ fn browser(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
         .pt(12.)
         .gap(10.)
         .child(header);
-    let body = if s.width < 760. {
+    let body = if width < 760. {
         body.child(tabs).child(filters.ml(-6.))
     } else {
         body.child(
@@ -408,9 +437,36 @@ fn browser(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
                 .child(filters),
         )
     };
-    body.child(grid(s, p))
+    body.child(grid(s, p, width))
 }
-fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
+struct Metadata {
+    subtitle: String,
+    format: String,
+    chapters: [String; CHAPTERS.len()],
+}
+fn metadata(id: usize) -> &'static Metadata {
+    static DATA: [std::sync::OnceLock<Metadata>; COUNT] =
+        [const { std::sync::OnceLock::new() }; COUNT];
+    DATA[id].get_or_init(|| {
+        let f = &FILMS[id];
+        Metadata {
+            subtitle: if id >= SERIES {
+                format!("{} · 6 episodes", f.year)
+            } else {
+                format!("{} · {} min", f.year, f.minutes)
+            },
+            format: format!(
+                "{} · {} · {} min · {}",
+                f.year,
+                GENRES[f.genre],
+                f.minutes,
+                if hdr(id) { "4K HDR · HEVC" } else { "1080p" }
+            ),
+            chapters: CHAPTERS.map(|(_, fraction)| stamp(duration(id) * fraction)),
+        }
+    })
+}
+fn inspector(s: &Library, p: Paint, id: usize, cx: &Cx<Library>, layer: &mut Vec<El>) -> El {
     let e = &s.editions[id];
     let f = &FILMS[id];
     let (director, cast) = CREDITS[id % 12];
@@ -450,6 +506,7 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
             }));
     }
     let mut detail = col()
+        .key("inspector-scroll")
         .w_full()
         .h_full()
         .min_w(0.)
@@ -490,16 +547,7 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
                 .size(w, w * 0.5625)
                 .clip_rounded(p.round(8.)),
         )
-        .child(caption(
-            p,
-            format!(
-                "{} · {} · {} min · {}",
-                f.year,
-                GENRES[f.genre],
-                f.minutes,
-                if hdr(id) { "4K HDR · HEVC" } else { "1080p" }
-            ),
-        ))
+        .child(caption(p, &metadata(id).format))
         .child(
             row()
                 .center_y()
@@ -604,22 +652,39 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
         }
     }
     detail = detail.child(p.section_label("Chapters"));
-    let mut chapters = col().w_full();
+    const CHAPTER_HEIGHT: f32 = 24.;
+    let mut chapters = col().w_full().key("chapters");
+    // The season list pushes chapters through the fold. Put any partial
+    // row's space above the first chapter, independent of scroll position.
+    if id >= SERIES {
+        let bounds = cx.layout("inspector-scroll").zip(cx.layout("chapters"));
+        if let Some((pane, list)) = bounds {
+            let available = pane[1] + pane[3] - list[1];
+            if available > 0. && available < CHAPTER_HEIGHT * CHAPTERS.len() as f32 {
+                chapters = chapters.pt(available % CHAPTER_HEIGHT);
+            }
+        }
+    }
     let current = CHAPTERS
         .iter()
         .rposition(|(_, v)| duration(id) * v <= e.position);
     for (i, (name, fraction)) in CHAPTERS.into_iter().enumerate() {
         let active = id == s.player.id && current == Some(i) && e.position < duration(id);
         let t = duration(id) * fraction;
+        let time = &metadata(id).chapters[i];
         chapters = chapters.child(
             row()
                 .key(name)
                 .role("button")
-                .label(format!("{name} {}", stamp(t)))
+                .label(format!("{name} {time}"))
                 .focusable(true)
                 .px(8.)
                 .radius(p.round(4.))
-                .fill(p.accent().alpha(if active { 0.10 } else { 0. }))
+                .fill(if active {
+                    color::mix_srgb(p.spec.bg_card, p.accent(), 0.08)
+                } else {
+                    p.accent().alpha(0.)
+                })
                 .children(active.then(|| {
                     el().key("current-chapter")
                         .absolute(0., 5.)
@@ -627,7 +692,7 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
                         .fill(p.accent())
                 }))
                 .w_full()
-                .h(24.)
+                .h(CHAPTER_HEIGHT)
                 .hover(p.k.c.hover)
                 .center_y()
                 .on_press(move |s: &mut Library| {
@@ -640,7 +705,7 @@ fn inspector(s: &Library, p: Paint, id: usize, layer: &mut Vec<El>) -> El {
                         .font(if active { p.strong() } else { p.row_title() })
                         .color(p.text()),
                 )
-                .child(caption(p, stamp(t)).color(if active { p.accent() } else { p.muted() })),
+                .child(caption(p, time).color(if active { p.text() } else { p.muted() })),
         )
     }
     detail.child(chapters)
@@ -822,67 +887,95 @@ pub fn window(s: &Library, cx: &mut Cx<Library>) -> El {
             .shortcut(&["T"])
             .on_press_tx(|s: &mut Library, tx| s.ws.toggle_dark(tx)),
         );
-    let primary = browser(s, p, &mut layer);
-    let panes = if let Some(id) = s.selected().filter(|_| s.detail.open) {
-        let info = inspector(s, p, id, &mut layer);
-        if width - s.ws.sidebar.width - s.detail.width < 440. && s.ws.sidebar.open {
-            info
-        } else {
-            SplitPane::new(
-                "library-split",
-                primary,
-                info,
-                &s.detail,
-                |s: &mut Library| &mut s.detail,
-            )
-            .build(p)
-        }
+    let selected = s.selected().filter(|_| s.detail.open);
+    let panes = if let Some(id) =
+        selected.filter(|_| width - s.ws.sidebar.width - s.detail.width < 440. && s.ws.sidebar.open)
+    {
+        inspector(s, p, id, cx, &mut layer)
     } else {
-        primary
+        // Keep the shelf mounted at one path. Use the split's outer measurement
+        // before building virtual rows, rather than mounting a stale six-column
+        // shelf and replacing it when the grid reports the new width.
+        let mut split = s.detail;
+        split.open = selected.is_some();
+        let grid_width = cx
+            .layout_with("library-split", |r| r[2])
+            .map_or(s.width, |w| {
+                let inset = if p.spec.bg_well.is_some() {
+                    2. * surface::WELL_INSET
+                } else {
+                    0.
+                };
+                let detail = if split.open && !p.layout.compact_nav {
+                    split.width
+                        + split_pane::Seam::of(p).width()
+                        + if p.spec.detail_sheet && !p.spec.tiled_panes {
+                            split_pane::GUTTER
+                        } else {
+                            0.
+                        }
+                } else {
+                    0.
+                };
+                (w - inset - detail).max(split_pane::PRIMARY_MIN) - 40.
+            });
+        let primary = browser(s, p, grid_width, &mut layer);
+        let info = selected.map_or_else(el, |id| inspector(s, p, id, cx, &mut layer));
+        SplitPane::new("library-split", primary, info, &split, |s: &mut Library| {
+            &mut s.detail
+        })
+        .build(p)
+    };
+    let panes = if p.reduced_motion {
+        panes.instant_changes()
+    } else {
+        panes
     };
     let dock = player::dock(s, p, width, &mut layer).modal_exempt(true);
-    let watched = s
-        .selected()
-        .is_some_and(|id| s.editions[id].position >= duration(id));
-    let [play, queue, seen, edit] = [
-        ("play", "Play", &PLAY),
-        ("Q", "Add to Queue", &icons::PLUS),
-        (
-            "watched",
-            if watched {
-                "Mark Unwatched"
-            } else {
-                "Mark Watched"
-            },
-            &icons::CHECK,
-        ),
-        ("edit", "Edit Metadata", &icons::PENCIL),
-    ]
-    .map(|(key, name, glyph)| {
-        ContextEntry::item(
-            ContextItem::new(name)
-                .shortcut(match key {
-                    "play" => "Enter",
-                    "watched" => "W",
-                    "edit" => "E",
-                    _ => "Q",
-                })
-                .key(key)
-                .icon(glyph)
-                .on_select_tx(move |s: &mut Library, tx| s.run(key, tx)),
-        )
-    });
-    let items = vec![play, queue, ContextEntry::Separator, seen, edit];
     preview(s, p, &mut layer);
-    let start = layer.len();
-    s.menu.mount(
-        p,
-        "actions",
-        items,
-        |s: &mut Library| &mut s.menu,
-        &mut layer,
-    );
-    float_surfaces(p, &mut layer[start..]);
+    if s.menu.is_open() {
+        let watched = s
+            .selected()
+            .is_some_and(|id| s.editions[id].position >= duration(id));
+        let [play, queue, seen, edit] = [
+            ("play", "Play", &PLAY),
+            ("Q", "Add to Queue", &icons::PLUS),
+            (
+                "watched",
+                if watched {
+                    "Mark Unwatched"
+                } else {
+                    "Mark Watched"
+                },
+                &icons::CHECK,
+            ),
+            ("edit", "Edit Metadata", &icons::PENCIL),
+        ]
+        .map(|(key, name, glyph)| {
+            ContextEntry::item(
+                ContextItem::new(name)
+                    .shortcut(match key {
+                        "play" => "Enter",
+                        "watched" => "W",
+                        "edit" => "E",
+                        _ => "Q",
+                    })
+                    .key(key)
+                    .icon(glyph)
+                    .on_select_tx(move |s: &mut Library, tx| s.run(key, tx)),
+            )
+        });
+        let items = vec![play, queue, ContextEntry::Separator, seen, edit];
+        let start = layer.len();
+        s.menu.mount(
+            p,
+            "actions",
+            items,
+            |s: &mut Library| &mut s.menu,
+            &mut layer,
+        );
+        float_surfaces(p, &mut layer[start..]);
+    }
     if s.look
         && let Some(id) = s.selected()
     {

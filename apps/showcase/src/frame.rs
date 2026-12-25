@@ -16,8 +16,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let p = s.paint(cx);
     let mut layer = Vec::new();
     let body = match s.view {
-        View::Mail(_) => views::mail::view(s, p),
-        View::Runs => views::runs::view(s, p),
+        View::Mail(_) => views::mail::view(s, p, cx),
+        View::Runs => views::runs::view(s, p, cx),
         View::Settings => views::settings::view(s, p, &mut layer),
     };
     let settings = s.view == View::Settings;
