@@ -1,0 +1,13 @@
+[package]
+name = "rune-ui-lab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rune = { workspace = true, default-features = true, features = ["tooling"] }
+rune-ui-showcase = { path = "../../apps/showcase" }
+
+[lints]
+workspace = true

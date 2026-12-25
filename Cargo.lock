@@ -781,6 +781,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-ui-lab"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-ui-showcase",
+]
+
+[[package]]
 name = "rune-ui-showcase"
 version = "0.1.0"
 dependencies = [
