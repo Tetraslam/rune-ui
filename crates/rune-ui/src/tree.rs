@@ -3,7 +3,7 @@
 use crate::{Density, Paint, icons};
 use crate::theme::{NavMark, Selection};
 use rune::{Color, El};
-use std::{cell::OnceCell, rc::Rc};
+use std::rc::Rc;
 pub use rune_kit::TreeItem;
 use rune_kit::{Tree, TreeStyle};
 pub use rune_kit::{TreeModel, TreeRow};
@@ -98,14 +98,16 @@ fn decorate(mut row: El, p: Paint, state: &TreeRow, ink: Color) -> El {
     }
 }
 
-type RowPaint = Rc<OnceCell<(Paint, Color)>>;
-pub struct TreeView<S, T = Node>(Tree<S, T>, RowPaint);
+type ModelRef<S, T> = Rc<dyn Fn(&S) -> &TreeModel<T>>;
+pub struct TreeView<S, T = Node>(Tree<S, T>, ModelRef<S, T>);
 impl<S: 'static> TreeView<S> {
     pub fn new(
         get: impl Fn(&S) -> &TreeModel<Node> + 'static,
         edit: impl Fn(&mut S) -> &mut TreeModel<Node> + 'static,
     ) -> Self {
-        Self::styled(Tree::new(get, edit, |n| &n.name).row(|n, r| {
+        let get = Rc::new(get);
+        let model = get.clone();
+        Self(Tree::new(move |s| model(s), edit, |n| &n.name).row(|n, r| {
             let item = TreeItem::new(&n.name).icon(if r.expanded.is_some() {
                 &icons::FOLDER
             } else {
@@ -116,25 +118,15 @@ impl<S: 'static> TreeView<S> {
             } else {
                 item
             }
-        }))
+        }), get)
     }
 }
 impl<S: 'static, T: 'static> TreeView<S, T> {
-    // Install before configure so an explicit native row_el always wins. Paint arrives
-    // once at build time, before the virtualizer requests its first visible row.
-    fn styled(tree: Tree<S, T>) -> Self {
-        let paint = RowPaint::default();
-        let style = paint.clone();
-        Self(tree.row_el(move |_, _, r, row| match style.get() {
-            Some(&(p, ink)) => decorate(row, p, r, ink),
-            None => row,
-        }), paint)
-    }
     pub fn from_model(
         lens: crate::Lens<S, TreeModel<T>>,
         label: impl Fn(&T) -> &str + 'static,
     ) -> Self {
-        Self::styled(Tree::new(lens.get, lens.get_mut, label))
+        Self(Tree::new(lens.get, lens.get_mut, label), Rc::new(lens.get))
     }
     /// Native items accept arbitrary icons and trailing controls, including themed Badge elements.
     pub fn row(mut self, f: impl Fn(&T, &TreeRow) -> TreeItem + 'static) -> Self {
@@ -161,15 +153,56 @@ impl<S: 'static, T: 'static> TreeView<S, T> {
             Density::Standard => 31.,
             Density::Roomy => 39.,
         };
-        self.1.get_or_init(|| (p, ink));
-        let tree = self.0.style(style).build(s, p.k).h_full();
+        let height = style.row_height;
+        let mut tree = self.0.style(style).build(s, p.k).h_full();
+        // The pinned kit has one replace-only row_el slot. Compose outside it,
+        // preserving native keys, versions, handlers and lazy materialization.
+        if let Some(rows) = row_source(&mut tree)
+            && let Some(source) = rows.cold.rare_get().and_then(|r| r.virtual_rows.clone())
+        {
+            let keys = self.1.clone();
+            let model = self.1;
+            *rows = std::mem::replace(rows, rune::el()).virtual_rows_erased(
+                source.count, height,
+                move |state, i| keys(state.downcast::<S>()).visible_id(i).unwrap_or_default().into(),
+                move |state, i| {
+                    let row = source.build_row_unrecorded(state.into_inner(), i);
+                    match model(state.downcast::<S>()).row(i) {
+                        Some((_, r)) => decorate(row, p, &r, ink),
+                        None => row,
+                    }
+                },
+            );
+        }
         crate::surface::well(tree, p)
     }
+}
+
+fn row_source(el: &mut El) -> Option<&mut El> {
+    if el.key_ref() == Some("rows") { return Some(el); }
+    el.children.iter_mut().find_map(row_source)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use rune::{Key, KeyEvent, Tx};
+
+    #[test]
+    fn custom_native_rows_keep_classic_disclosures() {
+        let mut model = TreeModel::new();
+        assert!(model.insert_branch(None, "src", Node::new("src")));
+        assert!(model.insert(Some("src"), "lib", Node::new("lib.rs")));
+        model.select("src");
+        let mut rt = rune::Runtime::new(model, |s, _| {
+            let p = Paint::themed(crate::DirectionTheme::RetroWin95, false, Density::Standard, 1.);
+            TreeView::new(|s: &TreeModel<Node>| s, |s| s)
+                .configure(|tree| tree.row_el(|_, _, _, base| base.child(rune::text("+12").key("stat"))))
+                .build(p, s)
+        }, (320., 160.), rune::Env::new(false, 1.));
+        rt.frame(0.);
+        assert!(rt.presented("stat").is_some());
+        assert_eq!(rt.presented("glyph").unwrap().0[2], 9.);
+    }
 
     #[test]
     fn classic_well_gives_virtual_rows_the_bounded_column() {

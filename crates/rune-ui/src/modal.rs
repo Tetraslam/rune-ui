@@ -180,8 +180,8 @@ impl ModalPanel {
         self
     }
 
-    /// Body content: cards, sections, columns. It sits on the card edge and scrolls cleanly on
-    /// short windows.
+    /// Paragraphs and alert content follow the description rail. Cards and sections
+    /// keep their own internal padding and start at the card edge.
     pub fn body(mut self, content: El) -> Self {
         self.body.push(content);
         self
@@ -232,7 +232,14 @@ impl ModalPanel {
                 .scroll(ScrollSpec { stick_bottom: false })
                 .scroll_fade(ScrollFade::strength(BODY_FADE).linear())
                 .gap(MODAL.gap)
-                .children(self.body)
+                .children(self.body.into_iter().map(|item| {
+                    if self.role == "alertdialog" || item.text.is_some() {
+                        let lead = if self.emblem.is_some() { EMBLEM + EMBLEM_GAP } else { 0. };
+                        col().pl(m.row_px + lead).pr(m.row_px).child(item)
+                    } else {
+                        item
+                    }
+                }))
         });
         // Header and body share one column on the card edge; it gives way first on a short
         // window, so the body scrolls while the footer band stays whole.
@@ -656,6 +663,21 @@ mod tests {
     use crate::theme::{Density, PANEL_RADIUS};
 
     const DT: f64 = 1.0 / 60.0;
+
+    #[test]
+    fn alert_paragraphs_share_the_description_rail() {
+        for theme in [crate::DirectionTheme::RetroWin95, crate::DirectionTheme::BraunFunctionalism] {
+            let mut rt = Runtime::new(theme, |theme, _| {
+                let p = Paint::themed(*theme, false, Density::Standard, 1.);
+                col().child(ModalPanel::alert("merge", "Merge?", ModalWidth::Medium)
+                    .description("Squash commits.")
+                    .body(text("Checks passed.").key("detail").wrap())
+                    .build(p))
+            }, (600., 400.), Env::new(false, 1.));
+            rt.frame(0.);
+            assert_eq!(rt.presented("merge-description").unwrap().0[0], rt.presented("detail").unwrap().0[0]);
+        }
+    }
     const MESSAGE: &str = "A workspace needs a name.";
 
     #[test]

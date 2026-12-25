@@ -254,34 +254,23 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
         return if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el };
     }
     if solid && p.theme == crate::DirectionTheme::BraunFunctionalism {
-        let shadow = Color::BLACK.alpha(0.55);
+        let shadow = Shadow { y: 1.5, blur: 2., color: Color::BLACK.alpha(if p.dark() { 0.38 } else { 0.16 }), ..Shadow::default() };
         el = el.box_shadow(Shadow { y: 1.0, inset: true, color: Color::WHITE.alpha(0.32), ..Shadow::default() });
         if live {
-            let edge = radius * 0.38;
-            let foot = rune::el().key("key-foot").pin(Some(edge), None, Some(edge), Some(-2.))
-                .h(2.).radius(0.75).fill(shadow).group_press().press_fill(Color::TRANSPARENT)
-                .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT).a11y_hidden();
+            let foot = rune::el().key("contact").absolute(0., 0.).w_full().h_full()
+                .radius(p.round(radius)).box_shadow(shadow).group_press_scale(0.001)
+                .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT).inert().a11y_hidden();
             el = el.press_group().child(foot);
             if !p.reduced_motion {
                 el = el.press_offset(0., 2.);
             }
         } else {
-            el = el.box_shadow(Shadow { y: 2., color: shadow, ..Shadow::default() });
+            el = el.box_shadow(shadow);
         }
     }
     if p.theme == crate::DirectionTheme::UkiyoeWoodblock && solid && live && !p.reduced_motion {
         el = el.press_offset(0.75, 0.75);
     }
-    if p.theme == crate::DirectionTheme::HardwareSpecimen && tone == ButtonTone::Primary {
-        for (key, pin, sides) in [
-            ("datum-tl", [Some(0.), Some(0.), None, None], [1., 0., 0., 1.]),
-            ("datum-br", [None, None, Some(0.), Some(0.)], [0., 1., 1., 0.]),
-        ] {
-            let [l, t, r, b] = pin;
-            el = el.child(rune::el().key(key).pin(l,t,r,b).size(3.,3.).border_sides(sides, m.ink).inert().a11y_hidden());
-        }
-    }
-
     if bevelled {
         el = crate::surface::bevel(el, p, true);
         if live {
@@ -537,7 +526,10 @@ impl Button {
             if raw { m.lit = Some(p.spec.bg_panel); }
         }
         let size = self.size;
-        let font = if self.tone == ButtonTone::GhostMuted { p.row_title() } else { p.strong() };
+        let latched = self.active == Some(true) && p.theme == crate::DirectionTheme::RetroWin95;
+        let font = if latched {
+            rune::TextStyle { weight: 700., ..p.strong() }
+        } else if self.tone == ButtonTone::GhostMuted { p.row_title() } else { p.strong() };
         let square = self.icon_only && self.caps.is_empty();
         let side = if size == ButtonSize::Small { 28. } else { 30. };
         let height = if square { side } else { size.height(p) };
@@ -599,16 +591,32 @@ impl Button {
         }
 
         if !self.caps.is_empty() {
-            el = el.child(crate::surface::mini_caps(p, "shortcut", &self.caps, 18.).a11y_hidden());
+            let caps = if tone == ButtonTone::Primary || m.ink != p.text() {
+                face_caps(p, &self.caps, m.ink)
+            } else {
+                crate::surface::mini_caps(p, "shortcut", &self.caps, 18.)
+            };
+            el = el.child(brighten(caps.a11y_hidden()));
         }
         // The caller may enlarge a transport key after building it. Clamp the
         // gel mask to the final box, not the nominal 30pt icon target.
         let radius = if self.circle && p.spec.surface_style == SurfaceStyle::AquaGloss {
             crate::surface::AQUA_CIRCLE
         } else if self.circle { height / 2. } else { size.radius(p) };
-        let mut el = dress(el, p, tone, radius, live);
+        let mut el = if latched {
+            thread_local! {
+                static CHECKS: rune::Pixels = rune::Pixels::from_rgba(2, 2, vec![
+                    255,255,255,255, 0,0,0,0, 0,0,0,0, 255,255,255,255,
+                ]);
+            }
+            let face = CHECKS.with(|tile| el.fill(p.spec.bg_panel).pixels_tile(tile, [2., 2.])
+                .pixels_tint(p.spec.bevel_light.alpha(0.6)).image_filter(rune::ImageFilter::Nearest));
+            crate::surface::bevel(face, p, false)
+        } else {
+            dress(el, p, tone, radius, live)
+        };
         if self.circle { el = el.radius(radius); }
-        if self.active == Some(true) && p.spec.surface_style == SurfaceStyle::BevelClassic {
+        if !latched && self.active == Some(true) && p.spec.surface_style == SurfaceStyle::BevelClassic {
             el = crate::surface::bevel(el, p, false);
         }
         if self.disabled {
@@ -626,9 +634,40 @@ impl Button {
     }
 }
 
+fn face_caps(p: Paint, keys: &[String], ink: Color) -> El {
+    let font = rune::TextStyle {
+        family: p.spec.type_voice.mono_family, size: 10.5, line_height: 12.,
+        weight: 500., italic: false, tracking: 0., ..p.k.ty.small_medium
+    };
+    let chord = row().key("shortcut").center_y().gap(2.);
+    if crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
+        return chord.child(text(crate::surface::written_chord(p, keys)).font(font).color(ink).nowrap());
+    }
+    chord.children(keys.iter().enumerate().map(|(i, key)| {
+        let legend = if key.chars().count() == 1 { key.to_uppercase() } else { key.clone() };
+        let cap = row().key(format!("cap-{i}")).min_w(18.).h(18.).px(4.).center()
+            .border(p.hair, ink.alpha(0.32)).fill(ink.alpha(0.10));
+        let cap = if p.spec.surface_style == SurfaceStyle::AquaGloss {
+            cap.radius(4.).gradient(ink.alpha(0.16), ink.alpha(0.04))
+        } else { p.corner(cap, p.m.radii.sm.min(4.)) };
+        cap.child(text(legend).font(font).color(ink).nowrap())
+    }))
+}
+
 #[cfg(test)]
 #[path = "button_tests.rs"]
 mod tests;
+
+#[test]
+fn braun_primary_shortcut_reads_on_its_own_face() {
+    let p = Paint::themed(crate::DirectionTheme::BraunFunctionalism, true, crate::Density::Standard, 1.);
+    let button = Button::new("Apply").tone(ButtonTone::Primary).shortcut_caps(&["Enter"]).build(p);
+    let caps = button.children.iter().find(|c| c.key_ref() == Some("shortcut")).unwrap();
+    let ink = caps.children[0].children[0].text.as_ref().unwrap().color;
+    let m = ButtonTone::Primary.material(p);
+    assert_eq!(ink, m.ink);
+    assert!(crate::color::wcag(ink, rune_kit::over(ink.alpha(0.10), m.fill)) >= 7.);
+}
 
 #[test]
 fn tools_keep_their_name_and_speak_the_key_legends() {

@@ -41,7 +41,7 @@ const HEAD_H: f32 = 52.0;
 const FOOT_H: f32 = 38.0;
 /// A group's quiet label, its words in its lower part.
 const HEADING_H: f32 = 28.0;
-/// Rows scroll past this, which lands mid-row in a long list so the cut reads as more below.
+/// Budget for complete commands, including intervening group labels.
 const ROWS_MAX_H: f32 = 410.0;
 /// A long list fades over this much at an edge while rows hide past it: under the search line
 /// once scrolled, at the foot while more wait below.
@@ -189,11 +189,17 @@ impl<S: 'static> CommandPalette<S> {
             .collect();
         let mut section = None;
         let mut headings = 0usize;
+        let mut viewport = 0.;
         for (at, hit) in hits.iter().enumerate() {
             if show_headings && !hit.section.is_empty() && section != Some(hit.section.as_str()) {
                 section = Some(hit.section.as_str());
                 headings += 1;
                 rows = rows.child(heading(p, &hit.section, self.sticky_headings));
+            }
+            // Stop in the gap after a command, never after an orphan heading.
+            let bottom = list_height(at + 1, headings) - PAD;
+            if bottom <= ROWS_MAX_H {
+                viewport = bottom;
             }
             rows = rows.child(self.row(p, active_items, at, hit, selected == Some(at), icons.contains(hit.section.as_str())));
         }
@@ -205,7 +211,8 @@ impl<S: 'static> CommandPalette<S> {
         // fade under the search line once scrolled, and at the foot while more wait below.
         let fades = list_height(hits.len(), headings) > ROWS_MAX_H;
         let mut scroll =
-            col().key("palette-scroll").w_full().max_h(ROWS_MAX_H).scroll(ScrollSpec { stick_bottom: false }).child(rows);
+            col().key("palette-scroll").w_full().max_h(if fades { viewport } else { ROWS_MAX_H })
+                .scroll(ScrollSpec { stick_bottom: false }).child(rows);
         if fades {
             // A row the keyboard brings into view stops clear of the fade.
             scroll = scroll.scroll_fade(ScrollFade::strength(FADE).linear()).scroll_margin(FADE);
@@ -241,7 +248,7 @@ impl<S: 'static> CommandPalette<S> {
     }
 
     /// The search line: glyph on the icon column, any steps as chips, the query on the title
-    /// rail, and `esc` on the keycaps' right edge.
+    /// rail, and `Esc` on the keycaps' right edge.
     fn head(&self, p: Paint, active_row: Option<String>) -> El {
         let k = p.k;
         let c = &k.c;
@@ -333,7 +340,7 @@ impl<S: 'static> CommandPalette<S> {
                 .child(icon(k.glyph.caret_right, 12.0).color(c.icon_faint).a11y_hidden());
             head = head.child(k.interactive(chip));
         }
-        head.child(search).child(surface::mini_caps(p, "esc-hint", &["esc"], CAP_H))
+        head.child(search).child(surface::mini_caps(p, "esc-hint", &["Esc"], CAP_H))
     }
 
     fn row(&self, p: Paint, active_items: &[PaletteItem], at: usize, hit: &Hit, on: bool, has_icons: bool) -> El {
@@ -510,6 +517,27 @@ impl<S: 'static> CommandPalette<S> {
 pub fn list_height(rows: usize, headings: usize) -> f32 {
     let items = rows + headings;
     2.0 * PAD + rows as f32 * ROW_H + headings as f32 * HEADING_H + items.saturating_sub(1) as f32
+}
+
+#[test]
+fn overflow_ends_at_a_command_even_with_interleaved_headings() {
+    for group_size in [1, 3, 6, 24] {
+        let mut state = PaletteState::default();
+        state.open();
+        let mut rt = rune::Runtime::new((state, group_size), |s, _| {
+            let items = (0..24).map(|i| PaletteItem::new(
+                i.to_string(), format!("Command {i}"), format!("Group {}", i / s.1),
+            )).collect();
+            let p = Paint::new(false, crate::Density::Standard, 1.);
+            let palette = CommandPalette::new(&s.0, items, |s: &mut (PaletteState, i32)| &mut s.0, |_, _, _| {});
+            col().child(palette.build(p))
+        }, (800., 720.), rune::Env::new(false, 1.));
+        rt.frame(0.);
+        let [_, top, _, height] = rt.presented("palette-scroll").unwrap().0;
+        assert!(height <= ROWS_MAX_H);
+        assert!(rt.elements().iter().any(|e| e.role == "option"
+            && (e.rect[1] + e.rect[3] - top - height).abs() < 0.5));
+    }
 }
 
 #[cfg(test)]

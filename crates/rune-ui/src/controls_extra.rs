@@ -305,7 +305,8 @@ impl ScrubNumber {
                 change(s, old, tx);
                 true
             })
-            .gap(5.)
+            .hover_group()
+            .gap(2.5)
             .child(
                 rune::canvas(
                     rune::Shape::new()
@@ -314,8 +315,10 @@ impl ScrubNumber {
                         .view_box(10., 8.),
                 )
                 .size(10., 8.)
+                .group_opacity(0.55, 1.)
                 .a11y_hidden(),
             )
+            .child(el().grow(1.))
             .child(
                 text(display)
                     .font(font)

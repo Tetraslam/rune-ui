@@ -342,14 +342,18 @@ impl Segmented {
 
     pub fn build(self, p: Paint) -> El {
         let c = &p.k.c;
-        let height = p.m.row_h_compact;
-        let inner_h = height - 2.0 * INSET;
+        let inset_y = match p.theme {
+            crate::DirectionTheme::SwissTypographic | crate::DirectionTheme::HardwareSpecimen => 0.,
+            _ => INSET,
+        };
+        let height = p.m.row_h_compact.max(26. + 2. * inset_y);
+        let inner_h = height - 2.0 * inset_y;
         let inner_r = (p.m.radii.md - INSET).max(0.0);
         let pad = self.padding_x(p);
         let on: Rc<[bool]> = (0..self.labels.len()).map(|i| self.on(i)).collect();
         let knocked = crate::ornament::selection_is_solid(p) && p.spec.surface_style != crate::theme::SurfaceStyle::BevelClassic;
 
-        let mut groove = row().key(self.key.clone()).h(height).padding(INSET).grid_columns(&self.tracks(p));
+        let mut groove = row().key(self.key.clone()).h(height).px(INSET).py(inset_y).grid_columns(&self.tracks(p));
         groove = match self.width {
             Width::Points(w) => groove.w(w),
             Width::Fill => groove.w_full(),
@@ -585,7 +589,7 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
             el().pin(Some(2.0), Some(4.0), Some(2.0), Some(4.0)).radius(3.0).fill(s.select_fill).rotate(crate::ornament::TILT),
         ),
         (_, _) if look == SegLook::Ruled => {
-            base.child(el().pin(Some(6.0), None, Some(6.0), Some(1.0)).h(s.border_width.max(2.0)).fill(s.ink))
+            base.child(el().key("underline").pin(Some(6.0), None, Some(6.0), Some(0.0)).h(s.border_width.max(2.0)).fill(s.ink))
         }
         (_, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep) => {
             let d = 1.5 * s.lift;
@@ -608,6 +612,23 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
         pill.motion(Spring::NONE)
     } else {
         pill.motion(motion::LEAD).lead(motion::LEAD, motion::TRAIL)
+    }
+}
+
+#[test]
+fn compact_rules_meet_the_rail_without_shrinking_targets() {
+    for theme in [crate::DirectionTheme::SwissTypographic, crate::DirectionTheme::HardwareSpecimen] {
+        let mut rt = rune::Runtime::new(theme, |theme, _| {
+            let p = Paint::themed(*theme, false, crate::Density::Compact, 1.);
+            rune::col().child(Segmented::new("view", &["ISO", "TOP"], Some(0)).build(p))
+        }, (300., 100.), rune::Env::new(false, 1.));
+        rt.frame(0.);
+        assert!(rt.presented("view-0").unwrap().0[3] >= 26.);
+        let bottom = |key| {
+            let rect = rt.presented(key).unwrap().0;
+            rect[1] + rect[3]
+        };
+        assert_eq!(bottom("view"), bottom("underline"));
     }
 }
 

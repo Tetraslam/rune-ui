@@ -127,25 +127,25 @@ impl<S: 'static> QuickLook<S> {
                 .on_press_tx(dismiss)
                 .build(p),
         );
-        let panel = col()
+        // A fixed drawing supplies its own extent. Percentage-sized media
+        // (including aspect-fit previews) still needs a bounded viewport.
+        let size = media.style.size();
+        let mut panel = col().w_full().max_h(900.).shrink().min_h(0.);
+        let mut stage = col().w_full().min_h(0.).shrink().clip_soft(0.).center();
+        if size.height.into_raw().is_length() {
+            let width = size.width.into_raw().resolve_to_option(None).unwrap_or(1200.);
+            panel = panel.max_w((width + 48.).clamp(420., 1200.));
+            stage = stage.padding(24.);
+        } else {
+            panel = panel.max_w(1200.).h_full();
+            stage = stage.grow(1.);
+        }
+        let panel = panel
             .key(format!("{key}-panel"))
             .role("dialog")
             .label(caption)
             .focusable(true)
-            .w_full()
-            .h_full()
-            .max_w(1200.)
-            .max_h(900.)
-            .child(
-                col()
-                    .grow(1.)
-                    .w_full()
-                    .min_h(0.)
-                    .shrink()
-                    .clip_soft(0.)
-                    .center()
-                    .child(media),
-            )
+            .child(stage.child(media))
             .child(bar)
             .on_key_preview(move |s: &mut S, e, tx| {
                 if matches!(&e.key,Key::Text(t) if t==" ") {
@@ -176,6 +176,23 @@ impl<S: 'static> QuickLook<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixed_sheet_has_balanced_margins() {
+        let mut rt = rune::Runtime::new((), |_, _| {
+            let p = Paint::new(false, crate::Density::Standard, 1.).with_reduced_motion(true);
+            let mut layers = vec![];
+            QuickLook::new("look", rune::el().key("sheet").size(960., 580.), "Drawing", |_: &mut ()| {})
+                .mount(p, &mut layers);
+            col().w_full().h_full().children(layers)
+        }, (1280., 960.), rune::Env::new(false, 1.));
+        rt.frame(0.);
+        let [x, y, w, h] = rt.presented("look-panel").unwrap().0;
+        let sheet = rt.presented("sheet").unwrap().0;
+        assert_eq!(sheet, [x + 24., y + 24., 960., 580.]);
+        assert_eq!(w, 1008.);
+        assert!((670. ..710.).contains(&h), "{h}");
+    }
+
     #[test]
     fn navigation_and_return() {
         type Model = (bool, usize);
