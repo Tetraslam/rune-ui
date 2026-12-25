@@ -213,15 +213,19 @@ pub(crate) fn island(p: Paint, key: &str) -> El {
     let style = ShellStyle::FloatingSidebar;
     let ground = style.ground(p);
     let r = if p.m.radii.xl == 0.0 { 0.0 } else { p.m.radii.xl.min(ISLAND_RADIUS) };
-    let mut shape = p
-        .corner(col().key(key.to_owned()).fill(style.sidebar_ground(p)), r)
-        .border(p.spec.border_width.max(RIM), style.seam(p));
+    let glass = matches!(p.theme, crate::DirectionTheme::Lens | crate::DirectionTheme::FrutigerAero);
+    let fill = style.sidebar_ground(p);
+    let fill = if glass { fill.alpha(if p.dark() { 0.82 } else { 0.74 }) } else { fill };
+    let mut shape = surface::apply_fill(col().key(key.to_owned()), p, surface::SurfaceLevel::Panel, r, fill);
+    if glass { shape = shape.backdrop_blur(18.); }
     let drops = if p.dark() { ISLAND_DROPS[0] } else { ISLAND_DROPS[1] };
     for (y, blur, alpha) in drops {
         let color = rune::theme::for_blend(p.spec.shadow_color.alpha(alpha), ground);
         shape = shape.box_shadow(Shadow { y, blur, color, ..Shadow::default() });
     }
-    shape
+    let m = p.spec.material;
+    let print = if p.theme == crate::DirectionTheme::Painterly { m.ground.scaled(0.7) } else { m.sidebar };
+    crate::material::printed(shape, print, p.hair, r)
 }
 
 /// The island's shape, filling its sidebar slot less its inset at the top, left and bottom.

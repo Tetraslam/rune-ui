@@ -124,7 +124,7 @@ fn dotted(mut shape: Shape, a: [f32; 2], b: [f32; 2], gap: f32, size: f32, color
 
 /// A word-sized line of `values` across `width` by `height` points, scaled between `lo` and
 /// `hi`. `total` is how many points a complete series has: a series still arriving stops
-/// short, and ends on a dot.
+/// short, and ends on a dot. Pass equal bounds for a fitted range with 10% headroom.
 pub fn sparkline(p: Paint, values: &[f32], total: usize, range: (f32, f32), size: (f32, f32), color: Color) -> El {
     sparkline_about(p, values, total, range, size, color, None)
 }
@@ -140,6 +140,12 @@ pub fn sparkline_about(
     color: Color,
     datum: Option<f32>,
 ) -> El {
+    let (lo, hi) = if hi > lo { (lo, hi) } else {
+        let (min, max) = values.iter().copied().chain(datum).filter(|v| v.is_finite())
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+        let pad = if max > min { (max - min) * 0.1 } else { (min.abs() * 0.05).max(0.5) };
+        if min.is_finite() { (min - pad, max + pad) } else { (0., 1.) }
+    };
     let sw = stroke_width(p).min(1.5);
     let points = scale(values, lo, hi, total, width, height, sw + 1.0);
     let mut shape = Shape::new();
@@ -151,10 +157,24 @@ pub fn sparkline_about(
     // equals the baseline would seem to wander from it.
     let style = match style_of(p) {
         // Keep the word-sized trace free of witness marks.
-        ChartStyle::Rough | ChartStyle::Cells => ChartStyle::Line,
+        ChartStyle::Rough => ChartStyle::Line,
         other => other,
     };
-    shape = draw_series(shape, style, &points, sw, color, true);
+    if p.theme == crate::DirectionTheme::RawText {
+        // Bucket by glyph cell rather than sample, keeping missing intervals blank.
+        let slots = total.max(1);
+        let stride = slots.div_ceil((width / 4.).floor().max(1.) as usize);
+        let cell = width / slots.div_ceil(stride) as f32;
+        for (i, chunk) in points.chunks(stride).enumerate() {
+            let top = chunk.iter().map(|pt| pt[1]).fold(f32::INFINITY, f32::min);
+            if top.is_finite() {
+                let y = (top / height * 8.).round().min(7.) * height / 8.;
+                shape = shape.rect([i as f32 * cell, y, (cell - p.hair).max(p.hair), height - y], color);
+            }
+        }
+    } else {
+        shape = draw_series(shape, style, &points, sw, color, false);
+    }
     if let (true, Some(&[x, y])) = (values.len() < total, points.last().filter(|p| p[1].is_finite())) {
         shape = shape.rounded_rect([x - 2.0, y - 2.0, 4.0, 4.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.0 }, color);
     }
@@ -175,6 +195,15 @@ pub struct Series {
 impl Series {
     pub fn new(label: impl Into<String>, values: Vec<f32>, color: Color) -> Self {
         Self { label: label.into(), values, color, lead: false }
+    }
+
+    fn end_label(&self, style: ChartStyle) -> String {
+        if style == ChartStyle::RangeFrame && !self.label.contains(char::is_numeric)
+            && let Some(last) = self.values.iter().rev().find(|v| v.is_finite())
+        {
+            return format!("{}  {}", self.label, tick_label(*last));
+        }
+        self.label.clone()
     }
 
     pub fn lead(mut self) -> Self {
@@ -207,10 +236,18 @@ fn sample_index(x: f32, width: f32, count: usize) -> Option<usize> {
     Some(((x / width).clamp(0.0, 1.0) * (count - 1) as f32).round() as usize)
 }
 
-/// Shortest round-tripping decimal, switching to exponents for extreme ranges.
+/// Avoid floating point noise without rounding tiny measurements to zero.
 fn tick_label(tick: f32) -> String {
-    if tick == 0.0 { return "0".into(); }
-    if !(0.0001..1e7).contains(&tick.abs()) { format!("{tick:e}") } else { tick.to_string() }
+    if tick == 0. { return "0".into(); }
+    if !(0.01..1e7).contains(&tick.abs()) {
+        let sci = format!("{tick:.2e}");
+        if let Some((base, exp)) = sci.split_once('e') {
+            return format!("{}e{exp}", base.trim_end_matches('0').trim_end_matches('.'));
+        }
+        return sci;
+    }
+    let places = if tick.abs() >= 10. { 1 } else { 2 };
+    format!("{tick:.places$}").trim_end_matches('0').trim_end_matches('.').into()
 }
 const MARGIN_R: f32 = 48.0;
 
@@ -313,10 +350,7 @@ impl LineChart {
         let figure = p.tabular(p.meta());
         let labels: Vec<_> = self.y_ticks.iter().copied().map(tick_label).collect();
         let measure = |s: &str| crate::fonts::measure_cached(figure, s).ceil();
-        let end_label = |s: &Series| match (style, s.values.iter().rev().find(|v| v.is_finite())) {
-            (ChartStyle::RangeFrame, Some(last)) => format!("{}  {}", s.label, tick_label(*last)),
-            _ => s.label.clone(),
-        };
+        let end_label = |s: &Series| s.end_label(style);
         let margin_r = self.series.iter().map(|s| measure(&end_label(s)) + 14.0).fold(MARGIN_R, f32::max);
         let margin_l = labels.iter().map(|s| measure(s) + 8.0).fold(26.0, f32::max);
         let plot_w = (self.width - margin_l - margin_r).max(40.0);
@@ -387,7 +421,8 @@ impl LineChart {
             let x = (a.0.max(b.0) - 6.0).max(4.0);
             shape = shape.stroke(vec![[x, a.1], [x, b.1]], hair, p.spec.accent);
             for y in [a.1, b.1] {
-                shape = shape.stroke(vec![[x - 3.0, y], [x + 3.0, y]], hair, p.spec.accent);
+                shape = shape.stroke(vec![[x - 5., y], [x + 5., y]], hair, p.spec.accent)
+                    .stroke(vec![[x - 3., y + 3.], [x + 3., y - 3.]], 1.25, p.spec.accent);
             }
         }
         let sample = self.inspected.filter(|&i| i < self.total);
@@ -472,7 +507,18 @@ mod tests {
     }
 
     #[test]
+    fn numeric_guides_are_already_complete() {
+        for (label, value) in [("100 ms", 100.), ("5 k/s", 5.)] {
+            let guide = Series::new(label, vec![value; 2], Color::BLACK);
+            assert_eq!(guide.end_label(ChartStyle::RangeFrame), label);
+        }
+        let line = Series::new("ms", vec![37.76379, f32::NAN], Color::BLACK);
+        assert_eq!(line.end_label(ChartStyle::RangeFrame), "ms  37.8");
+    }
+
+    #[test]
     fn fractional_and_wide_ticks() {
+        assert_eq!([103.574585, 37.76379].map(tick_label), ["103.6", "37.8"]);
         assert_eq!([0., 0.25, 0.5, 1., -12345.5, 1e-8].map(tick_label), ["0", "0.25", "0.5", "1", "-12345.5", "1e-8"]);
     }
     use crate::theme::{Density, DirectionTheme};

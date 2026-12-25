@@ -2,7 +2,6 @@
 
 use rune::{Color, El, Icon, Shadow, Tx, TxHandler, el, icon, row, text};
 
-use crate::color::mix_srgb;
 use crate::ornament;
 use crate::surface;
 use crate::theme::{Paint, SurfaceStyle, TabStyle};
@@ -92,7 +91,8 @@ impl TabBar {
                 .count
                 .filter(|&n| n > 0)
                 .map_or(0., |n| 5. + crate::fonts::measure_cached(p.tabular(p.tag()), &n.to_string()).ceil());
-            measure(p.strong()).max(measure(p.row_title())) + count + 2. * tab_px(style) + if item.icon.is_some() { 18. } else { 0. }
+            let icon = if item.icon.is_some() { 18. } else { 0. };
+            (measure(p.strong()).max(measure(p.row_title())) + count + 2. * tab_px(style) + icon).max(24.)
         };
         // A strip wider than its room scrolls sideways under the wheel, fading at the edge it
         // runs past, instead of pushing its neighbours out of the toolbar. The padding leaves
@@ -124,7 +124,7 @@ impl TabBar {
                 (true, TabStyle::Invert | TabStyle::Slab) => (spec.primary_ink, spec.primary_ink),
                 (true, TabStyle::Boxed) if spec.surface_style == SurfaceStyle::HardOffset => (spec.primary_ink, spec.primary_ink),
                 (true, TabStyle::Boxed) => (spec.select_ink, spec.select_muted),
-                (true, TabStyle::Gloss) => (spec.select_ink, spec.select_ink),
+                (true, TabStyle::Gloss) => (Color::WHITE, Color::WHITE),
                 (true, _) => (p.text(), p.muted()),
             };
             let px = tab_px(style);
@@ -176,14 +176,6 @@ impl TabBar {
                     color: spec.shadow_color,
                     ..Shadow::default()
                 }),
-                (true, TabStyle::Gloss) => {
-                    let fill = spec.select_fill;
-                    p.corner(plate, h / 2.0)
-                        .fill(fill)
-                        .gradient(mix_srgb(fill, Color::WHITE, 0.08), mix_srgb(fill, Color::BLACK, 0.06))
-                        .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
-                        .box_shadow(Shadow { y: 1.0, blur: 2.0, color: spec.shadow_color.alpha(0.25), ..Shadow::default() })
-                }
                 (true, TabStyle::Boxed) => {
                     let hard = spec.surface_style == SurfaceStyle::HardOffset;
                     let boxed = p
@@ -198,7 +190,25 @@ impl TabBar {
                 }
                 _ => plate,
             };
-            if on && fixed {
+            // Keep multi-layer plates mounted. Knockout text and the entire stack
+            // switch together, with no one-frame remount of a child reflection.
+            let layered = style == TabStyle::Gloss || (style == TabStyle::Invert && p.theme == crate::DirectionTheme::UkiyoeWoodblock);
+            if layered {
+                let plate = el().key("tab-face").absolute(0., 0.).w_full().h_full().inert().a11y_hidden();
+                let plate = if style == TabStyle::Gloss {
+                    surface::aqua_gel(plate, p, h / 2.)
+                } else {
+                    plate.fill(spec.primary_fill).border(1.5, spec.border_strong)
+                        .child(el().key("cartouche").pin(Some(2.5), Some(2.5), Some(2.5), Some(2.5))
+                            .border(p.hair, spec.primary_ink).inert().a11y_hidden())
+                };
+                if on {
+                    // The label's own ground must also carry the knockout contrast.
+                    tab = if style == TabStyle::Gloss { tab.radius(h / 2.).fill(surface::sapphire(p)) }
+                        else { tab.fill(spec.primary_fill) };
+                }
+                tab = tab.child(plate.layer_opacity(f32::from(on)).instant_changes());
+            } else if on && fixed {
                 tab = dress(tab);
             } else if on && !matches!(style, TabStyle::Plain | TabStyle::Bracket) {
                 let plate = el().key("tab-underlay").absolute(left, STRIP_PAD).size(width, h);
@@ -259,6 +269,19 @@ pub fn cycle_tab<'a>(ids: &[&'a str], active: &str, step: isize) -> &'a str {
 mod tests {
     use super::*;
     use crate::theme::{Density, DirectionTheme, Paint};
+
+    #[test]
+    fn short_tabs_still_have_a_full_hit_target() {
+        for theme in [DirectionTheme::SwissTypographic, DirectionTheme::TufteDataInk] {
+            let p = Paint::themed(theme, false, Density::Compact, 1.25);
+            let mut rt = rune::Runtime::new(p, |p, _| {
+                TabBar::new("tabs", vec![TabItem::new("all", "All")], "all").build(*p)
+            }, (160., 40.), rune::Env::new(false, 1.25));
+            rt.frame(0.);
+            let [_, _, w, h] = rt.presented("tab-all").unwrap().0;
+            assert!(w >= 24. && h >= 24., "{theme:?}: {w}×{h}");
+        }
+    }
 
     #[test]
     fn cycle_wraps_cleanly() {

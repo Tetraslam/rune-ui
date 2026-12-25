@@ -1,7 +1,9 @@
 //! Keyed, virtual tree. Insert a branch before its children, or load it in `on_toggle`.
 //! Rune owns expansion, arrow navigation, typeahead and accessible treeitem semantics.
 use crate::{Density, Paint, icons};
-use rune::El;
+use crate::theme::{NavMark, Selection};
+use rune::{Color, El};
+use std::{cell::OnceCell, rc::Rc};
 pub use rune_kit::TreeItem;
 use rune_kit::{Tree, TreeStyle};
 pub use rune_kit::{TreeModel, TreeRow};
@@ -24,30 +26,86 @@ impl Node {
     }
 }
 pub(crate) fn selection(p: Paint) -> (rune::Color, rune::Color) {
-    use crate::color::wcag;
-    let panel = p.spec.bg_panel;
-    let mut fill = crate::color::mix_srgb(panel, p.spec.select_fill, p.spec.select_fill.a);
-    if wcag(fill, panel) < 1.15 {
-        fill = p.accent_fill();
+    use crate::color::{mix_srgb, srgb, wcag};
+    let s = p.spec;
+    // NERV reserves the outlined idiom for lists. The native tree and its
+    // synchronized waterfall columns share the console's inverted cursor.
+    if p.theme == crate::DirectionTheme::EvangelionNerv { return (p.accent_fill(), p.accent_on()); }
+    let paper = s.bg_sidebar;
+    let mut fill = mix_srgb(paper, s.select_fill, s.select_fill.a);
+    match s.idiom.selection {
+        Selection::Gloss => return (crate::surface::sapphire(p), Color::WHITE),
+        Selection::Invert if p.theme == crate::DirectionTheme::RetroWin95 && wcag(Color::WHITE, fill) >= 4.5 => {
+            return (fill, Color::WHITE);
+        }
+        Selection::Rules => return (paper, if wcag(p.accent(), paper) >= 4.5 { p.accent() } else { p.text() }),
+        Selection::Invert | Selection::Slab => (),
+        _ => {
+            if p.theme == crate::DirectionTheme::WarmPaper {
+                fill = mix_srgb(paper, srgb(if p.dark() { 0xd3ac74 } else { 0xb27936 }), 0.24);
+            } else if wcag(fill, paper) < 1.25 {
+                fill = mix_srgb(paper, s.accent, 0.12);
+            }
+            for i in 1..=8 {
+                if wcag(fill, paper) >= 1.25 { break; }
+                fill = mix_srgb(fill, p.text(), i as f32 * 0.025);
+            }
+        }
     }
-    let ink = [
-        p.spec.select_ink,
-        p.accent_on(),
-        p.text(),
-        rune::Color::BLACK,
-    ]
-    .into_iter()
-    .find(|&c| wcag(c, fill) >= 4.5)
-    .unwrap_or(rune::Color::WHITE);
+    let ink = [s.select_ink, p.text(), p.accent_on(), Color::BLACK].into_iter()
+        .find(|&c| wcag(c, fill) >= 4.5).unwrap_or(Color::WHITE);
     (fill, ink)
 }
-pub struct TreeView<S, T = Node>(Tree<S, T>);
+
+// The pinned kit exposes the native icon, badge and depth guides as keyed row children.
+// Retain the disclosure hit target and the row's own accessible name in every idiom.
+fn decorate(mut row: El, p: Paint, state: &TreeRow, ink: Color) -> El {
+    let selected = state.selected;
+    let idiom = p.spec.idiom;
+    row.children.retain(|child| match child.key_ref() {
+        Some("icon") => idiom.nav != NavMark::Text,
+        Some(key) if key.starts_with("guide") => !selected,
+        _ => true,
+    });
+    for child in &mut row.children {
+        match child.key_ref() {
+            Some("chevron") if p.theme == crate::DirectionTheme::RetroWin95 && state.expanded.is_some() => {
+                let line = if selected { ink } else { p.text() };
+                let glyph = rune::el().key("glyph").size(9., 9.).border(1., line).inert()
+                    .child(rune::el().absolute(2., 4.).size(5., 1.).fill(line))
+                    .child(rune::el().absolute(4., 2.).size(1., 5.).fill(line).opacity(f32::from(state.expanded == Some(false))));
+                child.children.clear();
+                child.children.push(glyph);
+            }
+            Some("icon") if idiom.nav == NavMark::Dash => {
+                *child = rune::text("-").key("icon").font(p.row_title()).color(if selected { ink } else { p.muted() }).a11y_hidden();
+            }
+            Some("icon" | "badge") if selected => *child = std::mem::replace(child, rune::el()).color(ink),
+            Some("label") if selected && idiom.selection == Selection::Rules => {
+                *child = std::mem::replace(child, rune::el()).font(p.strong());
+            }
+            _ => ()
+        }
+    }
+    if !selected { return row; }
+    let bar = |w| rune::el().key("bookmark").absolute(0., 0.).w(w).h_full().fill(p.spec.accent).inert().a11y_hidden();
+    match idiom.selection {
+        Selection::Rules => row.radius(0.).border_sides([p.hair, 0., p.hair, 0.], p.spec.border_strong),
+        Selection::Bar => row.radius(0.).child(bar(3.)),
+        Selection::Gloss => crate::surface::aqua_gel(row, p, p.m.radii.md),
+        _ if p.theme == crate::DirectionTheme::WarmPaper => row.radius(p.m.radii.md).child(bar(2.)),
+        _ => row,
+    }
+}
+
+type RowPaint = Rc<OnceCell<(Paint, Color)>>;
+pub struct TreeView<S, T = Node>(Tree<S, T>, RowPaint);
 impl<S: 'static> TreeView<S> {
     pub fn new(
         get: impl Fn(&S) -> &TreeModel<Node> + 'static,
         edit: impl Fn(&mut S) -> &mut TreeModel<Node> + 'static,
     ) -> Self {
-        Self(Tree::new(get, edit, |n| &n.name).row(|n, r| {
+        Self::styled(Tree::new(get, edit, |n| &n.name).row(|n, r| {
             let item = TreeItem::new(&n.name).icon(if r.expanded.is_some() {
                 &icons::FOLDER
             } else {
@@ -62,11 +120,21 @@ impl<S: 'static> TreeView<S> {
     }
 }
 impl<S: 'static, T: 'static> TreeView<S, T> {
+    // Install before configure so an explicit native row_el always wins. Paint arrives
+    // once at build time, before the virtualizer requests its first visible row.
+    fn styled(tree: Tree<S, T>) -> Self {
+        let paint = RowPaint::default();
+        let style = paint.clone();
+        Self(tree.row_el(move |_, _, r, row| match style.get() {
+            Some(&(p, ink)) => decorate(row, p, r, ink),
+            None => row,
+        }), paint)
+    }
     pub fn from_model(
         lens: crate::Lens<S, TreeModel<T>>,
         label: impl Fn(&T) -> &str + 'static,
     ) -> Self {
-        Self(Tree::new(lens.get, lens.get_mut, label))
+        Self::styled(Tree::new(lens.get, lens.get_mut, label))
     }
     /// Native items accept arbitrary icons and trailing controls, including themed Badge elements.
     pub fn row(mut self, f: impl Fn(&T, &TreeRow) -> TreeItem + 'static) -> Self {
@@ -74,7 +142,7 @@ impl<S: 'static, T: 'static> TreeView<S, T> {
         self
     }
     pub fn configure(self, f: impl FnOnce(Tree<S, T>) -> Tree<S, T>) -> Self {
-        Self(f(self.0))
+        Self(f(self.0), self.1)
     }
     /// Bound the virtual viewport with `.h(height)` or `.grow(1.).min_h(0.)`
     /// in a bounded column. Add synchronized columns through `configure`
@@ -93,17 +161,8 @@ impl<S: 'static, T: 'static> TreeView<S, T> {
             Density::Standard => 31.,
             Density::Roomy => 39.,
         };
-        let mut tree = self.0.style(style).build(s, p.k).h_full();
-        // The native tree has no scroll_fade setter. Limit decoration to its own viewport.
-        fn fade(node: &mut El, p: Paint) -> bool {
-            if node.key_ref() == Some("viewport") {
-                *node =
-                    std::mem::replace(node, rune::el()).scroll_fade(crate::surface::edge_fade(p));
-                return true;
-            }
-            node.children.iter_mut().any(|c| fade(c, p))
-        }
-        fade(&mut tree, p);
+        self.1.get_or_init(|| (p, ink));
+        let tree = self.0.style(style).build(s, p.k).h_full();
         crate::surface::well(tree, p)
     }
 }
@@ -111,12 +170,35 @@ impl<S: 'static, T: 'static> TreeView<S, T> {
 mod tests {
     use super::*;
     use rune::{Key, KeyEvent, Tx};
+
+    #[test]
+    fn classic_well_gives_virtual_rows_the_bounded_column() {
+        for dark in [false, true] {
+            let p = Paint::themed(crate::DirectionTheme::RetroWin95, dark, Density::Compact, 1.25);
+            let mut model = TreeModel::new();
+            for name in ["first", "second", "third"] {
+                assert!(model.insert(None, name, Node::new(name)));
+            }
+            model.select("second");
+            let mut rt = rune::Runtime::new((model, p), |s, _| {
+                let tree = TreeView::new(|m: &(TreeModel<Node>, Paint)| &m.0, |m| &mut m.0).build(s.1, s);
+                rune::col().h(180.).child(tree)
+            }, (300., 180.), rune::Env::new(dark, 1.25));
+            rt.frame(0.);
+            assert!(rt.presented("viewport").is_some_and(|v| v.0[3] >= 150.));
+            assert_eq!(rt.elements().iter().filter(|e| e.role == "treeitem").count(), 3);
+        }
+    }
+
     #[test]
     fn selection_contrast() {
         for t in crate::DirectionTheme::ALL {
             for dark in [true, false] {
                 let p = Paint::themed(t, dark, Density::Roomy, 1.);
                 let (fill, ink) = selection(p);
+                if p.spec.idiom.selection == Selection::Bar {
+                    assert!(crate::color::wcag(fill, p.spec.bg_sidebar) >= 1.25, "{t:?}");
+                }
                 assert!(crate::color::wcag(ink, fill) >= 4.5, "{t:?}");
             }
         }
