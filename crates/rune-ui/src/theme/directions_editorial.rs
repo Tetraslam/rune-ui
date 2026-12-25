@@ -2,13 +2,13 @@
 
 use rune::tok::Family;
 
-use crate::fonts::{DIDONE, ET_BOOK, GARAMOND, MINCHO, SCRIPT, SERIF, SYNE_FAMILY};
+use crate::fonts::{DIDONE, ET_BOOK, GARAMOND, MINCHO, SERIF, SYNE_FAMILY};
 use crate::material::Texture;
 use crate::settings::ShellStyle;
 use crate::theme::directions::DirectionTheme;
 use crate::theme::spec::{
-    BadgeStyle, ChartStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, NavMark, MotionProfile, RADII_CRISP,
-    RADII_SQUARE, Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
+    BadgeStyle, ChartStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, MotionProfile, NavMark, RADII_CRISP, RADII_SQUARE,
+    Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 use crate::theme::{Density, Radii};
 
@@ -33,46 +33,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .idiom(Idiom::new())
         .ground(Texture::Grain, if dark { 0.035 } else { 0.03 })
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
-
-        // A serif site with a sense of place: a sunlit terrace by day, lantern light by night.
-        DirectionTheme::IllustratedSerif => (if dark {
-            d.surfaces(0x11141e, 0x141824, 0x181c29, 0x1f2433, 0x272d3f)
-                .inks(0xe9e4d6, 0xf0b563)
-                .backdrop(0x0b0e1a, 0x1a1c2b)
-                .glow(0xf0b563)
-        } else {
-            d.surfaces(0xe6dfce, 0xe9e3d3, 0xf7f1e4, 0xfcf8ee, 0xfffcf4)
-                .inks(0x2a2118, 0xb4532a)
-                .backdrop(0xd7e2e2, 0xeadfc8)
-                .glow(0xffe9b5)
-        })
-        // A book, not an app: its controls are printed, its page one sheet under the sky.
-        .build_of(SurfaceStyle::PrintOutline, 1.0, RADII_CRISP, false)
-        .voice(
-            TypeVoice::new()
-                .display(SERIF, 600.0, -0.2)
-                .display_scale(1.1)
-                .body(SERIF, 400.0, 620.0)
-                .body_tracking(0.0)
-                .label(SERIF, 400.0, 0.0)
-                .label_scale(1.1)
-                .meta(SERIF)
-                .meta_scale(1.08)
-                .reading(SERIF, 16.0, 26.0)
-                .scale(1.04),
-        )
-        .idiom(
-            Idiom::new().lead(Lead::Initial).nav(NavMark::Text)
-                .selection(Selection::Bar)
-                .tab(TabStyle::Underline)
-                .badge(BadgeStyle::Plain)
-                .marker(Marker::Diamond),
-        )
-        .accent_selection()
-        .panel(Texture::Grain, 0.05)
-        .reading_sheet()
-        .open_forms()
-        .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Roomy),
 
         // Palladium: a monumental didone over a great deal of unprinted page. No ornament.
         DirectionTheme::EditorialGrandeur => (if dark {
@@ -107,37 +67,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .open_forms()
         .feel(MotionProfile::Studio, ShellStyle::FlushHairline, Density::Roomy),
 
-        // A magazine: a hard grid, heavy serif headlines, condensed kickers in one section colour.
-        DirectionTheme::EditorialMagazine => (if dark {
-            d.surfaces(0x0a0a0a, 0x0e0e0e, 0x131313, 0x1b1b1b, 0x242424).inks(0xf4f2ec, 0xff5a3c)
-        } else {
-            d.surfaces(0xe6e4de, 0xf3f2ee, 0xffffff, 0xf8f7f4, 0xffffff).inks(0x0c0c0c, 0xe2341d)
-        })
-        .borders(if dark { 0xf4f2ec } else { 0x0c0c0c }, if dark { 0x2e2e2e } else { 0xd8d6cf })
-        .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
-        .voice(
-            TypeVoice::new()
-                .display(DIDONE, 800.0, -0.3)
-                .display_scale(1.25)
-                .body(Family::Sans, 440.0, 640.0)
-                .label(crate::fonts::CONDENSED, 700.0, 0.9)
-                .label_upper()
-                .label_scale(1.12)
-                .reading(SERIF, 16.0, 25.0),
-        )
-        .idiom(
-            Idiom::new().quiet_marks().nav(NavMark::Text)
-                .selection(Selection::Bar)
-                .tab(TabStyle::Underline)
-                .label(LabelStyle::Plain, LabelInk::Accent)
-                .badge(BadgeStyle::Solid)
-                .divider(Divider::Thick)
-                .marker(Marker::Square)
-                .header(HeaderStyle::Plain),
-        )
-        .open_forms()
-        .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),
-
         // Tufte: ET Book on its own near-white, rules instead of boxes, nothing that is not data.
         DirectionTheme::TufteDataInk => (if dark {
             d.surfaces(0x121211, 0x141413, 0x151514, 0x1a1a18, 0x20201e).inks(0xddddd0, 0xe0795e)
@@ -157,7 +86,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label_italic()
                 .label_scale(1.22)
                 .meta(ET_BOOK)
-                .meta_scale(1.2)
+                .meta_scale(1.06)
                 .reading(ET_BOOK, 17.0, 25.0)
                 .scale(1.12),
         )
@@ -266,8 +195,20 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .header(0xb23a2b)
                 .primary(0x1f4e79)
         })
-        .shadow(0x1b1a1c)
-        .build_of(SurfaceStyle::PrintOutline, 1.5, Radii { xs: 0.0, sm: 1.0, md: 1.0, lg: 2.0, xl: 2.0 }, false)
+        .lift(0.0)
+        .atmosphere(crate::theme::Atmosphere::Bokashi)
+        .build_of(
+            SurfaceStyle::PrintOutline,
+            1.5,
+            Radii {
+                xs: 0.0,
+                sm: 1.0,
+                md: 1.0,
+                lg: 2.0,
+                xl: 2.0,
+            },
+            false,
+        )
         .voice(
             TypeVoice::new()
                 .display(MINCHO, 800.0, 0.0)
@@ -335,36 +276,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .sidebar_fade(0.6)
         .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
-
-        // An album page: a quiet kraft backing, white clippings lying on it, captions in a quick
-        // hand, one decisive orange.
-        DirectionTheme::Scrapbook => (if dark {
-            d.surfaces(0x14110d, 0x17140f, 0x1d1a15, 0x27231c, 0x312c24).inks(0xefe8d8, 0xff7a3d)
-        } else {
-            d.surfaces(0xd6c9b0, 0xdbcfb8, 0xf4eee0, 0xfdfaf2, 0xffffff).inks(0x2a2520, 0xe5531a)
-        })
-        .shadow(0x2a1c0c)
-        .build_of(SurfaceStyle::StudioLit, 0.5, Radii { xs: 0.0, sm: 1.0, md: 2.0, lg: 2.0, xl: 3.0 }, false)
-        .voice(
-            TypeVoice::new()
-                .display(SERIF, 700.0, -0.2)
-                .display_scale(1.08)
-                .label(SCRIPT, 600.0, 0.0)
-                .label_scale(1.5)
-                .reading(SERIF, 15.5, 25.0),
-        )
-        .idiom(
-            Idiom::new().block(crate::theme::Block::Clipping)
-                .selection(Selection::Marker)
-                .tab(TabStyle::Folder)
-                .label(LabelStyle::Plain, LabelInk::Ink)
-                .badge(BadgeStyle::Stamp)
-                .divider(Divider::Dashed),
-        )
-        .ground(Texture::Linen, if dark { 0.16 } else { 0.12 })
-        .panel(Texture::Grain, 0.06)
-        .sidebar_fade(0.7)
-        .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Roomy),
 
         // A whiteboard by day, a chalkboard by night: a marker hand, hachure where you write,
         // and chrome that keeps its geometry.

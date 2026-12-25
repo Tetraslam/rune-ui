@@ -3,12 +3,12 @@
 use rune::tok::Family;
 
 use crate::color::{Role, StatusPalette, srgb};
-use crate::fonts::{CONDENSED, MINCHO, SQUARE};
+use crate::fonts::CONDENSED;
 use crate::material::Texture;
 use crate::settings::ShellStyle;
 use crate::theme::directions::DirectionTheme;
 use crate::theme::spec::{
-    BadgeStyle, ChartStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, NavMark, MotionProfile, RADII_CRISP, RADII_SQUARE,
+    BadgeStyle, ChartStyle, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Marker, MotionProfile, NavMark, RADII_CRISP, RADII_SQUARE,
     Selection, SurfaceStyle, TabStyle, ThemeDraft, ThemeSpec, TypeVoice,
 };
 use crate::theme::{Density, Radii};
@@ -90,9 +90,23 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         // Pierre: the page is a plain-text document. Markdown is the chrome; links are blue.
         DirectionTheme::RawText => (if dark {
-            d.surfaces(0x0b0b0b, 0x0d0d0d, 0x0d0d0d, 0x121212, 0x171717).inks(0xe6e6e6, 0x8ab4ff)
+            d.surfaces(0x0b0b0b, 0x0d0d0d, 0x0d0d0d, 0x121212, 0x171717)
+                .inks(0xe6e6e6, 0x8ab4ff)
+                .status(StatusPalette {
+                    success: role(0xb5dba0, 0x98c379),
+                    warning: role(0xefd29b, 0xe5c07b),
+                    danger: role(0xf0a1a8, 0xe06c75),
+                    info: role(0x9ccbf5, 0x61afef),
+                })
         } else {
-            d.surfaces(0xf6f6f6, 0xfbfbfb, 0xffffff, 0xffffff, 0xffffff).inks(0x111111, 0x0a3dd6)
+            d.surfaces(0xf6f6f6, 0xfbfbfb, 0xffffff, 0xffffff, 0xffffff)
+                .inks(0x111111, 0x0a3dd6)
+                .status(StatusPalette {
+                    success: role(0x2f6b1f, 0x50a14f),
+                    warning: role(0x7a5200, 0xc18401),
+                    danger: role(0x9c2f2a, 0xe45649),
+                    info: role(0x1f5fae, 0x4078f2),
+                })
         })
         .borders(if dark { 0x4a4a4a } else { 0x9a9a9a }, if dark { 0x2a2a2a } else { 0xdcdcdc })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
@@ -111,48 +125,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .open_forms()
         .block_caret()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
-
-        // Ghostty: the interface is made of terminal cells. A real window on a desk, an ANSI
-        // palette for state, a block cursor for what is live.
-        DirectionTheme::NativeMaterial => (if dark {
-            d.surfaces(0x121418, 0x15171c, 0x1b1e24, 0x22262d, 0x2a2f38)
-                .inks(0xd7dae0, 0xe5c07b)
-                .select(0xd7dae0)
-                .status(StatusPalette {
-                    success: role(0xb5dba0, 0x98c379),
-                    warning: role(0xefd29b, 0xe5c07b),
-                    danger: role(0xf0a1a8, 0xe06c75),
-                    info: role(0x9ccbf5, 0x61afef),
-                })
-        } else {
-            d.surfaces(0xe5e2da, 0xe9e6de, 0xf7f5ef, 0xfdfcf8, 0xffffff)
-                .inks(0x2b2e36, 0x9a6700)
-                .select(0x2b2e36)
-                .status(StatusPalette {
-                    success: role(0x2f6b1f, 0x50a14f),
-                    warning: role(0x7a5200, 0xc18401),
-                    danger: role(0x9c2f2a, 0xe45649),
-                    info: role(0x1f5fae, 0x4078f2),
-                })
-        })
-        .shadow(0x06080d)
-        // A character grid has no curves: every corner is a cell's corner.
-        .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
-        .voice(MONO.display(Family::Mono, 500.0, 0.0))
-        .idiom(
-            Idiom::new()
-                .selection(Selection::Invert)
-                .tab(TabStyle::Bracket)
-                .nav(NavMark::Dash)
-                .chart(ChartStyle::Stepped)
-                .label(LabelStyle::BoxRule, LabelInk::Accent)
-                .badge(BadgeStyle::Bracket)
-                .marker(Marker::Glyph("\u{258d}")),
-        )
-        .tight()
-        .block_caret()
-        .open_forms()
-        .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
 
         // A drawing sheet: white line on Prussian blue (blue line on white by day), a drafting
         // grid outside the sheet, field names in ruled cells, the title in a title block.
@@ -189,108 +161,36 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .sidebar_fade(0.45)
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
-        // A control-panel schematic: fine linework on charcoal, cream fields, cadmium yellow for
-        // the one thing you operate.
-        DirectionTheme::Schematic => (if dark {
-            d.surfaces(0x191a17, 0x1c1d1a, 0x232420, 0x2b2c27, 0x34352f)
-                .inks(0xf1ecdc, 0xf5c518)
-                .borders(0x6b6a5e, 0x3c3d36)
-        } else {
-            d.surfaces(0xe3decd, 0xe8e3d3, 0xf2eedf, 0xf9f6ea, 0xfdfbf2)
-                .inks(0x1e1f1b, 0xa67c00)
-                .borders(0x4b4a40, 0xc9c4b0)
-        })
-        .primary(0xf5c518)
-        .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_CRISP, false)
-        .voice(
-            TypeVoice::new()
-                .display(Family::Sans, 600.0, -0.15)
-                .label(CONDENSED, 700.0, 1.0)
-                .label_upper()
-                .label_scale(1.14)
-                .meta(Family::Mono)
-                .scale(0.98),
-        )
-        .idiom(
-            Idiom::new().block(crate::theme::Block::Tile).quiet_marks().chart(ChartStyle::Drafting)
-                .selection(Selection::Bar)
-                .tab(TabStyle::Boxed)
-                .label(LabelStyle::Bullet, LabelInk::Ink)
-                .badge(BadgeStyle::Solid)
-                .marker(Marker::Dot),
-        )
-        .accent_selection()
-        .ground(Texture::Grid, if dark { 0.14 } else { 0.12 })
-        .sidebar_fade(0.5)
-        .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Compact),
-
-        // Film HUD: one dot grid under everything, thin cold structure, condensed labels, and
-        // amber only for what is operational.
-        DirectionTheme::Fui => (if dark {
-            d.surfaces(0x04070a, 0x060a0e, 0x080d12, 0x0c131a, 0x111a23)
-                .inks(0xcfe3ea, 0xffb347)
-                .borders(0x3c5a68, 0x1d2f39)
-                .print_ink(0x6f9fb3)
-        } else {
-            d.surfaces(0xdce3e6, 0xe3e9ec, 0xeef2f4, 0xf8fafb, 0xffffff)
-                .inks(0x0f1c22, 0xb85a00)
-                .borders(0x6f8791, 0xbfcbd0)
-                .print_ink(0x44606c)
-        })
-        .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
-        .voice(
-            TypeVoice::new()
-                .display(SQUARE, 400.0, 1.2)
-                .display_upper()
-                .display_scale(0.82)
-                .body(CONDENSED, 500.0, 700.0)
-                .body_tracking(0.25)
-                .label(CONDENSED, 500.0, 1.5)
-                .label_upper()
-                .label_scale(1.08)
-                .meta(Family::Mono)
-                .meta_scale(0.94)
-                .reading(Family::Sans, 14.0, 22.0)
-                .scale(1.14),
-        )
-        .idiom(
-            Idiom::new().quiet_marks().chart(ChartStyle::Reticle)
-                .selection(Selection::Brackets)
-                .tab(TabStyle::Underline)
-                .label(LabelStyle::Rule, LabelInk::Muted)
-                .badge(BadgeStyle::Outline)
-                .marker(Marker::Diamond),
-        )
-        .accent_selection()
-        .ground(Texture::Dots, if dark { 0.34 } else { 0.30 })
-        .panel(Texture::Dots, if dark { 0.10 } else { 0.08 })
-        .sidebar_fade(0.7)
-        .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Compact),
-
         // NERV: a restrained operational screen so that a warning can take it over. Warm white
-        // for reading, signal orange for structure, a heavy mincho for what is named.
+        // for reading, signal orange for structure, alarm red for intervention.
         DirectionTheme::EvangelionNerv => (if dark {
             d.surfaces(0x000000, 0, 0, 0, 0)
                 .inks(0xf6e3cc, 0xff8a1f)
-                .quiet_inks(0xff8a1f, 0xc8701f)
+                .quiet_inks(0xcb935a, 0xb77d47)
                 .select(0x000000)
                 .borders(0xc8701f, 0x4a2306)
                 .status(StatusPalette {
                     success: role(0x4dffbe, 0x4dffbe),
                     warning: role(0xff8a1f, 0xff8a1f),
-                    danger: role(0xff8a1f, 0xff8a1f),
+                    danger: role(0xff2a1a, 0xff2a1a),
                     info: role(0xffb27a, 0xff8a1f),
                 })
         } else {
             d.surfaces(0xe6e3dc, 0xebe8e2, 0xf6f4ef, 0xffffff, 0xffffff)
                 .inks(0x15110d, 0xa43800)
                 .borders(0x8f8779, 0xd6cfc2)
+                .status(StatusPalette {
+                    success: role(0x00674c, 0x00674c),
+                    warning: role(0x924000, 0x924000),
+                    danger: role(0xc21b12, 0xc21b12),
+                    info: role(0x345267, 0x345267),
+                })
         })
         .primary(if dark { 0xff8a1f } else { 0xa43800 })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
-                .display(MINCHO, 800.0, -0.2)
+                .display(CONDENSED, 800.0, -0.35)
                 .display_scale(1.08)
                 .body(Family::Sans, 440.0, 620.0)
                 .label(CONDENSED, 800.0, -0.12)
@@ -412,24 +312,6 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .open_forms()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Standard),
-
-        // Tiles: a pale ground, white tiles on generous corners, each a self-contained idea.
-        DirectionTheme::BentoGrid => (if dark {
-            d.surfaces(0x000000, 0x0e0e10, 0x0a0a0c, 0x1c1c1f, 0x2a2a2e).inks(0xf5f5f7, 0x2997ff)
-        } else {
-            d.surfaces(0xe5e5ea, 0xfbfbfd, 0xf2f2f5, 0xffffff, 0xffffff).inks(0x1d1d1f, 0x0066cc)
-        })
-        .build_of(SurfaceStyle::StudioLit, 0.5, Radii { xs: 5.0, sm: 8.0, md: 11.0, lg: 16.0, xl: 20.0 }, true)
-        .voice(
-            TypeVoice::new()
-                .display(Family::Sans, 650.0, -0.4)
-                .display_scale(1.1)
-                .body(Family::Sans, 430.0, 590.0)
-                .label(Family::Sans, 590.0, -0.05),
-        )
-        .idiom(Idiom::new().block(crate::theme::Block::Tile).divider(Divider::None))
-        .tiled()
-        .feel(MotionProfile::Studio, ShellStyle::FloatingSidebar, Density::Roomy),
 
         _ => d,
     };

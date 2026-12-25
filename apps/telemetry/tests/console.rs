@@ -131,7 +131,7 @@ fn scene_matrix_has_live_content() {
         EvangelionNerv,
         HardwareSpecimen,
         BraunFunctionalism,
-        Fui,
+        LiveDither,
         SwissTypographic,
         Blueprint,
         RetroWin95,

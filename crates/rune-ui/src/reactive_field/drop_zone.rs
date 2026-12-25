@@ -1,9 +1,5 @@
-use crate::{
-    Paint,
-    color::{mix_srgb, srgb},
-    ornament,
-};
-use rune::{Curve, Easing, El, FileHandle, Live, Shadow, Tx, col, el, row, text};
+use crate::{Paint, color::mix_srgb, ornament};
+use rune::{Curve, Easing, El, FileHandle, Live, Tx, col, el, row, text};
 
 #[derive(Default, Clone, Copy)]
 struct Track {
@@ -67,6 +63,7 @@ pub struct DropMotion {
     submit_edge: Track,
     impulse: Option<Impulse>,
     phase: Live<f32>,
+    edge_uniform: Live<f32>,
 }
 impl Default for DropMotion {
     fn default() -> Self {
@@ -84,6 +81,7 @@ impl Default for DropMotion {
             submit_edge: Track::default(),
             impulse: None,
             phase: Live::new(0.),
+            edge_uniform: Live::new(0.),
         }
     }
 }
@@ -94,6 +92,26 @@ impl DropMotion {
         motion.change(|m| m.hover = true, false, &mut Tx::default());
         motion.phase.set(0.1875);
         motion
+    }
+    /// Cancel pending motion without invalidating shader bindings on a same-frame remount.
+    pub fn reset(&mut self) {
+        self.phase.set(0.);
+        self.edge_uniform.set(0.);
+        *self = Self {
+            phase: self.phase.clone(),
+            edge_uniform: self.edge_uniform.clone(),
+            ..Self::default()
+        };
+    }
+    /// Host validation is a hard cut, even while a drag is animating.
+    pub fn set_rejected(&mut self, rejected: bool) {
+        self.rejected = rejected;
+        self.impulse = None;
+        let on = self.active();
+        for track in [&mut self.edge, &mut self.zoom, &mut self.disk] {
+            track.aim(on, 0., false);
+        }
+        self.edge_uniform.set(self.edge.value);
     }
     fn active(&self) -> bool {
         !self.rejected && (self.hover || self.focus || self.drag)
@@ -122,14 +140,16 @@ impl DropMotion {
             self.wash.aim(!submit, now, animate);
             self.submit_edge.aim(!submit, now, animate);
         }
+        self.edge_uniform.set(self.edge.value);
         if animate && self.running() {
-            tx.wake_at(now);
+            tx.wake_at(now + 1. / 120.);
         }
     }
     fn running(&self) -> bool {
         self.impulse.is_some() || [self.edge, self.zoom, self.disk, self.wash, self.submit_edge].iter().any(|t| t.value != t.to)
     }
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let moving = self.impulse.is_some();
         if let Some(i) = &self.impulse {
             let (phase, rate) = i.sample(now);
             self.phase.set(phase as f32);
@@ -142,28 +162,36 @@ impl DropMotion {
             | self.zoom.tick(now, 0.7, OUT)
             | self.wash.tick(now, 0.5, OUT)
             | self.submit_edge.tick(now, 0.3, DISK);
+        self.edge_uniform.set(self.edge.value);
         if self.running() {
-            tx.wake_at(now);
+            tx.wake_at(now + 1. / 120.);
         }
-        rebuild
+        moving || rebuild
+    }
+}
+impl crate::lens::Tickable for DropMotion {
+    fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
+        DropMotion::tick(self, now, tx)
     }
 }
 
 fn activate<S: 'static>(button: El, action: impl Fn(&mut S, &mut Tx) + 'static) -> El {
     let action = std::rc::Rc::new(action);
     let keys = action.clone();
-    button.on_press(move |s: &mut S, tx: &mut Tx| action(s, tx)).on_key(move |s: &mut S, ev, tx| {
-        if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
-            return false;
-        }
-        if ev.key == rune::Key::Enter || matches!(&ev.key,rune::Key::Text(t) if t==" ") {
-            if !tx.key_repeat() {
-                keys(s, tx);
+    button
+        .on_press(move |s: &mut S, tx: &mut Tx| action(s, tx))
+        .on_key(move |s: &mut S, ev, tx| {
+            if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
+                return false;
             }
-            return true;
-        }
-        false
-    })
+            if ev.key == rune::Key::Enter || matches!(&ev.key,rune::Key::Text(t) if t==" ") {
+                if !tx.key_repeat() {
+                    keys(s, tx);
+                }
+                return true;
+            }
+            false
+        })
 }
 
 /// File intake with a separate, explicit submit action. `staged` is the host's
@@ -180,7 +208,19 @@ pub struct ReactiveDropZone<'a, S> {
 }
 impl<'a, S: 'static> ReactiveDropZone<'a, S> {
     pub fn new(key: &'a str, state: &'a DropMotion, access: fn(&mut S) -> &mut DropMotion) -> Self {
-        Self { key, state, access, staged: 0, rows: None, scale: 1., contrast: 1., extensions: &[] }
+        Self {
+            key,
+            state,
+            access,
+            staged: 0,
+            rows: None,
+            scale: 1.,
+            contrast: 1.,
+            extensions: &[],
+        }
+    }
+    pub fn from_lens(key: &'a str, host: &'a S, lens: crate::lens::Lens<S, DropMotion>) -> Self {
+        Self::new(key, (lens.get)(host), lens.get_mut)
     }
     /// Host-owned file review between the stable target and its submit action.
     pub fn rows(mut self, rows: El) -> Self {
@@ -215,8 +255,8 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
         let active = s.active();
         let edge = if animate { s.edge.value } else { f32::from(active) };
         let disk = if animate { s.disk.value } else { 0. };
-        let mint = srgb(0xa3d9a5);
-        let white = srgb(0xe8ece6);
+        let accent = if s.rejected { p.danger() } else { p.accent() };
+        let ink_text = p.text();
         let title = if s.rejected {
             "Unsupported file type".to_owned()
         } else if s.drag {
@@ -226,17 +266,37 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
         } else {
             "Drop files here or browse files".to_owned()
         };
-        let hint = if extensions.is_empty() { "All file types".to_owned() } else { extensions.join("   ·   ") };
-        let button = |e: El| e.role("button").focusable(true).keyboard_focus_only().focus_ring(2., 2., mint).instant_changes();
-        let rim = if s.rejected { srgb(0xff927b) } else { mix_srgb(srgb(0x1e2a3a), mint, edge).alpha(0.4 - edge * 0.1) };
+        let hint = if extensions.is_empty() {
+            "All file types".to_owned()
+        } else {
+            extensions.join("   ·   ")
+        };
+        let button = |e: El| crate::interact::focus_ring(e.role("button").focusable(true).keyboard_focus_only(), p, 0.).instant_changes();
+        let rim = if s.rejected { p.danger() } else { mix_srgb(p.spec.border, accent, edge) };
+        let radius = p.round(p.m.radii.lg);
+        let classic = p.spec.surface_style == crate::SurfaceStyle::BevelClassic;
+        let frame = if classic {
+            crate::surface::bevel(super::layer(), p, false)
+        } else {
+            let rim = if p.theme == crate::DirectionTheme::UkiyoeWoodblock && active {
+                p.spec.border_strong
+            } else {
+                rim
+            };
+            p.corner(super::layer(), radius).border(p.spec.border_width.max(1.), rim)
+        };
         let diameter = if compact { 40. } else { 64. };
-        let ink = if active && !animate { mint } else { mix_srgb(white, mint, disk).alpha(0.56 + 0.44 * disk) };
+        let ink = if active && !animate {
+            accent
+        } else {
+            mix_srgb(ink_text, accent, disk).alpha(0.56 + 0.44 * disk)
+        };
         let plus = el()
             .size(diameter, diameter)
-            .radius(diameter / 2.)
+            .radius(p.round(diameter / 2.))
             .center()
             .scale(1. + 0.1 * disk)
-            .fill(mint.alpha(0.035 + 0.065 * edge))
+            .fill(accent.alpha(0.035 + 0.065 * edge))
             .inert()
             .a11y_hidden()
             .child(el().size(diameter * 0.32, 1.5).radius(1.).fill(ink).offset(0., -2. * disk))
@@ -252,10 +312,17 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
             row()
                 .gap(4.)
                 .center()
-                .child(text("Drop files here or").font(p.row_title()).color(white).truncate().shrink().min_w(0.))
-                .child(text("browse files").font(p.strong()).color(mint).nowrap())
+                .child(
+                    text("Drop files here or")
+                        .font(p.row_title())
+                        .color(ink_text)
+                        .truncate()
+                        .shrink()
+                        .min_w(0.),
+                )
+                .child(text("browse files").font(p.strong()).color(accent).nowrap())
         } else {
-            text(title.clone()).font(p.strong()).color(white).truncate()
+            text(title.clone()).font(p.strong()).color(ink_text).truncate()
         };
         let mut zone = button(
             col()
@@ -267,17 +334,23 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
         )
         .label(title)
         .description(hint.clone())
-        .radius(16.)
-        .shadow_outside()
-        .box_shadow(Shadow { blur: 40., spread: -10., color: mint.alpha(0.15 * edge), ..Shadow::default() })
+        .radius(radius)
         .child(
-            super::layer().clip_rounded(16.).fill(srgb(0x07090d)).child(
-                super::warp(renderer, &s.phase, active)
-                    .opacity(contrast)
-                    .scale(scale * if animate { 1. + s.zoom.value * 0.05 } else { 1. }),
-            ),
+            p.corner(super::layer(), radius)
+                .clip_rounded(radius)
+                .fill(p.spec.bg_card)
+                .children((!classic).then(|| {
+                    super::warp_in(p, renderer, &s.phase, &s.edge_uniform)
+                        .opacity(contrast)
+                        .scale(scale * if animate { 1. + s.zoom.value * 0.05 } else { 1. })
+                }))
+                .child(super::layer().radial_gradient(
+                    [0.5, 0.65],
+                    0.46,
+                    [(0., p.spec.bg_card), (0.34, p.spec.bg_card.alpha(0.92)), (1., p.spec.bg_card.alpha(0.))],
+                )),
         )
-        .child(super::layer().radius(16.).border(1., rim))
+        .child(frame)
         .child(plus)
         .child(
             col()
@@ -288,14 +361,21 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
                 .inert()
                 .a11y_hidden()
                 .child(instruction)
-                .children((!compact || s.rejected).then(|| text(hint).font(p.meta()).color(srgb(0xc2cdce)).truncate())),
+                .children((!compact || s.rejected).then(|| text(hint).font(p.meta()).color(p.muted()).truncate())),
         )
         .on_hover_change(move |s: &mut S, b, tx| access(s).change(|s| s.hover = b, animate, tx))
         .on_focus_change(move |s: &mut S, b, tx| access(s).change(|s| s.focus = b, animate, tx))
         .on_drop_hover(move |s: &mut S, b, tx| access(s).change(|s| s.drag = b, animate, tx))
         .on_drop_rejected_hover(move |s: &mut S, b, tx| access(s).change(|s| s.rejected = b, animate, tx))
         .on_drop_file_handles(move |s: &mut S, files, tx| {
-            access(s).change(|s| s.drag = false, animate, tx);
+            access(s).change(
+                |s| {
+                    s.drag = false;
+                    s.rejected = false;
+                },
+                animate,
+                tx,
+            );
             drop_files(s, files, tx);
         });
         if !extensions.is_empty() {
@@ -308,14 +388,27 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
         let w = if animate { s.wash.value } else { f32::from(s.submit_focus || s.submit_hover) };
         let edge = if animate { s.submit_edge.value } else { w };
         let return_to = key.to_owned();
+        let radius = p.round(p.m.radii.md);
+        let face = p
+            .corner(row().key(format!("{key}-submit")).w_full().h(48.).center(), radius)
+            .clip_rounded(radius)
+            .fill(p.spec.bg_card);
+        let face = if classic {
+            crate::surface::bevel(face, p, true)
+        } else {
+            face.border(1., p.accent().alpha(0.3 + 0.3 * edge))
+        };
+        let accent = p.accent();
         stack.children(rows).child(activate(
-            button(row().key(format!("{key}-submit")).w_full().h(48.).center().radius(12.).clip_rounded(12.))
-                .label(if staged == 1 { "Submit 1 file".to_owned() } else { format!("Submit {staged} files") })
-                .fill(srgb(0x0d1117))
-                .border(1., mint.alpha(0.2 + 0.2 * edge))
-                .child(super::layer().origin(0., 0.5).scale_xy(w, 1.).fill(mint.alpha(0.08)))
-                .child(text("Submit").font(p.strong()).color(mint).a11y_hidden())
-                .child(text("→").font(p.strong()).color(mint).a11y_hidden().offset(8. + 2. * edge, 0.))
+            button(crate::motion::tactile_press(face, p))
+                .label(if staged == 1 {
+                    "Submit 1 file".to_owned()
+                } else {
+                    format!("Submit {staged} files")
+                })
+                .child(super::layer().origin(0., 0.5).scale_xy(w, 1.).fill(accent.alpha(0.08)))
+                .child(text("Submit").font(p.strong()).color(accent).a11y_hidden())
+                .child(text("→").font(p.strong()).color(accent).a11y_hidden().offset(8. + 2. * edge, 0.))
                 .on_hover_change(move |s: &mut S, b, tx| access(s).change(|s| s.submit_hover = b, animate, tx))
                 .on_focus_change(move |s: &mut S, b, tx| access(s).change(|s| s.submit_focus = b, animate, tx)),
             move |s: &mut S, tx: &mut Tx| {
@@ -331,6 +424,23 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reset_preserves_live_bindings_and_cancels_the_impulse_tail() {
+        let mut m = DropMotion::default();
+        let (phase, edge) = (m.phase.clone(), m.edge_uniform.clone());
+        let mut tx = Tx::default();
+        m.change(|s| s.hover = true, true, &mut tx);
+        assert!(m.tick(0.71, &mut tx));
+        assert!(crate::lens::Tickable::tick(&mut m, 0.78, &mut tx));
+        assert_eq!(edge.get(), 1.);
+        m.set_rejected(true);
+        assert!(!m.active());
+        m.reset();
+        assert!(!m.running());
+        assert_eq!((phase.get(), edge.get()), (0., 0.));
+        m.change(|s| s.focus = true, false, &mut tx);
+        assert_eq!(edge.get(), 1.);
+    }
     #[test]
     fn independent_tracks_and_exact_phase() {
         for hz in [30, 60, 120, 144, 240] {

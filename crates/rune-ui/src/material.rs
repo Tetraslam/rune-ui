@@ -19,6 +19,8 @@ pub enum Texture {
     None,
     /// Paper tooth: fine, even luminance grain.
     Grain,
+    /// Cold-pressed cotton with a raking light across the hollows.
+    Rag,
     /// Washi: grain with sparse long fibres.
     Fiber,
     /// Laid paper: close horizontal wires with a faint chain line.
@@ -87,7 +89,7 @@ impl Texture {
             Self::Grain | Self::Stipple => 96.0,
             Self::Scribble | Self::ScribbleAlt | Self::ScribbleV | Self::ScribbleVAlt => 192.0,
             Self::Dither | Self::Terrazzo => 128.0,
-            Self::Fiber | Self::Brushed => 160.0,
+            Self::Rag | Self::Fiber | Self::Brushed => 160.0,
             Self::Blotch | Self::Woodgrain => 256.0,
         }
     }
@@ -144,7 +146,7 @@ fn noise(x: f32, y: f32, cell: f32, period: i32, seed: i32) -> f32 {
 }
 
 /// Three octaves of [`noise`], normalised to `0..1`, wrapping every `tile` points.
-fn fbm(x: f32, y: f32, tile: f32, base_cells: i32, seed: i32) -> f32 {
+pub(crate) fn fbm(x: f32, y: f32, tile: f32, base_cells: i32, seed: i32) -> f32 {
     let mut sum = 0.0;
     let mut amp = 0.5;
     let mut cells = base_cells;
@@ -185,6 +187,12 @@ fn coverage(texture: Texture, x: f32, y: f32, px: i32, py: i32, aa: f32) -> f32 
     let tile = texture.tile();
     match texture {
         Texture::None => 0.0,
+        Texture::Rag => {
+            let relief = |x, y| fbm(x, y, tile, 44, 31);
+            let slope = relief(x - 0.6, y - 0.45) - relief(x + 0.6, y + 0.45);
+            let fibres = fbm(x, y * 5., tile, 17, 8);
+            (0.15 + slope * 1.25 + 0.23 * hash2(px, py) + (fibres - 0.58).max(0.)).clamp(0., 1.)
+        }
         Texture::Grain => {
             let fine = hash2(px, py);
             let soft = fbm(x, y, tile, 24, 3);
@@ -421,7 +429,7 @@ pub fn printed(el: El, print: Print, hair: f32, radius: f32) -> El {
 mod tests {
     use super::*;
 
-    const ALL: [Texture; 25] = [
+    const ALL: [Texture; 26] = [
         Texture::Scribble,
         Texture::ScribbleAlt,
         Texture::ScribbleV,
@@ -429,6 +437,7 @@ mod tests {
         Texture::DotRule,
         Texture::DashRule,
         Texture::Grain,
+        Texture::Rag,
         Texture::Fiber,
         Texture::Laid,
         Texture::Linen,

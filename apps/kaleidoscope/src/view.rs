@@ -574,7 +574,7 @@ fn overlays(s: &Library, p: Paint, layer: &mut Vec<El>) {
             .collect();
         items.extend(SECTIONS.map(|name| PaletteItem::new(name, name, "Library")));
         items.extend(
-            DirectionTheme::ALL
+            DirectionTheme::VANGUARD.iter()
                 .map(|theme| PaletteItem::new(theme.id(), theme.label(), "Direction")),
         );
         CommandPalette::new(

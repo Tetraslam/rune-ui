@@ -258,7 +258,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
             "Appearance",
         ));
         items.extend(
-            DirectionTheme::ALL
+            DirectionTheme::VANGUARD
                 .iter()
                 .map(|t| PaletteItem::new(t.id(), t.label(), "Direction")),
         );

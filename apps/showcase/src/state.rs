@@ -272,7 +272,7 @@ impl App {
 
     /// Steps to the next or previous direction in the catalogue, wrapping.
     pub fn step_theme(&mut self, by: isize) {
-        let all = DirectionTheme::ALL;
+        let all = DirectionTheme::VANGUARD;
         let at = all.iter().position(|&t| t == self.theme).unwrap_or(0) as isize;
         self.set_theme(all[(at + by).rem_euclid(all.len() as isize) as usize]);
         self.sync_direction_list();

@@ -49,7 +49,7 @@ impl Default for Folio {
             theme: std::env::var("RUNE_THEME")
                 .ok()
                 .and_then(|id| DirectionTheme::from_id(&id))
-                .unwrap_or(DirectionTheme::EditorialGrandeur),
+                .unwrap_or(DirectionTheme::TufteDataInk),
             dark: matches!(
                 std::env::var("RUNE_DARK").as_deref(),
                 Ok("1" | "true" | "dark")
@@ -234,7 +234,7 @@ fn view(s: &Folio, cx: &mut Cx<Folio>) -> El {
     rune_kit::root(window, layers)
 }
 fn directions() -> Vec<PaletteItem> {
-    DirectionTheme::ALL
+    DirectionTheme::VANGUARD
         .iter()
         .map(|t| PaletteItem::new(t.id(), t.label(), "Direction"))
         .collect()

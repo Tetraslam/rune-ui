@@ -10,7 +10,10 @@
     let edge = min(uv, 1.0-uv) * u_rune.size;
     let rim = exp(-min(edge.x, edge.y)*0.63);
     let bloom = exp(-3.1*dot(p,p));
-    let base = mix(vec3<f32>(0.12,0.24,0.34),vec3<f32>(0.025,0.065,0.13),uv.y);
-    let sky = vec3<f32>(0.43,0.94,1.0) * (0.33*bloom + 0.18*ray + 0.28*rim);
-    return rune_from_srgb(vec4<f32>(base + sky + vec3<f32>(0.36,0.34,0.32)*box, 1));
+    let ground = rune_linear_to_srgb(vec3<f32>(rune_param(2u), rune_param(3u), rune_param(4u)));
+    let tint = rune_linear_to_srgb(vec3<f32>(rune_param(6u), rune_param(7u), rune_param(8u)));
+    let base = mix(ground,tint,0.32*(1.0-uv.y));
+    let sky = tint * (0.33*bloom + 0.18*ray + 0.28*rim);
+    let rgb = clamp(base + sky + 0.36*box, vec3<f32>(0.0), vec3<f32>(1.0));
+    return rune_from_srgb(vec4<f32>(rgb, 1));
 }

@@ -514,6 +514,7 @@ pub enum Block {
 /// What lies behind everything, across the whole window ([`crate::atmosphere`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Atmosphere {
+    Bokashi,
     /// A plain ground, or one that is only printed.
     #[default]
     None,
@@ -1074,15 +1075,31 @@ impl ThemeDraft {
             _ => mix_srgb(bg_panel, ink, if dark { 0.12 } else { 0.11 }),
         });
 
-        let glass = matches!(self.surface_style, SurfaceStyle::StudioLit | SurfaceStyle::AquaGloss | SurfaceStyle::SoftBloom);
-        let bg_floating = if glass {
-            let lifted = if dark { mix_srgb(bg_card, Color::WHITE, 0.04) } else { mix_srgb(bg_card, Color::WHITE, 0.55) };
+        let glass = matches!(
+            self.surface_style,
+            SurfaceStyle::StudioLit | SurfaceStyle::AquaGloss | SurfaceStyle::SoftBloom
+        );
+        let solid_chrome = self.surface_style == SurfaceStyle::BevelClassic || (bg_card == Color::BLACK && bg_panel == Color::BLACK);
+        let bg_floating = if solid_chrome {
+            bg_panel
+        } else if glass {
+            let lifted = if dark {
+                mix_srgb(bg_card, Color::WHITE, 0.04)
+            } else {
+                mix_srgb(bg_card, Color::WHITE, 0.55)
+            };
             lifted.alpha(if dark { 0.95 } else { 0.93 })
         } else {
             if dark { mix_srgb(bg_card, Color::WHITE, 0.04) } else { bg_card }
         };
-        let bg_overlay = if glass {
-            let lifted = if dark { mix_srgb(bg_card, Color::WHITE, 0.06) } else { mix_srgb(bg_card, Color::WHITE, 0.70) };
+        let bg_overlay = if solid_chrome {
+            bg_panel
+        } else if glass {
+            let lifted = if dark {
+                mix_srgb(bg_card, Color::WHITE, 0.06)
+            } else {
+                mix_srgb(bg_card, Color::WHITE, 0.70)
+            };
             lifted.alpha(if dark { 0.97 } else { 0.96 })
         } else {
             if dark { mix_srgb(bg_card, Color::WHITE, 0.05) } else { bg_panel }
