@@ -266,13 +266,18 @@ impl MediaCard {
             .size(width, h)
             .clip_rounded(r)
             .fill(p.spec.bg_card)
-            .child(self.artwork.w_full().h_full())
-            .child(
+            .child(self.artwork.w_full().h_full());
+        let art = if progress > 0. {
+            art.child(
                 el().absolute(0., h - 4.)
                     .size(width, 4.)
-                    .fill(rune::Color::BLACK.alpha(0.55))
-                    .child(el().size(width * progress, 4.).fill(p.spec.accent)),
-            );
+                    .fill(p.accent_on())
+                    .child(el().size(width * progress, 4.).fill(p.accent_fill())),
+            )
+        } else { art };
+        let art = if selected {
+            art.child(el().absolute(0., 0.).size(width, h).radius(r).border(2., p.accent()))
+        } else { art };
         let card = col()
             .key(self.id)
             .w(width)
@@ -288,7 +293,6 @@ impl MediaCard {
                     .font(p.strong())
                     .color(if selected { p.accent() } else { p.text() }),
             );
-        let card = if selected { card.border(1., p.accent()) } else { card };
         if p.reduced_motion || p.spec.motion == crate::MotionProfile::Instant {
             card
         } else {
@@ -321,6 +325,23 @@ fn navigate(i: usize, count: usize, cols: usize, key: &Key) -> Option<usize> {
     })
 }
 impl PosterGrid {
+    /// Recalculate the navigation stride without a paint context after reflow.
+    pub fn columns(&self, gap: f32) -> usize {
+        let gap = gap.max(0.);
+        ((self.width.max(1.) + gap) / (self.min_card.max(48.) + gap)).floor().max(1.) as usize
+    }
+
+    /// Column count, card width and virtual row stride. Use this for custom
+    /// cells (e.g. a secondary caption, selection gestures or context menu).
+    pub fn geometry(&self, p: Paint, gap: f32, caption: f32) -> (usize, f32, f32) {
+        let gap = gap.max(0.);
+        let w = self.width.max(1.);
+        let cols = self.columns(gap);
+        let width = ((w + gap) / cols as f32 - gap).max(1.);
+        let h = self.aspect.height(width) + p.strong().line_height + 6. + gap;
+        (cols, width, h + caption.max(0.))
+    }
+
     pub fn build<S: 'static>(
         self,
         p: Paint,
@@ -329,11 +350,8 @@ impl PosterGrid {
         select: fn(&mut S, usize),
         open: fn(&mut S, &str),
     ) -> El {
+        let (cols, width, h) = self.geometry(p, 14., 0.);
         let gap = 14.;
-        let w = self.width.max(1.);
-        let cols = ((w + gap) / (self.min_card.max(48.) + gap)).floor().max(1.) as usize;
-        let width = ((w + gap) / cols as f32 - gap).max(1.);
-        let h = self.aspect.height(width) + p.strong().line_height + 6. + gap;
         let id = key.to_owned();
         let scroll = format!("{id}-scroll");
         let prefix = id.clone();
