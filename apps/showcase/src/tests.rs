@@ -628,7 +628,7 @@ fn closing_overlays_returns_focus_to_live_controls() {
         (Dialog::StopRun(0), View::Runs, "stop-run"),
     ] {
         let mut rt = live();
-        rt.update(|s, _| { s.go(view); s.run = 0; });
+        rt.update(|s, _| { s.go(view); s.select_run(0); });
         rt.frame(1.);
         rt.update(|s, _| s.open_dialog(dialog));
         rt.frame(0.01);
@@ -669,7 +669,7 @@ fn search_keeps_only_visible_picks() {
 #[test]
 fn close_uses_a_live_fallback_when_the_trigger_disappears() {
     let mut rt = live();
-    rt.update(|s, _| { s.go(View::Runs); s.run = 0; });
+    rt.update(|s, _| { s.go(View::Runs); s.select_run(0); });
     rt.frame(1.);
     rt.click("stop-run");
     rt.frame(0.01);
@@ -685,4 +685,36 @@ fn close_uses_a_live_fallback_when_the_trigger_disappears() {
     press(&mut rt, rune::Key::Escape);
     rt.frame(1.);
     assert_eq!(rt.presented_focus_key(), Some("search"));
+}
+
+#[test]
+fn filtered_table_and_report_share_run_identity() {
+    let mut rt = live();
+    rt.update(|s, _| s.go(View::Runs));
+    rt.frame(1.);
+    rt.click("tab-better");
+    rt.frame(0.1);
+    assert_eq!(rt.state.run_filter, RunFilter::Better);
+    let visible = rt.state.visible_runs();
+    assert_eq!(rt.state.run, visible[0]);
+    assert_eq!(rt.state.run_table.cursor(), Some(RUNS[visible[0]].id));
+    rt.click(RUNS[visible[1]].id);
+    rt.frame(0.1);
+    assert_eq!(rt.state.run, visible[1]);
+    assert_eq!(rt.state.run_table.cursor(), Some(RUNS[visible[1]].id));
+    press(&mut rt, rune::Key::Down);
+    assert_eq!(rt.state.run, visible[2]);
+    assert_eq!(rt.state.run_table.cursor(), Some(RUNS[visible[2]].id));
+}
+
+#[test]
+fn palette_focus_lands_on_the_editor_and_typing_filters() {
+    let mut rt = live();
+    press(&mut rt, rune::Key::Command('k'));
+    assert_eq!(rt.presented_focus_key(), Some("palette-search"));
+    rt.paste("archive");
+    rt.frame(0.01);
+    assert_eq!(rt.state.palette.query().text, "archive");
+    let search = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("palette-search")).unwrap();
+    assert!(search.rect[3] >= 24.);
 }

@@ -1,13 +1,14 @@
 //! Training runs: a table of figures beside the report on the one selected.
 
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Cell, TableColumn};
+use rune::{Align, Color, El, ScrollSpec, Tx, col, el, row, text};
 use rune_ui::{
-    Button, ButtonSize, ButtonTone, CopyButton, LineChart, Paint, Series, SplitPane, TabBar, TabItem, Toast, list,
+    Button, ButtonSize, ButtonTone, CopyButton, DataTable, LineChart, Paint, Series, SplitPane, TabBar, TabItem, Toast, list,
     ornament, sparkline_about, surface, tabs,
 };
 
 use super::mail::TOOLBAR_H;
-use crate::data::{self, BASELINE, BASELINE_RMSE, Outcome, RUNS, Run, signed, thousands};
+use crate::data::{self, BASELINE, Outcome, RUNS, Run, signed, thousands};
 use crate::state::{App, Dialog, RunFilter};
 
 pub fn view(s: &App, p: Paint) -> El {
@@ -18,15 +19,6 @@ pub fn view(s: &App, p: Paint) -> El {
 const CURVE_N: usize = 48;
 /// What every curve is scaled between, in centimetres.
 const CURVE_RANGE: (f32, f32) = (6.0, 32.0);
-
-/// Column widths: run, figure, difference, curve, when.
-const COL_RUN: f32 = 132.0;
-const COL_FIG: f32 = 50.0;
-const COL_DELTA: f32 = 54.0;
-/// Air between the figures and the gap line.
-const CURVE_GAP: f32 = 20.0;
-const COL_CURVE: f32 = 76.0;
-const COL_WHEN: f32 = 86.0;
 
 fn outcome_of(s: &App, index: usize) -> Outcome {
     let run = &RUNS[index];
@@ -46,7 +38,7 @@ fn toolbar(s: &App, p: Paint) -> El {
         .on_pick(|s: &mut App, id: &str| {
             s.run_filter = RunFilter::from_key(id);
             if let Some(&first) = s.visible_runs().first() {
-                s.run = first;
+                s.select_run(first);
             }
         })
         .build(p);
@@ -61,146 +53,68 @@ fn toolbar(s: &App, p: Paint) -> El {
         .child(filters.grow(1.0).shrink().min_w(0.0))
 }
 
-/// The pane's edge inset and a row's inner padding, matching the kit's list rows.
-fn insets(p: Paint) -> (f32, f32) {
-    let rail = list::text_rail(p);
-    let flush = p.m.radii.md == 0.0
-        || matches!(
-            p.spec.idiom.selection,
-            rune_ui::Selection::Bar | rune_ui::Selection::Rules | rune_ui::Selection::Cursor
-        );
-    let mx = if flush { 0.0 } else { 6.0 };
-    (mx, rail - mx)
-}
-
-fn head(s: &App, p: Paint) -> El {
-    let (mx, lead) = insets(p);
-    let label = |copy: &str| text(p.format_label(copy)).font(p.tabular(p.label())).color(p.label_ink()).truncate();
-    let mut head = row()
-        .key("runs-head")
-        .w_full()
-        .h(30.0)
-        .pl(mx + lead)
-        .pr(mx + p.m.row_px - mx)
-        .center_y()
-        .child(row().w(COL_RUN).child(label("Run")))
-        .child(row().grow(1.0).shrink().min_w(0.0).child(label("What changed")))
-        // Each header sits over its own column and is short enough for the widest face.
-        // Every figure under its own heading: the error, how far it moved, and its history.
-        .child(row().w(COL_FIG).justify_end().child(label("RMSE")))
-        .child(row().w(COL_DELTA).justify_end().child(label("\u{394}")))
-        .child(row().w(COL_CURVE + CURVE_GAP).justify_end().child(label("vs base")));
-    if !s.report.open {
-        head = head.child(row().w(COL_WHEN).justify_end().child(label("Started")));
-    }
-    head
-}
-
 fn table(s: &App, p: Paint) -> El {
+    // The same filtered projection feeds virtual row identity and every cell. Never
+    // interpret a display index as a run index when the filter is active.
     let visible = s.visible_runs();
-    let mut rows = ornament::SelectionTrack::new(col().key("run-rows").w_full().pt(2.0).pb(10.0).instant_changes());
-    for &i in &visible {
-        if s.run == i {
-            rows = rows.selection(p, "run-cursor", insets(p).0);
+    let count = visible.len();
+    let ids = visible.clone();
+    let table = DataTable::new(
+        |s: &App| &s.run_table,
+        |s| &mut s.run_table,
+        move |_| count,
+        move |_, i| RUNS[ids[i]].id.into(),
+    )
+    .configure(|table| {
+        let column = |key, title, weight, sample: &str| {
+            let title = p.format_label(title);
+            let label = rune::text::measure(&title, &[], p.label(), None).0;
+            let value = rune::text::measure(sample, &[], p.tabular(p.row_title()), None).0;
+            TableColumn::new(key, title).resizable(false).flex(weight).min(label.max(value).ceil() + 2.0 * p.m.row_px)
+        };
+        let table = table
+            .column(column("id", "Run", 3., "v0.9.3-bathy30").row_header(true))
+            .column(column("change", "What changed", 5., ""))
+            .column(column("rmse", "RMSE", 1., "11.2").align(Align::End))
+            .column(column("delta", "Δ", 1., "+2.8").align(Align::End))
+            .column(column("gap", "vs base", 2., "00000000").align(Align::End))
+            .on_select(|s, id, _| {
+                if let Some(index) = RUNS.iter().position(|run| run.id == id) {
+                    s.select_run(index);
+                }
+            })
+            .on_open(|s, _, _| s.report.open = true);
+        if s.report.open { table } else {
+            table.column(column("started", "Started", 2., "Today 09:40").align(Align::End))
         }
-        rows = rows.push(run_row(s, p, i));
-    }
-    col()
-        .key("runs-table")
-        .w_full()
-        .h_full()
-        .min_w(0.0)
-        .min_h(0.0)
+    })
+    .build(p, s, move |s, i, key| run_cell(s, p, visible[i], key), |_, _, _, _| {});
+    col().key("runs-table").w_full().h_full().min_w(0.0).min_h(0.0)
         .child(toolbar(s, p))
         .child(p.divider())
-        .child(head(s, p))
-        .child(surface::well(rows.build().key("runs-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
+        .child(table.grow(1.0).min_h(0.0).min_w(0.0).mb(p.m.row_px))
 }
 
-fn run_row(s: &App, p: Paint, index: usize) -> El {
+fn run_cell(s: &App, p: Paint, index: usize, key: &str) -> Cell {
     let run = &RUNS[index];
-    let on = s.run == index;
     let outcome = outcome_of(s, index);
-    let knocked = on && ornament::selection_is_solid(p);
-    let (on_ink, on_muted) = ornament::selected_inks(p);
-    let ink = if on { on_ink } else { p.text() };
-    let muted = if on { on_muted } else { p.muted() };
-    let faint = if on { on_muted } else { p.faint() };
-    let prose = if p.theme == rune_ui::DirectionTheme::EvangelionNerv { ink } else { muted };
-    let (mx, lead) = insets(p);
-    let figure = p.tabular(p.row_title());
-
-    // The one mark in the table: a run that is training right now.
-    let live = matches!(outcome, Outcome::Running { .. });
-    let mark = if live {
-        ornament::marker(p, if knocked { on_ink } else { p.success() }, true).w(18.0)
-    } else {
-        row().key("marker").w(18.0).h(16.0).a11y_hidden()
-    };
-
-    let figures = match outcome {
-        Outcome::Running { step } => {
-            let progress = step as f32 / run.steps.max(1) as f32;
-            let signal = if knocked { on_ink } else { p.success() };
-            row().w(COL_FIG + COL_DELTA).justify_end().center_y().gap(6.0)
-                .child(el().w(42.0).h(3.0).fill(signal.alpha(0.18)).child(el().w(42.0 * progress).h_full().fill(signal)))
-                .child(text(format!("{:.0}%", 100.0 * progress)).font(figure).color(signal).nowrap())
+    match key {
+        "id" => Cell::text(run.id),
+        "change" => Cell::text(run.change),
+        "rmse" => match outcome {
+            Outcome::Running { .. } => Cell::text(format!("{:.0}%", run.progress() * 100.)).mono(),
+            Outcome::Diverged { .. } => Cell::text("NaN").mono(),
+            Outcome::Finished => Cell::text(run.rmse.map_or_else(|| "–".to_owned(), |r| format!("{r:.1}"))).mono(),
+        },
+        "delta" => Cell::text(signed(run.delta())).mono(),
+        "started" => Cell::text(run.started).mono(),
+        _ => {
+            let ink = if s.run == index { ornament::selected_inks(p).0 } else { p.muted() };
+            let curve = sparkline_about(p, &data::against_baseline(run, CURVE_N), CURVE_N,
+                data::GAP_RANGE, (p.row_title().size * 4., 18.), ink, Some(0.));
+            Cell::el(curve).label(format!("{} versus baseline", run.id))
         }
-        Outcome::Diverged { .. } => row()
-            .w(COL_FIG + COL_DELTA)
-            .justify_end()
-            .child(text("diverged").font(p.row_title()).color(if knocked { on_ink } else { p.danger() }).nowrap()),
-        Outcome::Finished => {
-            let delta = run.delta();
-            let moved = delta.is_some_and(|d| d.abs() >= 0.05);
-            row()
-                .w(COL_FIG + COL_DELTA)
-                .child(row().w(COL_FIG).justify_end().child(
-                    text(run.rmse.map_or_else(|| "–".to_owned(), |r| format!("{r:.1}"))).font(figure).color(ink).nowrap(),
-                ))
-                .child(row().w(COL_DELTA).justify_end().child(
-                    text(signed(delta)).font(figure).color(if moved { muted } else { faint }).nowrap(),
-                ))
-        }
-    };
-
-    let curve_ink = match outcome {
-        Outcome::Diverged { .. } if !knocked => p.danger(),
-        _ => muted,
-    };
-    // The gap to the baseline across the schedule: above the rule is worse, below is better,
-    // and where the line leaves it is when the change began to matter.
-    let curve = sparkline_about(
-        p,
-        &data::against_baseline(run, CURVE_N),
-        CURVE_N,
-        data::GAP_RANGE,
-        (COL_CURVE, 20.0),
-        curve_ink,
-        Some(0.0),
-    );
-
-    let radius = p.m.radii.md;
-    let mut r = row().key(format!("run-{}", run.id)).h(list::row_height(p)).mx(mx).pl(lead - 18.0).pr(p.m.row_px - mx).center_y();
-    r = if on {
-        r
-    } else {
-        rune_ui::interact::hover_row(r, p, radius)
-    };
-    let name_font = if run.id == BASELINE || on { p.strong() } else { p.row_title() };
-    r = r
-        .role("row")
-        .label(run.id)
-        .on_press(move |s: &mut App| s.run = index)
-        .child(mark)
-        .child(row().w(COL_RUN).pr(12.0).child(text(run.id).font(name_font).color(ink).truncate()))
-        .child(row().grow(1.0).shrink().min_w(0.0).pr(12.0).child(text(run.change).font(p.row_title()).color(prose).truncate().help(run.change)))
-        .child(figures)
-        .child(row().w(COL_CURVE + CURVE_GAP).justify_end().child(curve));
-    if !s.report.open {
-        r = r.child(row().w(COL_WHEN).justify_end().child(text(run.started).font(p.tabular(p.meta())).color(faint).nowrap()));
     }
-    r
 }
 
 const REPORT_PX: f32 = 30.0;
@@ -217,7 +131,7 @@ fn report(s: &App, p: Paint) -> El {
     page = page.child(figures(p, run, outcome));
     page = page.child(section(p, "validation", "Validation RMSE by step, cm", chart(p, run, inner, s.sample)));
     if let Some(groups) = data::station_groups(run).filter(|_| outcome == Outcome::Finished) {
-        page = page.child(section(p, "groups", "By station group", group_table(p, run, &groups)));
+        page = page.child(section(p, "groups", "By station group", group_table(p, &groups)));
     }
     let diff = data::config_diff(run);
     if !diff.is_empty() {
@@ -411,44 +325,43 @@ fn chart(p: Paint, run: &Run, width: f32, sample: Option<usize>) -> El {
     chart.inspect(sample, |s: &mut App, i| s.sample = i).build(p)
 }
 
-fn group_table(p: Paint, run: &Run, groups: &[(&'static str, u32, f32, f32); 3]) -> El {
+fn group_table(p: Paint, groups: &[(&'static str, u32, f32, f32); 3]) -> El {
     let figure = p.tabular(p.row_title());
-    let cell = |w: f32, el: El| row().w(w).justify_end().child(el);
+    let cell = |el: El| row().min_w(0.0).justify_end().child(el);
+    let grid = || row().w_full().grid_columns(&[2., 1.4, 1., 1., 1.].map(|weight| rune::GridTrack::new(0., weight)));
     let head = |copy: &str| text(p.format_label(copy)).font(p.meta()).color(p.faint()).nowrap();
     let mut t = col().key("group-table").w_full().child(
-        row()
+        grid()
             .key("group-head")
             .w_full()
             .h(24.0)
             .center_y()
             .child(row().grow(1.0).min_w(0.0).child(head("Group")))
-            .child(cell(60.0, head("Gauges")))
-            .child(cell(72.0, head("Base")))
-            .child(cell(72.0, head("Run")))
-            .child(cell(60.0, head("\u{394}"))),
+            .child(cell(head("Gauges")))
+            .child(cell(head("Base")))
+            .child(cell(head("Run")))
+            .child(cell(head("\u{394}"))),
     );
     for (i, (name, gauges, base, this)) in groups.iter().enumerate() {
         let total = i == groups.len() - 1;
         let delta = this - base;
         let weight = if total { p.strong() } else { p.row_title() };
         t = t.child(
-            row()
+            grid()
                 .key(format!("group-{i}"))
                 .w_full()
                 .h(30.0)
                 .center_y()
                 .border_sides([p.hair.max(0.5), 0.0, 0.0, 0.0], if total { p.spec.border_strong } else { p.spec.border })
                 .child(row().grow(1.0).min_w(0.0).child(text(*name).font(weight).color(p.text()).truncate()))
-                .child(cell(60.0, text(gauges.to_string()).font(figure).color(p.muted()).nowrap()))
-                .child(cell(72.0, text(format!("{base:.1}")).font(figure).color(p.muted()).nowrap()))
-                .child(cell(72.0, text(format!("{this:.1}")).font(p.tabular(weight)).color(p.text()).nowrap()))
+                .child(cell(text(gauges.to_string()).font(figure).color(p.muted()).nowrap()))
+                .child(cell(text(format!("{base:.1}")).font(figure).color(p.muted()).nowrap()))
+                .child(cell(text(format!("{this:.1}")).font(p.tabular(weight)).color(p.text()).nowrap()))
                 .child(cell(
-                    60.0,
                     text(signed(Some(delta))).font(figure).color(if delta.abs() >= 0.05 { p.text() } else { p.faint() }).nowrap(),
                 )),
         );
     }
-    let _ = (run, BASELINE_RMSE);
     t
 }
 
