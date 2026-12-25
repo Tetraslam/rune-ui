@@ -67,6 +67,24 @@ fn vector_ink(node: &mut El, ink: Color) {
 }
 fn probe<S: Demo, const MODE: u8>(s: &S, cx: &mut Cx<S>) -> El {
     fn tint<const MODE: u8>(node: &mut El, color: Color) {
+        // Lazy rows don't exist during view construction. Wrap just the source,
+        // leaving the original axis, estimates, keys and viewport intact.
+        if let Some(source) = node.cold.rare_get().and_then(|r| r.virtual_rows.clone()) {
+            let keys = source.clone();
+            let mut wrapped = rune::el().virtual_rows_erased_key_with(
+                source.count,
+                1.,
+                move |s, i, emit| {
+                    emit(keys.collect_keys_range(s.into_inner(), i..i + 1)[0].as_str());
+                },
+                move |s, i| {
+                    let mut row = source.build_row_unrecorded(s.into_inner(), i);
+                    tint::<MODE>(&mut row, color);
+                    row
+                },
+            );
+            node.cold_mut().virtual_rows = wrapped.cold_mut().virtual_rows.take();
+        }
         if MODE >= 3 {
             vector_ink(node, color)
         } else {
@@ -377,7 +395,7 @@ fn split(l: &[u8], a: &[u8], b: &[u8], r: &[u8]) -> bool {
             a[i].abs_diff(l[i]) > 24 && b[i].abs_diff(r[i]) > 24 && a[i].abs_diff(b[i]) > 24
         })
 }
-use rune_ui::{DirectionTheme, Selection, Texture};
+use rune_ui::{DirectionTheme, Selection, Texture, theme::TabStyle};
 type Bounds = [usize; 4];
 struct Plates {
     vector: RgbaFrame,
@@ -464,6 +482,8 @@ impl Plates {
             bounds: [l, t, r, b],
             parent: [pl, pt, pr, pb],
             has_vector,
+            tab,
+            ticks,
         } = row;
         let mut errors = vec![];
         let mut count = 0;
@@ -515,35 +535,55 @@ impl Plates {
             let i = self.index(x, y);
             self.structural(i) && contrast(&self.bg.bytes[i..], ref_color) >= floor
         };
-        let invisible = match kind {
-            Selection::Rules => {
-                if ratio > 1.15 {
-                    errors.push(format!("[SELECTION_BRICK_VIOLATION] {ratio:.2}:1 > 1.15"));
-                }
-                let band = px(2.).min(b - t);
-                ![t, b - band].into_iter().any(|y| {
-                    (y..y + band).any(|y| {
-                        (l + dx..r - dx).filter(|&x| hit(x, y, &base, 2.)).count() * 2
-                            >= r - l - 2 * dx
+        // A tab's active indicator is independent of the list-row idiom.
+        // Require coverage across half the label, not a lone bright pixel.
+        let rule = |y| {
+            (l + dx..r - dx)
+                .filter(|&x| hit(x, y, &fill, 2.) && hit(x, y, &base, 2.))
+                .count()
+                * 2
+                >= r - l - 2 * dx
+        };
+        let invisible = match tab {
+            Some(TabStyle::Underline) => !(b.saturating_sub(px(3.)).max(t)..b).any(rule),
+            Some(TabStyle::Folder) => {
+                let side = |x| {
+                    (t + dy..b - dy).filter(|&y| hit(x, y, &fill, 2.)).count() * 2 >= b - t - 2 * dy
+                };
+                !(t.saturating_sub(px(3.)).max(pt)..t + 1).any(rule)
+                    || !(l..(l + px(2.)).min(r)).any(side)
+                    || !(r.saturating_sub(px(2.)).max(l)..r).any(side)
+            }
+            _ => match kind {
+                Selection::Rules => {
+                    if ratio > 1.15 {
+                        errors.push(format!("[SELECTION_BRICK_VIOLATION] {ratio:.2}:1 > 1.15"));
+                    }
+                    let band = px(2.).min(b - t);
+                    ![t, b - band].into_iter().any(|y| {
+                        (y..y + band).any(|y| {
+                            (l + dx..r - dx).filter(|&x| hit(x, y, &base, 2.)).count() * 2
+                                >= r - l - 2 * dx
+                        })
                     })
-                })
-            }
-            Selection::Bar => {
-                let width = px(4.).min(r - l);
-                ratio < 1.20
-                    && coords([l, t, l + width, b])
-                        .filter(|&(x, y)| hit(x, y, &base, 2.8))
-                        .count()
-                        * 5
-                        < 3 * width * (b - t)
-            }
-            _ => {
-                ratio < 1.25
-                    && (0..3)
-                        .map(|i| f64::from(fill[i].abs_diff(base[i])).powi(2))
-                        .sum::<f64>()
-                        < 14. * 14.
-            }
+                }
+                Selection::Bar => {
+                    let width = px(4.).min(r - l);
+                    ratio < 1.20
+                        && coords([l, t, l + width, b])
+                            .filter(|&(x, y)| hit(x, y, &base, 2.8))
+                            .count()
+                            * 5
+                            < 3 * width * (b - t)
+                }
+                _ => {
+                    ratio < 1.25
+                        && (0..3)
+                            .map(|i| f64::from(fill[i].abs_diff(base[i])).powi(2))
+                            .sum::<f64>()
+                            < 14. * 14.
+                }
+            },
         };
         if invisible {
             errors.push(format!(
@@ -552,8 +592,9 @@ impl Plates {
         }
         if ratio >= 1.25
             && let Some(x) = (l + px(4.)..r.saturating_sub(px(4.))).find(|&x| {
-                (t + dy..b - dy).filter(|&y| hit(x, y, &fill, 1.30)).count() * 10
-                    >= 7 * (b - t - 2 * dy)
+                !ticks.iter().any(|tick| tick.contains(&x))
+                    && (t + dy..b - dy).filter(|&y| hit(x, y, &fill, 1.30)).count() * 10
+                        >= 7 * (b - t - 2 * dy)
             })
         {
             errors.push(format!("[SELECTION_GUIDE_GASH] x={x}"));
@@ -565,6 +606,33 @@ struct Row {
     bounds: Bounds,
     parent: Bounds,
     has_vector: bool,
+    tab: Option<TabStyle>,
+    ticks: Vec<std::ops::Range<usize>>,
+}
+// Waterfall lanes draw a calibrated grid behind a duration bar. Only exempt
+// the ticks themselves, never the whole lane or the tree's indentation guides.
+fn axis_ticks([l, t, w, h]: Rect, children: &[Rect], scale: f32) -> Vec<std::ops::Range<usize>> {
+    let mut xs = Vec::new();
+    let mut bar = false;
+    for &[x, y, width, height] in children {
+        if width <= 1.5 && y == t && height == h {
+            xs.push(x);
+        } else if width >= 2. && height < h * 0.6 && y > t && y + height < t + h {
+            bar = true;
+        }
+    }
+    if !bar
+        || xs.len() < 4
+        || xs
+            .iter()
+            .enumerate()
+            .any(|(i, x)| (x - l - w * i as f32 / (xs.len() - 1) as f32).abs() > 0.51)
+    {
+        return vec![];
+    }
+    xs.into_iter()
+        .map(|x| (x * scale).floor() as usize..((x + 1.) * scale).ceil() as usize)
+        .collect()
 }
 fn coords([l, t, r, b]: Bounds) -> impl Iterator<Item = (usize, usize)> {
     (t..b).flat_map(move |y| (l..r).map(move |x| (x, y)))
@@ -630,12 +698,21 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
             })
             .map(|(_, n)| n.path.as_str())
             .collect();
+        let scrims: Vec<_> = elements
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| visible(*i) && e.key.as_deref().is_some_and(|k| k.ends_with("-scrim")))
+            .collect();
         let selected: Vec<_> = elements
             .iter()
             .enumerate()
             .filter(|(i, e)| {
                 visible(*i)
                     && e.visible[3] >= 14.
+                    && !(e.inert
+                        && scrims
+                            .iter()
+                            .any(|(j, s)| j > i && covers(s.visible, e.visible)))
                     && (e.item_selected || accessible.contains(e.path.as_str()))
                     && matches!(
                         e.role,
@@ -666,15 +743,37 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
                 .unwrap_or(row);
             let has_vector = elements.iter().enumerate().any(|(k, v)| {
                 !v.exiting
+                    && v.visible[2] > 0.
+                    && v.visible[3] > 0.
                     && vectors.contains(v.path.as_str())
                     && (k == i || ancestors(k).any(|j| j == i))
             });
+            let ticks = elements
+                .iter()
+                .enumerate()
+                .filter(|(k, v)| {
+                    visible(*k)
+                        && v.parent == Some(i)
+                        && v.role == "group"
+                        && v.rect[3] == e.rect[3]
+                })
+                .flat_map(|(k, v)| {
+                    let children: Vec<_> = elements
+                        .iter()
+                        .filter(|child| child.parent == Some(k) && !child.exiting)
+                        .map(|child| child.rect)
+                        .collect();
+                    axis_ticks(v.rect, &children, a.scale)
+                })
+                .collect();
             for error in plates.selection(
                 &frame,
                 Row {
                     bounds: row,
                     parent,
                     has_vector,
+                    tab: (e.role == "tab").then_some(spec.idiom.tab),
+                    ticks,
                 },
                 spec.idiom.selection,
                 a.scale,
@@ -706,6 +805,10 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
                 .enumerate()
                 .filter(|(j, e)| {
                     visible(*j)
+                        && !(e.role == "gridcell"
+                            && ancestors(*j)
+                                .take_while(|&k| k != i)
+                                .any(|k| elements[k].role == "row"))
                         && matches!(
                             e.role,
                             "treeitem" | "listitem" | "option" | "row" | "gridcell"
@@ -730,6 +833,7 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
             .filter(|(i, e)| {
                 visible(*i)
                     && (e.focusable
+                        || small_chrome(e.rect, e.fill.a > 0. || e.border_color.is_some())
                         || e.rect[2] <= 2.
                         || e.rect[3] <= 2.
                         || matches!(
@@ -855,6 +959,14 @@ fn ground_audit(
     } else {
         Err(failures.join("\n"))
     }
+}
+// Repeated non-interactive keycaps and badges survive the transparent text
+// plate. Their edges are chrome, not evidence of a repeating paper stock.
+fn small_chrome([_, _, w, h]: Rect, painted: bool) -> bool {
+    painted && w <= 64. && h <= 32.
+}
+fn covers([x, y, w, h]: Rect, [l, t, width, height]: Rect) -> bool {
+    x <= l && y <= t && x + w >= l + width && y + h >= t + height
 }
 fn dominant(samples: &[[u8; 3]]) -> Option<[u8; 3]> {
     let mut bins = [0usize; 4096];
@@ -994,11 +1106,94 @@ mod tests {
                 bounds: [5, 15, 55, 45],
                 parent: [0, 0, 60, 60],
                 has_vector,
+                tab: None,
+                ticks: vec![],
             },
             kind,
             1.,
         )
         .join(" ")
+    }
+    #[test]
+    fn mask_painted_keycaps_but_not_text_or_panes() {
+        assert!(small_chrome([898., 760., 17., 17.], true));
+        assert!(!small_chrome([898., 760., 17., 17.], false));
+        assert!(!small_chrome([0., 0., 230., 256.], true));
+    }
+    #[test]
+    fn chart_ticks_require_a_regular_scale_and_data() {
+        let lane = [10., 0., 60., 25.];
+        let mut children = [10., 30., 50., 70.].map(|x| [x, 0., 1., 25.]).to_vec();
+        assert!(axis_ticks(lane, &children, 1.25).is_empty());
+        children.push([15., 8., 23., 9.]);
+        assert_eq!(
+            axis_ticks(lane, &children, 1.25),
+            [12..14, 37..39, 62..64, 87..89]
+        );
+        children[1][0] += 2.;
+        assert!(axis_ticks(lane, &children, 1.25).is_empty());
+    }
+    #[test]
+    fn partial_scrims_do_not_exempt_a_selection() {
+        let scrim = [10., 0., 90., 100.];
+        assert!(covers(scrim, [10., 10., 90., 25.]));
+        assert!(!covers(scrim, [9., 10., 90., 25.]));
+        assert!(!covers(scrim, [10., 90., 90., 25.]));
+    }
+    #[test]
+    #[ignore = "requires headless GPU"]
+    fn virtual_tree_icons_and_table_rows_are_probed() {
+        let a = Appearance {
+            scale: 1.25,
+            dark: true,
+            ..Default::default()
+        };
+        audit_selections::<atelier::Atelier>(
+            atelier::Atelier::CASES,
+            a,
+            DirectionTheme::BraunFunctionalism,
+        )
+        .unwrap();
+        audit_selections::<telemetry::App>(
+            telemetry::App::CASES,
+            a,
+            DirectionTheme::EvangelionNerv,
+        )
+        .unwrap();
+    }
+    #[test]
+    fn tab_marks_are_not_list_bars() {
+        let test = |p: &Plates, tab| {
+            p.selection(
+                &p.bg,
+                Row {
+                    bounds: [5, 15, 55, 45],
+                    parent: [0, 0, 60, 60],
+                    has_vector: false,
+                    tab: Some(tab),
+                    ticks: vec![],
+                },
+                Selection::Bar,
+                1.25,
+            )
+        };
+        let mut p = fixture(255);
+        let paint = |p: &mut Plates, bounds| {
+            for (x, y) in coords(bounds) {
+                let i = p.index(x, y);
+                p.bg.bytes[i..i + 3].fill(0);
+            }
+        };
+        paint(&mut p, [5, 44, 12, 45]);
+        assert!(!test(&p, TabStyle::Underline).is_empty());
+        paint(&mut p, [5, 43, 55, 45]);
+        assert!(test(&p, TabStyle::Underline).is_empty());
+        assert!(!check(&p, Selection::Bar, false).is_empty());
+        paint(&mut p, [5, 13, 55, 14]);
+        assert!(!test(&p, TabStyle::Folder).is_empty());
+        paint(&mut p, [5, 13, 6, 45]);
+        paint(&mut p, [54, 13, 55, 45]);
+        assert!(test(&p, TabStyle::Folder).is_empty());
     }
     #[test]
     fn selection_uses_parent_ground_and_edge_idiom() {
