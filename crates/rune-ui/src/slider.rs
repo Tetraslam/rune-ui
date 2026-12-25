@@ -3,6 +3,113 @@ use crate::{DirectionTheme as Theme, Paint};
 use rune::{El, GridTrack, Tx, el};
 use rune_kit::{ControlSize, Kit, State};
 
+/// The same scale and cap are used on both scalar fields and time axes. Geometry
+/// stays independent of the native slider's capture, keyboard and focus target.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ScrubberLook {
+    Fader, Needle, Scope, Dot, Square, Written, Bevel, Gel, Plain,
+}
+
+impl ScrubberLook {
+    pub(crate) fn of(theme: Theme) -> Self {
+        match theme {
+            Theme::BraunFunctionalism => Self::Fader,
+            Theme::WarmPaper | Theme::Lens => Self::Needle,
+            Theme::HardwareSpecimen => Self::Scope,
+            Theme::TufteDataInk => Self::Dot,
+            Theme::SwissTypographic => Self::Square,
+            Theme::RawText => Self::Written,
+            Theme::RetroWin95 => Self::Bevel,
+            Theme::FrutigerAero => Self::Gel,
+            _ => Self::Plain,
+        }
+    }
+
+    pub(crate) fn geometry(self, size: f32) -> (f32, f32, f32) {
+        let h = (size * 0.68).round();
+        match self {
+            Self::Fader => (3., (h * 0.52).round(), h),
+            Self::Needle => (2., 4., h),
+            Self::Scope => (5., 2., h),
+            Self::Dot => (1., 6., 6.),
+            Self::Square => (4., 10., 10.),
+            Self::Written => (6., 7., 14.),
+            Self::Bevel => (4., 10., h),
+            Self::Gel => (5., h, h),
+            Self::Plain => (3., 4., h),
+        }
+    }
+
+    pub(crate) fn signal(self, p: Paint) -> rune::Color {
+        match self {
+            Self::Square | Self::Written | Self::Dot => p.text(),
+            Self::Scope => p.spec.accent,
+            _ => p.accent_fill(),
+        }
+    }
+
+    pub(crate) fn track(self, line: El, p: Paint, played: bool, signal: rune::Color) -> El {
+        let ink = if played { signal } else { p.spec.border_strong };
+        match self {
+            Self::Bevel => crate::surface::bevel(line.fill(p.spec.bg_panel), p, false),
+            Self::Gel if played => line.radius(2.5).gradient(crate::color::srgb(0x2a9bdf), crate::surface::sapphire(p))
+                .child(el().key("specular").pin(Some(1.), Some(0.), Some(1.), None).h(2.)
+                    .gradient(rune::Color::WHITE.alpha(0.85), rune::Color::WHITE.alpha(0.18)).inert()),
+            Self::Written if played => pattern(line.fill(p.spec.bg_panel), ink, &EQUAL, [8., 6.]),
+            Self::Written => pattern(line, p.muted(), &DASH, [8., 6.]),
+            Self::Scope => pattern(line, ink, &SEGMENT, [5., 5.]),
+            Self::Needle | Self::Gel => line.fill(ink).radius(2.),
+            _ => line.fill(ink),
+        }
+    }
+
+    pub(crate) fn scale(self, rail: El, p: Paint, hit: f32) -> El {
+        match self {
+            Self::Scope | Self::Fader => {
+                let marks = el().key("scale").absolute(0., hit / 2. + 5.).w_full().h(4.).inert().a11y_hidden();
+                rail.child(pattern(marks, p.muted(), &TICKS, [20., 4.]))
+            }
+            Self::Written => {
+                let bracket = |s| rune::text(s).font(p.row_title()).color(p.text()).inert().a11y_hidden();
+                let top = (hit - p.row_title().line_height) / 2.;
+                rail.child(bracket("[").absolute(-7., top)).child(bracket("]").pin(None, Some(top), Some(-7.), None))
+            }
+            _ => rail,
+        }
+    }
+
+    pub(crate) fn cap(self, knob: El, p: Paint, h: f32) -> El {
+        let knob = knob.center().fill(p.text());
+        match self {
+            Self::Fader => knob.border(1., p.spec.border).child(el().size(1., h * 0.5).fill(p.spec.bg_panel)),
+            Self::Scope => knob.fill(p.spec.accent),
+            Self::Dot => knob.radius(h / 2.).fill(p.accent()),
+            Self::Square => knob.fill(p.spec.bg_panel).border(1., p.text()),
+            Self::Bevel => crate::surface::bevel(knob.fill(p.spec.bg_panel), p, true),
+            Self::Gel => crate::surface::aqua_gel(knob, p, h / 2.),
+            _ => knob,
+        }
+    }
+}
+
+// A fixed-pitch glyph strip stays aligned across both halves of a moving rail.
+thread_local! {
+    static EQUAL: rune::Pixels = mask(&["######..", "........", "........", "######.."]);
+    static DASH: rune::Pixels = mask(&["......", "#####.", "......"]);
+    static SEGMENT: rune::Pixels = mask(&["####."]);
+    static TICKS: rune::Pixels = mask(&["#....#....#....#....", "#..................."]);
+}
+
+fn mask(rows: &[&str]) -> rune::Pixels {
+    let bytes = rows.iter().flat_map(|s| s.bytes())
+        .flat_map(|c| [255, 255, 255, if c == b'#' { 255 } else { 0 }]).collect();
+    rune::Pixels::from_rgba(rows[0].len() as u32, rows.len() as u32, bytes)
+}
+
+fn pattern(line: El, ink: rune::Color, mask: &'static std::thread::LocalKey<rune::Pixels>, pitch: [f32; 2]) -> El {
+    mask.with(|tile| line.pixels_tile(tile, pitch).pixels_tint(ink).image_filter(rune::ImageFilter::Nearest))
+}
+
 pub struct Slider {
     inner: rune_headless::Slider,
     label: Option<String>,
@@ -133,7 +240,8 @@ impl Slider {
         self.render(p.k, Some(p))
     }
     fn render(self, k: &Kit, paint: Option<Paint>) -> El {
-        let accent = self.accent.unwrap_or(k.c.bg_accent);
+        let look = paint.map_or(ScrubberLook::Plain, |p| ScrubberLook::of(p.theme));
+        let accent = self.accent.unwrap_or_else(|| paint.map_or(k.c.bg_accent, |p| look.signal(p)));
         let visual: f32 = match self.size {
             ControlSize::Mini => 16.,
             ControlSize::Small => 20.,
@@ -142,26 +250,13 @@ impl Slider {
             _ => 24.,
         };
         let hit = visual.max(24.);
-        let theme = paint.map(|p| p.theme);
-        let glass = theme == Some(Theme::FrutigerAero);
-        let pin = matches!(theme, Some(Theme::WarmPaper | Theme::Lens));
-        let bar = if pin { 2. } else { (visual / 6.).round() };
-        let height = (visual * 0.68).round();
-        let width = if self.inner.is_knobless() {
-            0.
-        } else if pin {
-            4.
-        } else if glass {
-            height * 0.76
-        } else {
-            (height * 0.52).round()
-        };
+        let (bar, width, height) = look.geometry(visual);
+        let width = if self.inner.is_knobless() { 0. } else { width };
         let footprint = if width > 0. && self.size == ControlSize::Mini {
             12.
         } else {
             width
         };
-        let radius = if glass || pin { height / 2. } else { 0. };
         let spec = self.inner.spec();
         let f = spec.frac(spec.value);
         let disabled = self.state == State::Disabled;
@@ -175,51 +270,22 @@ impl Slider {
                 .grid_place(0, n, 0, 1)
                 .h(bar)
                 .mt((hit - bar) / 2.)
-                .radius(radius.min(bar / 2.))
                 .a11y_hidden()
         };
-        rail = rail.child(line("track", 3).fill(k.c.border_base));
+        let track = |line: El, played| match paint {
+            Some(p) => look.track(line, p, played, accent),
+            None => line.fill(if played { accent } else { k.c.border_base }),
+        };
+        rail = rail.child(track(line("track", 3), false));
+        if let Some(p) = paint { rail = look.scale(rail, p, hit); }
         if !self.inner.is_mixed() {
-            let mut fill = line("fill", 2).mr(footprint / 2.).fill(accent);
-            if glass {
-                fill = fill
-                    .gradient(
-                        crate::color::mix_srgb(accent, rune::Color::WHITE, 0.25),
-                        accent,
-                    )
-                    .child(
-                        el().key("specular")
-                            .pin(Some(1.), Some(0.), Some(1.), None)
-                            .h(1.)
-                            .radius(0.5)
-                            .fill(rune::Color::WHITE.alpha(0.75))
-                            .inert(),
-                    );
-            }
-            rail = rail.child(fill);
+            rail = rail.child(track(line("fill", 2).mr(footprint / 2.), true));
             if width > 0. {
-                let mut knob = el()
-                    .key("thumb")
-                    .size(width, height)
-                    .radius(radius)
-                    .center()
-                    .fill(k.c.text_base)
-                    .a11y_hidden();
-                if glass {
-                    knob = knob
-                        .fill(accent)
-                        .border_gradient(1., rune::Color::WHITE, k.c.border_base)
-                        .child(
-                            el().size(width * 0.6, height * 0.28)
-                                .absolute(width * 0.1, 1.)
-                                .radius(radius)
-                                .fill(rune::Color::WHITE.alpha(0.68)),
-                        );
-                } else if !pin {
-                    knob = knob
-                        .border(1., k.c.border_base)
-                        .child(el().size(1., height * 0.48).fill(k.c.bg_base));
-                }
+                let knob = el().key("thumb").size(width, height).a11y_hidden();
+                let knob = match paint {
+                    Some(p) => look.cap(knob, p, height),
+                    None => knob.fill(k.c.text_base),
+                };
                 rail = rail.child(
                     el().key("knob")
                         .grid_place(1, 1, 0, 1)

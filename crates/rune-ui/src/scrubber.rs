@@ -29,6 +29,7 @@ type Seek<S> = Rc<dyn Fn(&mut S, f32)>;
 /// Include the state in your TickGroup for the brief detent pulse.
 pub struct TimeScrubber<'a, S> {
     key: String,
+    thumb_key: &'static str,
     label: String,
     state: &'a ScrubberState,
     access: fn(&mut S) -> &mut ScrubberState,
@@ -51,6 +52,7 @@ impl<'a, S: 'static> TimeScrubber<'a, S> {
     ) -> Self {
         Self {
             key: key.into(),
+            thumb_key: "playhead",
             label: "Seek".into(),
             state,
             access,
@@ -68,6 +70,11 @@ impl<'a, S: 'static> TimeScrubber<'a, S> {
     }
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
+        self
+    }
+    /// Name the moving cap independently of the accessible slider.
+    pub fn thumb_key(mut self, key: &'static str) -> Self {
+        self.thumb_key = key;
         self
     }
     pub fn value(mut self, t: f32) -> Self {
@@ -118,6 +125,7 @@ impl<'a, S: 'static> TimeScrubber<'a, S> {
     pub fn build(self, p: Paint) -> El {
         let Self {
             key,
+            thumb_key,
             label,
             state,
             access,
@@ -182,31 +190,17 @@ impl<'a, S: 'static> TimeScrubber<'a, S> {
         let units = if live.is_some() { len } else { 1. };
         let set = apply.clone();
         let drag = apply.clone();
-        let h = if matches!(
-            p.theme,
-            crate::DirectionTheme::Lens | crate::DirectionTheme::WarmPaper
-        ) {
-            2.
-        } else {
-            4.
-        };
+        let look = crate::slider::ScrubberLook::of(p.theme);
+        let (h, cap_w, cap_h) = look.geometry(24.);
+        let signal = look.signal(p);
         let track = |played: bool| {
-            let mut line = el()
-                .absolute(0., 14. - h / 2.)
-                .size(w, h)
-                .radius(p.round(h / 2.))
-                .inert()
-                .a11y_hidden()
-                .fill(if played {
-                    p.accent_fill()
-                } else {
-                    p.spec.border
-                });
+            let line = el().absolute(0., 14. - h / 2.).size(w, h).inert().a11y_hidden();
+            let mut line = look.track(line, p, played, signal);
             for d in &marks {
                 let x = d.value / len * w;
                 if x >= 1. && x <= w - 1. {
                     line = line.child(el().absolute(x - 1., 0.).size(2., h).fill(if played {
-                        p.accent_on()
+                        p.spec.bg_panel
                     } else {
                         p.text().alpha(0.68)
                     }))
@@ -217,26 +211,21 @@ impl<'a, S: 'static> TimeScrubber<'a, S> {
         // Clip a second print of the ticks at the moving playhead. The live width
         // affects the clip and trailing border, never the children's coordinates.
         let mut played = track(true).key("played").clip_soft(0.);
-        let pin = 16. + 6. * state.hit.pulse;
-        let mut thumb = el()
-            .key("playhead")
-            .absolute(0., 14. - pin / 2.)
-            .size(w, pin)
-            .inert()
-            .a11y_hidden()
-            .border_sides([0., 3., 0., 0.], p.text());
+        let pin = cap_h + 6. * state.hit.pulse;
+        let mut thumb = el().key(thumb_key).absolute(0., 14. - pin / 2.).size(w, pin).inert().a11y_hidden();
         if let Some(l) = &live {
-            rail = rail
-                .range_value(fraction as f64, 0., 1.)
-                .range_step((step / len) as f64)
-                .live_range_value(l);
+            rail = rail.range_value(fraction as f64, 0., 1.).range_step((step / len) as f64).live_range_value(l);
             played = played.origin(0., 0.5).live_w_frac(l);
-            thumb = thumb.origin(0., 0.5).live_w_frac(l);
+            // Width bindings resize the node, never its descendants. Keep the cursor
+            // on the live edge even when the host skips rebuilding a playback frame.
+            thumb = thumb.border_sides([0., cap_w, 0., 0.], if cap_h <= 6. { p.accent() } else { signal })
+                .origin(0., 0.5).live_w_frac(l);
         } else {
             played = played.w(w * fraction);
-            thumb = thumb.w((w * fraction + 1.5).clamp(3., w));
+            let x = (w * fraction - cap_w / 2.).clamp(0., (w - cap_w).max(0.));
+            thumb = look.cap(thumb.absolute(x, 14. - pin / 2.).size(cap_w, pin), p, pin);
         }
-        rail = rail.child(track(false)).child(played).child(thumb);
+        rail = look.scale(rail.child(track(false)).child(played), p, 28.).child(thumb);
         if let (Some(t), Some(draw)) = (state.hover, preview) {
             let t = t.clamp(0., len);
             let pw = pw.min(w);

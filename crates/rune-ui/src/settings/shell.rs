@@ -303,7 +303,7 @@ impl SettingsShell {
             .role("window")
             .fill(style.ground(p))
             .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
-            .children(atmosphere(p, style, self.bottom_dock.is_some()))
+            .children(ornament::backdrop(p))
             .child(bar)
             .child(pane)
             .children(self.bottom_dock)
@@ -424,7 +424,7 @@ impl SettingsShell {
             .w_full()
             .h_full()
             .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
-            .children(atmosphere(p, style, docked));
+            .children(ornament::backdrop(p));
         let window = if let Some(dock) = self.bottom_dock {
             window.child(row().key("workspace").w_full().grow(1.0).shrink().min_h(0.0).child(sidebar).child(pane)).child(dock)
         } else {
@@ -493,10 +493,9 @@ pub fn header_height(p: Paint) -> f32 {
     if is_caption(p) { CAPTION_H } else { p.m.header_h }
 }
 
-/// A flush shell normally prints the pane alone. With a dock the print moves to
-/// the window so the grain and light continue under both surfaces.
-fn atmosphere(p: Paint, style: ShellStyle, docked: bool) -> Vec<El> {
-    if style == ShellStyle::FlushHairline && !docked { Vec::new() } else { ornament::backdrop(p) }
+fn printed_window(p: Paint) -> bool {
+    let m = p.spec.material;
+    p.spec.atmosphere != crate::theme::Atmosphere::None || m.backdrop.is_some() || m.glow.is_some() || !m.ground.is_none()
 }
 
 #[cfg(test)]
@@ -506,22 +505,24 @@ mod dock_tests {
     use rune::{App, AppSpec, Cx, Env};
 
     #[test]
-    fn dock_lands_at_the_window_foot_in_both_layouts() {
+    fn flush_backdrop_spans_both_layouts_with_or_without_a_dock() {
+        let view = |&(compact, docked): &(bool, bool), _: &mut Cx<(bool, bool)>| {
+            let mut p = Paint::themed(DirectionTheme::Lens, false, Density::Standard, 1.0);
+            p.layout.compact_nav = compact;
+            let shell = SettingsShell::new("Cinema", el().grow(1.0)).style(ShellStyle::FlushHairline)
+                .fill_body(true).header(false);
+            let shell = if docked { shell.bottom_dock(row().key("transport").w_full().h(60.0)) } else { shell };
+            shell.build(p).instant_changes()
+        };
         for compact in [false, true] {
-            let view = |compact: &bool, _: &mut Cx<bool>| {
-                let mut p = Paint::themed(DirectionTheme::Lens, false, Density::Standard, 1.0);
-                p.layout.compact_nav = *compact;
-                SettingsShell::new("Cinema", el().grow(1.0)).style(ShellStyle::FlushHairline)
-                    .fill_body(true).header(false)
-                    .bottom_dock(row().key("transport").w_full().h(60.0))
-                    .build(p).instant_changes()
-            };
-            let spec = AppSpec::new("shell", (960.0, 640.0), bool::default, view);
-            let mut rt = App::new(spec).headless_runtime((960.0, 640.0), Env::new(false, 1.0));
-            rt.state = compact;
-            rt.frame(0.0);
-            assert_eq!(rt.find("transport"), Some((480.0, 610.0)));
-            assert_eq!(rt.find("backdrop"), Some((480.0, 320.0)));
+            for docked in [false, true] {
+                let spec = AppSpec::new("shell", (960., 640.), <(bool, bool)>::default, view);
+                let mut rt = App::new(spec).headless_runtime((960., 640.), Env::new(false, 1.));
+                rt.state = (compact, docked);
+                rt.frame(0.);
+                assert_eq!(rt.find("transport"), docked.then_some((480., 610.)));
+                assert_eq!(rt.find("backdrop"), Some((480., 320.)));
+            }
         }
     }
 }
@@ -530,7 +531,7 @@ mod dock_tests {
 fn bleed(p: Paint, style: ShellStyle, docked: bool) -> El {
     let pane = col().key("panel").grow(1.0).shrink().min_w(0.0).min_h(0.0).clip_soft(0.0);
     // Flush, the page is a printed surface; beside an island it is the window ground, already printed.
-    if style == ShellStyle::FlushHairline && !docked { material::printed(pane, p.spec.material.panel, p.hair, 0.0) } else { pane }
+    if style == ShellStyle::FlushHairline && !docked && !printed_window(p) { material::printed(pane, p.spec.material.panel, p.hair, 0.0) } else { pane }
 }
 
 fn panel(p: Paint) -> El {
@@ -595,7 +596,7 @@ fn header_dressing(p: Paint) -> (Vec<El>, bool) {
 fn header_title(p: Paint, title: &str) -> El {
     let s = p.spec;
     let copy = match s.idiom.header {
-        HeaderStyle::Markdown => format!("# {}", title.to_lowercase()),
+        HeaderStyle::Markdown => title.to_lowercase(),
         _ => p.format_title(title),
     };
     let filled = matches!(s.idiom.header, HeaderStyle::TitleBar | HeaderStyle::Band | HeaderStyle::Cartouche | HeaderStyle::Slab);

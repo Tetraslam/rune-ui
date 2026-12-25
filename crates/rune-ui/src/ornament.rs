@@ -118,13 +118,12 @@ pub fn divider_height(p: Paint) -> f32 {
     }
 }
 
-/// The label copy as the direction writes it: capitals, brackets, a markdown heading.
+/// Section captions are not document titles: reserve the Markdown heading for the page.
 pub fn label_copy(p: Paint, title: &str) -> String {
     let cased = p.format_label(title);
     match p.spec.idiom.label {
         LabelStyle::Bracket => format!("[ {cased} ]"),
-        LabelStyle::Markdown => format!("## {}", title.to_lowercase()),
-        LabelStyle::BoxRule => title.to_lowercase(),
+        LabelStyle::Markdown | LabelStyle::BoxRule => title.to_lowercase(),
         LabelStyle::Rubric => format!("\u{b6} {cased}"),
         _ => cased,
     }
@@ -255,7 +254,13 @@ pub(crate) fn pointer(color: Color) -> El {
 
 /// The inks copy takes on a selected row: `(primary, secondary)`.
 pub fn selected_inks(p: Paint) -> (Color, Color) {
-    (p.spec.select_ink, p.spec.select_muted)
+    if p.spec.idiom.selection == Selection::Gloss { return (Color::WHITE, Color::WHITE); }
+    let ink = p.spec.select_ink;
+    let muted = p.spec.select_muted;
+    let visible = mix_srgb(p.spec.select_fill, muted, muted.a);
+    if selection_is_solid(p) && crate::color::wcag(visible, p.spec.select_fill) < 4.5 {
+        (ink, ink)
+    } else { (ink, muted) }
 }
 
 /// How long a selection takes to glide from one row to the next: quick enough to hold a key
@@ -349,18 +354,7 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
                 corner("select-bl", Some(0.0), None, None, Some(0.0), [0.0, 0.0, w, w]),
             ]
         }
-        Selection::Gloss => {
-            let top = mix_srgb(fill, Color::WHITE, 0.08);
-            let bottom = mix_srgb(fill, Color::BLACK, 0.06);
-            vec![(
-                "select-gel",
-                p.corner(under("select-gel"), radius)
-                    .fill(fill)
-                    .gradient(top, bottom)
-                    .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.32), inset: true, ..Shadow::default() })
-                    .box_shadow(Shadow { y: 1.0, blur: 2.0, color: s.shadow_color.alpha(0.22), ..Shadow::default() }),
-            )]
-        }
+        Selection::Gloss => vec![("select-gel", crate::surface::aqua_gel(under("select-gel"), p, radius))],
     }
 }
 
@@ -407,15 +401,12 @@ impl SelectionTrack {
 
 /// Lights `row` as the highlighted one in a menu, palette or picker: the direction's selection
 /// colour where its idiom is solid (a 1995 menu's navy bar, a terminal's inverse block), a
-/// quiet wash everywhere else. Unlike [`selected`] it adds no shapes, so it can be applied to a
-/// row that already has its content.
+/// quiet wash everywhere else. The row may already contain its copy.
 pub fn highlighted(row: El, p: Paint) -> El {
     let s = p.spec;
     match s.idiom.selection {
         Selection::Invert | Selection::Slab => row.fill(s.select_fill),
-        Selection::Gloss => row
-            .fill(s.select_fill)
-            .gradient(mix_srgb(s.select_fill, Color::WHITE, 0.24), mix_srgb(s.select_fill, Color::BLACK, 0.10)),
+        Selection::Gloss => crate::surface::aqua_gel(row, p, p.m.radii.sm),
         Selection::Outline => row.fill(s.select_fill).border(s.border_width.max(1.0), s.border_strong),
         _ => row.fill(highlight_wash(p)),
     }
@@ -423,7 +414,9 @@ pub fn highlighted(row: El, p: Paint) -> El {
 
 /// The fill [`highlighted`] lays down, for hover states that must match it.
 pub fn highlight_wash(p: Paint) -> Color {
-    if selection_is_solid(p) || p.spec.idiom.selection == Selection::Outline {
+    if p.spec.idiom.selection == Selection::Gloss {
+        crate::surface::sapphire(p)
+    } else if selection_is_solid(p) || p.spec.idiom.selection == Selection::Outline {
         p.spec.select_fill
     } else {
         crate::surface::tint(p, 0.085, 0.06)
@@ -563,7 +556,7 @@ pub fn backdrop(p: Paint) -> Vec<El> {
         let strength = if p.dark() { 0.22 } else { 0.85 };
         layers.push(layer("glow").radial_gradient(
             [0.86, 0.0],
-            0.72,
+            [560., 360.],
             [(0.0, glow.alpha(strength)), (0.45, glow.alpha(strength * 0.35)), (1.0, glow.alpha(0.0))],
         ));
     }
@@ -601,9 +594,10 @@ mod tests {
             for dark in [false, true] {
                 let p = Paint::themed(theme, dark, Density::Standard, 2.0);
                 let (ink, muted) = selected_inks(p);
-                let on = crate::color::wcag(ink, p.spec.select_fill);
+                let ground = if p.spec.idiom.selection == Selection::Gloss { crate::surface::sapphire(p) } else { p.spec.select_fill };
+                let on = crate::color::wcag(ink, ground);
                 assert!(on >= 4.5, "{} dark={dark}: selected ink {on:.2}", theme.id());
-                let quiet = crate::color::wcag(muted, p.spec.select_fill);
+                let quiet = crate::color::wcag(muted, ground);
                 assert!(quiet >= 4.5, "{} dark={dark}: selected secondary {quiet:.2}", theme.id());
             }
         }
@@ -612,7 +606,8 @@ mod tests {
     #[test]
     fn labels_follow_the_idiom() {
         let raw = Paint::themed(DirectionTheme::RawText, false, Density::Standard, 2.0);
-        assert_eq!(label_copy(raw, "Today"), "## today");
+        assert_eq!(label_copy(raw, "Today"), "today");
+        assert_eq!(raw.format_title("Article"), "# Article");
         let paper = Paint::themed(DirectionTheme::WarmPaper, false, Density::Standard, 2.0);
         assert_eq!(label_copy(paper, "Today"), "Today");
     }

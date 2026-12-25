@@ -251,7 +251,7 @@ pub fn block(el: El, p: Paint, seed: usize) -> El {
 pub fn edge_fade(p: Paint) -> rune::ScrollFade {
     if p.spec.bg_well.is_some()
         || p.spec.motion == crate::MotionProfile::Instant
-        || matches!(p.spec.surface_style, SurfaceStyle::PixelStep | SurfaceStyle::BevelClassic | SurfaceStyle::HardOffset)
+        || matches!(p.spec.surface_style, SurfaceStyle::PixelStep | SurfaceStyle::BevelClassic | SurfaceStyle::HardOffset | SurfaceStyle::PrintOutline)
     {
         return rune::ScrollFade::strength(0.0);
     }
@@ -372,15 +372,12 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
         SurfaceStyle::StudioLit | SurfaceStyle::TechnicalHairline | SurfaceStyle::SoftBloom => {
             if p.theme == Lens {
                 let sun = crate::color::srgb(if p.dark() { 0xffbf87 } else { 0xfff8d9 });
-                el = el
-                    .gradient(mix_srgb(fill, sun, if p.dark() { 0.045 } else { 0.34 }), fill)
-                    .box_shadow(Shadow {
-                        x: 1.,
-                        y: 1.,
-                        inset: true,
-                        color: sun.alpha(0.55),
-                        ..Shadow::default()
-                    });
+                el = el.gradient(mix_srgb(fill, sun, if p.dark() { 0.045 } else { 0.34 }).alpha(fill.a), fill);
+                el = if p.dark() {
+                    el.border_gradient(1., sun.alpha(0.16), crate::color::srgb(0x6da6e8).alpha(0.06))
+                } else {
+                    el.box_shadow(Shadow { x: 1., y: 1., inset: true, color: sun.alpha(0.55), ..Shadow::default() })
+                };
             }
             // Modal sheets are opaque and already rack-focus their backdrop.
             if !(p.theme == Lens && level == SurfaceLevel::Overlay && fill.a == 1.)
@@ -395,6 +392,41 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
         }
     }
     el
+}
+
+/// Optical ground at the text baseline. Gel labels always knock out to white.
+pub(crate) fn sapphire(p: Paint) -> Color {
+    crate::color::srgb(if p.dark() { 0x074382 } else { 0x0756a6 })
+}
+
+pub(crate) const AQUA_CIRCLE: f32 = 999.;
+
+/// Put the reflections below the content, independent of the caller's padding.
+pub(crate) fn aqua_gel(mut face: El, p: Paint, radius: f32) -> El {
+    use crate::color::srgb;
+    let content = std::mem::take(&mut face.children);
+    let foot = sapphire(p);
+    let water = srgb(0x7cf0ff);
+    let layer = |key: &'static str| rune::el().key(key).inert().a11y_hidden().radius(radius);
+    let meniscus = layer("meniscus").pin(Some(2.), Some(1.5), Some(2.), None).h_frac(0.48)
+        .linear_gradient(std::f32::consts::PI, [
+            (0., Color::WHITE.alpha(0.68)), (0.45, Color::WHITE.alpha(0.22)), (1., Color::WHITE.alpha(0.14)),
+        ]);
+    let bounce = layer("caustic").pin(Some(2.), None, Some(2.), Some(1.)).h_frac(0.32)
+        .radial_gradient([0.5, 1.], [72., 8.], [(0., water.alpha(0.62)), (1., water.alpha(0.))]);
+    // Only fully rounded caps need a separate mask. Keep the shadow and
+    // keyboard ring outside the clipped reflections.
+    let face = if radius == AQUA_CIRCLE {
+        face.child(layer("gel-lens").absolute(0., 0.).w_full().h_full().clip_rounded(radius)
+            .child(bounce).child(meniscus))
+    } else {
+        face.child(bounce).child(meniscus)
+    };
+    face.radius(radius).fill(foot).gradient(srgb(if p.dark() { 0x0755a5 } else { 0x0962ad }), foot)
+        .border(1., srgb(0x03386c))
+        .box_shadow(Shadow { y: 1., inset: true, color: Color::WHITE.alpha(0.85), ..Shadow::default() })
+        .box_shadow(Shadow { y: 1., blur: 2., color: srgb(0x003461).alpha(0.34), ..Shadow::default() })
+        .children(content)
 }
 
 /// A sharp horizon between sky and water, with a second reflection at grazing incidence.
@@ -428,12 +460,17 @@ pub const WELL_INSET: f32 = crate::theme::PANEL_INSET / 2.0;
 
 /// Sinks `el` (a scrolling list, a document) into the chrome as a content well where the
 /// direction has one: a list bevelled into a grey 1995 window. Anywhere else `el` comes
-/// back as it was. Give the result the growth the element had.
+/// back as it was. A well fills its bounded viewport.
 pub fn well(el: El, p: Paint) -> El {
     match p.spec.bg_well {
         // The bevel's two points stay clear of the content, which is clipped inside them.
-        Some(fill) => bevel(rune::col().key("well").mx(WELL_INSET).mb(2.0 * WELL_INSET).px(2.0).py(2.0).fill(fill), p, false)
-            .child(el.w_full().h_full().min_h(0.0)),
+        Some(fill) => {
+            // A full-width box with margins would overrun the neighbouring pane.
+            let frame = rune::col().w_full().h_full().grow(1.).shrink().min_h(0.)
+                .px(WELL_INSET).pb(2. * WELL_INSET);
+            let well = rune::col().key("well").w_full().h_full().grow(1.).min_h(0.).px(2.).py(2.).fill(fill);
+            frame.child(bevel(well, p, false).child(el.w_full().h_full().min_h(0.)))
+        }
         None => el,
     }
 }
@@ -454,7 +491,9 @@ pub fn control_contact(p: Paint) -> Color {
 /// A surface that takes something from the reader (a field, a search box): the control fill,
 /// the direction's rim or sunken bevel, and its field print underneath whatever is added next.
 pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
-    let fill = control_fill(p, active);
+    let fill = if p.theme == crate::DirectionTheme::BraunFunctionalism && p.dark() {
+        crate::color::srgb(0x121210)
+    } else { control_fill(p, active) };
     let (top, bottom) = control_rim_over(p, page(p));
     let style = p.spec.surface_style;
     if p.spec.sketch {

@@ -52,6 +52,7 @@ impl<'a> SevenSeg<'a> {
         let plain = || {
             text(self.value.to_owned())
                 .font(p.tabular(rune::TextStyle {
+                    italic: false,
                     size: h * 0.84,
                     line_height: h,
                     ..p.display()
@@ -63,7 +64,7 @@ impl<'a> SevenSeg<'a> {
         if !console(p) || self.value.is_empty() {
             return plain();
         }
-        let off = if p.dark() { srgb(0x1a0d03) } else { p.spec.accent.alpha(0.09) };
+        let off = if p.dark() { srgb(0x1a0d03) } else { p.spec.ink.alpha(0.065) };
         let mut shape = Shape::new();
         let mut x = 0.;
         for ch in self.value.chars() {
@@ -163,31 +164,28 @@ impl SharedEdgeStrip<'_> {
         }
         for (i, &label) in self.labels.iter().enumerate() {
             let lit = active == Some(i);
-            let solid = lit && pick.is_some();
-            let line = if lit { p.accent() } else { p.spec.border };
-            // Exactly one cell owns each joint. An active cell always owns both edges.
-            let left = f32::from(i == 0 || lit);
-            let right = f32::from(active != Some(i + 1));
-            let mut cell = row()
-                .key(format!("{}-{i}", self.key))
-                .grow(1.)
-                .w(0.)
-                .min_w(0.)
-                .h(if pick.is_some() { 28. } else { 20. })
-                .center()
-                .border_sides([1., right, 1., left], line)
-                .child(text(p.format_label(label)).font(p.label()).truncate().color(if solid {
-                    p.accent_on()
-                } else if lit {
-                    p.accent()
-                } else if console(p) && p.dark() {
-                    p.faint()
-                } else {
-                    p.muted()
-                }));
-            if solid {
-                cell = cell.fill(p.accent_fill());
-            }
+            use DirectionTheme::*;
+            let solid = lit && (pick.is_some() || matches!(p.theme, SwissTypographic | RawText));
+            let ink = if lit { p.accent() } else if console(p) && p.dark() { p.faint() } else { p.muted() };
+            let cell = row().key(format!("{}-{i}", self.key)).grow(1.).w(0.).min_w(0.)
+                .h(if pick.is_some() { 28. } else { 20. }).center();
+            let copy = p.format_label(label);
+            let (cell, fg) = match p.theme {
+                TufteDataInk => (if lit { cell.border_sides([0., 0., p.hair, 0.], p.text()) } else { cell }, ink),
+                RawText | SwissTypographic if solid => (cell.fill(p.text()), p.spec.bg_panel),
+                RawText => (cell, ink),
+                RetroWin95 => (crate::surface::bevel(cell.fill(p.spec.bg_panel), p, !lit), p.text()),
+                FrutigerAero if solid => (crate::surface::aqua_gel(cell, p, 9.), Color::WHITE),
+                _ => {
+                    // Exactly one cell owns each joint. An active cell always owns both edges.
+                    let left = f32::from(i == 0 || lit);
+                    let right = f32::from(active != Some(i + 1));
+                    let cell = cell.border_sides([1., right, 1., left], if lit { p.accent() } else { p.spec.border });
+                    if solid { (cell.fill(p.accent_fill()), p.accent_on()) } else { (cell, ink) }
+                }
+            };
+            let copy = if lit && p.theme == RawText { format!("[{copy}]") } else { copy };
+            let mut cell = cell.child(text(copy).font(p.label()).truncate().color(fg));
             if let Some(f) = &pick {
                 let press = f.clone();
                 let f = f.clone();
@@ -259,8 +257,17 @@ impl<'a, T: AsRef<[(&'a str, Vote)]>> VoteCells<T> {
                 .h(24.)
                 .center()
                 .gap(4.)
-                .label(format!("{label}: {word}"))
-                .border(1., ink);
+                .label(format!("{label}: {word}"));
+            cell = match p.theme {
+                DirectionTheme::TufteDataInk => cell,
+                DirectionTheme::RawText => {
+                    let label = format!("[{mark} {}]", p.format_label(label));
+                    cells = cells.child(cell.child(text(label).font(p.label()).color(ink).truncate()));
+                    continue;
+                }
+                DirectionTheme::RetroWin95 => crate::surface::bevel(cell.fill(p.spec.bg_panel), p, vote != Vote::Refuse),
+                _ => cell.border(1., ink),
+            };
             if vote == Vote::Refuse {
                 cell = cell.fill(ink);
             }

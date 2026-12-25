@@ -61,7 +61,8 @@ enum SwitchLook {
 }
 
 fn switch_look(p: Paint) -> SwitchLook {
-    if matches!(p.theme, crate::DirectionTheme::BraunFunctionalism | crate::DirectionTheme::FrutigerAero) {
+    if matches!(p.theme, crate::DirectionTheme::BraunFunctionalism | crate::DirectionTheme::FrutigerAero
+        | crate::DirectionTheme::SwissTypographic | crate::DirectionTheme::TufteDataInk) {
         return SwitchLook::Slide;
     }
     use crate::theme::SurfaceStyle;
@@ -108,7 +109,12 @@ fn slide(p: Paint, on: bool) -> El {
     let bw = s.border_width.clamp(1.0, 2.0);
     let gel = s.surface_style == crate::theme::SurfaceStyle::AquaGloss;
     let r = if gel { H / 2.0 } else { p.m.radii.sm.min(3.0) };
-    let signal = if on { s.accent } else { s.border_strong };
+    if p.theme == crate::DirectionTheme::TufteDataInk {
+        let rule = row().key("rule-check").size(20., H).center().border_sides([0., 0., p.hair, 0.], s.border_strong);
+        return switch_root(p, rule.children(on.then(|| icon(&crate::icons::CHECK, 13.).color(p.accent()))));
+    }
+    let swiss = p.theme == crate::DirectionTheme::SwissTypographic;
+    let signal = if !on { s.border_strong } else if swiss { s.ink } else { s.accent };
     let knob = H - 2.0 * bw - 4.0;
     // The knob is laid out, not placed: centred in the track's height, at one end or the other.
     let mut track = p.corner(row().key("slide-track").size(W, H).px(bw + 2.0).center_y(), r).fill(if on { signal } else { s.bg_control }).border(bw, signal);
@@ -127,14 +133,16 @@ fn slide(p: Paint, on: bool) -> El {
             .border(0.5, crate::color::srgb(0x24577c).alpha(0.65))
             .box_shadow(rune::Shadow { y: 1.0, blur: 2.0, color: rune::Color::BLACK.alpha(0.48), ..rune::Shadow::default() })
     } else { thumb };
-    let tick = on.then(|| icon(&crate::icons::CHECK, 11.0).absolute(4.0, 3.5).color(s.accent_on).a11y_hidden());
+    let tick = on.then(|| icon(&crate::icons::CHECK, 11.0).absolute(4.0, 3.5).color(if swiss { s.bg_control } else { s.accent_on }).a11y_hidden());
     switch_root(p, track.children(tick).child(thumb))
 }
 
 /// `[x]` or `[ ]`, as a plain-text document writes a choice.
 fn written_box(p: Paint, on: bool) -> El {
     let font = rune::TextStyle { family: p.spec.type_voice.mono_family, ..p.row_title() };
-    switch_root(p, text(if on { "[x]" } else { "[ ]" }).key("written-box").font(font).color(if on { p.text() } else { p.muted() }).nowrap())
+    let mark = text(if on { "[x]" } else { "[ ]" }).key("written-box").font(font)
+        .color(if on { p.accent() } else { p.muted() }).group_color(p.spec.bg_panel).nowrap();
+    switch_root(p, mark).center().px(2.).h(24.).hover_group().hover_fill(p.text())
 }
 
 /// One setting row inside a [`SettingsCard`].

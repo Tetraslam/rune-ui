@@ -342,7 +342,13 @@ impl ListRow {
                 icon(&icons::CHECK, 12.0).color(if knocked { on_ink } else { accent }).a11y_hidden(),
             )
         } else if self.unread {
-            ornament::marker(p, if knocked { on_ink } else if p.spec.idiom.quiet_marks { p.spec.ink } else { accent }, true).w(MARK_W)
+            let signal = match p.theme {
+                _ if knocked => on_ink,
+                crate::DirectionTheme::HardwareSpecimen => p.spec.accent,
+                _ if p.spec.idiom.quiet_marks => p.spec.ink,
+                _ => accent,
+            };
+            ornament::marker(p, signal, true).w(MARK_W)
         } else {
             row().key("marker").w(MARK_W).h(16.0).a11y_hidden()
         };
@@ -395,7 +401,7 @@ impl ListRow {
             let fill = p.spec.select_fill;
             r = p.corner(r, radius.min(p.spec.radii.sm)).fill(fill);
             if p.spec.idiom.selection == Selection::Gloss {
-                r = r.gradient(crate::color::mix_srgb(fill, Color::WHITE, 0.08), crate::color::mix_srgb(fill, Color::BLACK, 0.06));
+                r = crate::surface::aqua_gel(r, p, radius);
             }
         }
         r = r

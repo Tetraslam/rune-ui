@@ -32,6 +32,13 @@ impl ButtonTone {
         let s = p.spec;
         let dark = p.dark();
         let (white, black) = (Color::WHITE, Color::BLACK);
+        if s.surface_style == SurfaceStyle::AquaGloss && matches!(self, Self::Primary | Self::Neutral) {
+            let fill = crate::surface::sapphire(p);
+            return ButtonMaterial {
+                fill, hover: mix_srgb(fill, white, 0.06), pressed: mix_srgb(fill, black, 0.12),
+                ink: white, icon: white, rim: None, glint: None, contact: None, lit: None,
+            };
+        }
         match self {
             Self::Primary => {
                 let fill = s.primary_fill;
@@ -198,6 +205,7 @@ impl ButtonSize {
     }
 
     pub fn radius(self, p: Paint) -> f32 {
+        if p.theme == crate::DirectionTheme::HardwareSpecimen { return p.m.radii.xs.min(2.); }
         match self {
             Self::Regular => p.spec.button_radius.unwrap_or(p.m.radii.md),
             Self::Small => p.spec.button_radius.map_or(p.m.radii.sm, |r| (r - 1.0).max(0.0)),
@@ -224,6 +232,20 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
         let el = if solid { el.children(crate::sketch::frame(p, p.spec.border_strong)) } else { el };
         return if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el };
     }
+    if p.theme == crate::DirectionTheme::RawText {
+        return if live {
+            el.hover_group().hover_fill(p.text()).press(p.text()).press_color(p.spec.bg_panel)
+        } else { el };
+    }
+    if p.theme == crate::DirectionTheme::TufteDataInk && tone != ButtonTone::Danger {
+        return if live {
+            el.border_sides([0., 0., p.hair, 0.], Color::TRANSPARENT).hover_border(p.text()).press_color(p.accent())
+        } else { el };
+    }
+    if style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
+        let face = crate::surface::aqua_gel(el, p, radius);
+        return if live { crate::interact::control(face, p, m.hover, m.pressed) } else { face };
+    }
     let mut el = p.corner(el, radius).fill(m.fill);
 
     if solid && p.spec.idiom.header == crate::theme::HeaderStyle::Striped {
@@ -232,29 +254,32 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
         return if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el };
     }
     if solid && p.theme == crate::DirectionTheme::BraunFunctionalism {
-        let shadow = p.spec.shadow_color.alpha(0.45);
-        el = el.box_shadow(Shadow { y: 1.0, inset: true, color: Color::WHITE.alpha(0.16), ..Shadow::default() });
+        let shadow = Color::BLACK.alpha(0.55);
+        el = el.box_shadow(Shadow { y: 1.0, inset: true, color: Color::WHITE.alpha(0.32), ..Shadow::default() });
         if live {
             let edge = radius * 0.38;
-            let foot = rune::el().key("key-foot").pin(Some(edge), None, Some(edge), Some(-1.5))
-                .h(1.5).radius(0.75).fill(shadow).group_press().press_fill(Color::TRANSPARENT)
+            let foot = rune::el().key("key-foot").pin(Some(edge), None, Some(edge), Some(-2.))
+                .h(2.).radius(0.75).fill(shadow).group_press().press_fill(Color::TRANSPARENT)
                 .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT).a11y_hidden();
             el = el.press_group().child(foot);
             if !p.reduced_motion {
-                el = el.press_offset(0., 1.5);
+                el = el.press_offset(0., 2.);
             }
         } else {
-            el = el.box_shadow(Shadow { y: 1.5, color: shadow, ..Shadow::default() });
+            el = el.box_shadow(Shadow { y: 2., color: shadow, ..Shadow::default() });
         }
     }
     if p.theme == crate::DirectionTheme::UkiyoeWoodblock && solid && live && !p.reduced_motion {
         el = el.press_offset(0.75, 0.75);
     }
-    if style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
-        let light_ink = m.ink.luminance() > 0.5;
-        let top = mix_srgb(m.fill, Color::WHITE, if light_ink { 0.06 } else { 0.35 });
-        let bot = mix_srgb(m.fill, Color::BLACK, if light_ink { 0.18 } else { 0.06 });
-        el = crate::surface::glass(el, top, bot, crate::color::srgb(0x5ce1ff), p.dark());
+    if p.theme == crate::DirectionTheme::HardwareSpecimen && tone == ButtonTone::Primary {
+        for (key, pin, sides) in [
+            ("datum-tl", [Some(0.), Some(0.), None, None], [1., 0., 0., 1.]),
+            ("datum-br", [None, None, Some(0.), Some(0.)], [0., 1., 1., 0.]),
+        ] {
+            let [l, t, r, b] = pin;
+            el = el.child(rune::el().key(key).pin(l,t,r,b).size(3.,3.).border_sides(sides, m.ink).inert().a11y_hidden());
+        }
     }
 
     if bevelled {
@@ -282,6 +307,8 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
             // The default button: one more black line round the bevel.
             el = el.box_shadow(Shadow { spread: 1.0, color: p.spec.border_strong, ..Shadow::default() });
         }
+    } else if solid && p.theme == crate::DirectionTheme::BraunFunctionalism {
+        el = el.border(1., Color::BLACK.alpha(0.4));
     } else if let Some((top, bottom)) = m.rim {
         el = el.border_gradient(bw, top, bottom);
     }
@@ -499,7 +526,16 @@ impl Button {
 
     pub fn build(self, p: Paint) -> El {
         let tone = if self.active == Some(true) { ButtonTone::Primary } else { self.tone };
-        let m = tone.material(p);
+        let mut m = tone.material(p);
+        let raw = p.theme == crate::DirectionTheme::RawText;
+        if raw || p.theme == crate::DirectionTheme::TufteDataInk {
+            m.ink = match tone {
+                ButtonTone::Primary => p.accent(), ButtonTone::Danger => p.danger(),
+                ButtonTone::GhostMuted => p.muted(), _ => p.text(),
+            };
+            m.icon = m.ink;
+            if raw { m.lit = Some(p.spec.bg_panel); }
+        }
         let size = self.size;
         let font = if self.tone == ButtonTone::GhostMuted { p.row_title() } else { p.strong() };
         let square = self.icon_only && self.caps.is_empty();
@@ -540,13 +576,14 @@ impl Button {
             Some(ink) => el.group_color(ink),
             None => el,
         };
-        if let Some(glyph) = self.icon {
+        let label = if raw { format!("[ {} ]", self.label) } else { self.label };
+        if let Some(glyph) = self.icon.filter(|_| !raw || self.icon_only) {
             el = el.child(brighten(icon(glyph, size.glyph()).key("icon").color(m.icon).a11y_hidden()));
         }
         el = match self.rolling {
             _ if self.icon_only => el,
             Some(key) => {
-                let label = RollingText::new(key, self.label)
+                let label = RollingText::new(key, label)
                     .font(font)
                     .color(m.ink)
                     .reduced_motion(p.reduced_motion)
@@ -555,7 +592,7 @@ impl Button {
                 let el = if p.reduced_motion { el } else { el.motion(RollingText::SPRING).width_leads() };
                 el.child(brighten(label))
             }
-            None => el.child(brighten(text(self.label).key("label").font(font).color(m.ink).a11y_hidden())),
+            None => el.child(brighten(text(label).key("label").font(font).color(m.ink).a11y_hidden())),
         };
         if let Some(ink) = lit {
             el = el.hover_group().press_color(ink);
@@ -564,7 +601,11 @@ impl Button {
         if !self.caps.is_empty() {
             el = el.child(crate::surface::mini_caps(p, "shortcut", &self.caps, 18.).a11y_hidden());
         }
-        let radius = if self.circle { height / 2. } else { size.radius(p) };
+        // The caller may enlarge a transport key after building it. Clamp the
+        // gel mask to the final box, not the nominal 30pt icon target.
+        let radius = if self.circle && p.spec.surface_style == SurfaceStyle::AquaGloss {
+            crate::surface::AQUA_CIRCLE
+        } else if self.circle { height / 2. } else { size.radius(p) };
         let mut el = dress(el, p, tone, radius, live);
         if self.circle { el = el.radius(radius); }
         if self.active == Some(true) && p.spec.surface_style == SurfaceStyle::BevelClassic {
