@@ -560,7 +560,7 @@ pub fn backdrop(p: Paint) -> Vec<El> {
             [(0.0, glow.alpha(strength)), (0.45, glow.alpha(strength * 0.35)), (1.0, glow.alpha(0.0))],
         ));
     }
-    layers.extend(crate::atmosphere::layer(p));
+    layers.extend(crate::atmosphere::layer_for(p, p.renderer));
     if let Some(print) = material::overlay(m.ground, p.hair, 0.0) {
         layers.push(print.key("ground-print"));
     }

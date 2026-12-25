@@ -138,7 +138,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // Vellum, iron-gall ink, rubrication for what begins something, gold leaf for the frame.
         DirectionTheme::IlluminatedManuscript => (if dark {
             d.surfaces(0x14100b, 0x17120c, 0x1e1811, 0x241c14, 0x2d2419)
-                .inks(0xefe2c6, 0xe4644c)
+                .inks(0xefe2c6, 0xef725a)
                 .border_strong(0xa8853a)
         } else {
             d.surfaces(0xe6d5af, 0xe7dabb, 0xf6ecd4, 0xf8f0da, 0xfcf6e4)
@@ -236,16 +236,16 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // point out of register under everything raised. Typed body, loud display.
         DirectionTheme::RisographZine => (if dark {
             d.surfaces(0x131118, 0x14121b, 0x18161f, 0x201d29, 0x292534)
-                .inks(0xf2ede1, 0xff4da6)
+                .inks(0xf2ede1, 0xff85bd)
                 .border_strong(0xf2ede1)
                 .print_ink(0x36d6e7)
                 .shadow(0x36d6e7)
         } else {
             d.surfaces(0xf4efe2, 0xeae4d5, 0xf4efe2, 0xf8f4ea, 0xfdfaf2)
-                .inks(0x14227a, 0xff48b0)
+                .inks(0x14227a, 0xe446a2)
                 .border_strong(0x14227a)
                 .print_ink(0x0078bf)
-                .shadow(0xff48b0)
+                .shadow(0xe446a2)
         })
         .build_of(SurfaceStyle::PrintOutline, 1.5, RADII_SQUARE, false)
         .voice(

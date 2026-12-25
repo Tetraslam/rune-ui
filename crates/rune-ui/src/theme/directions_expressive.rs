@@ -311,11 +311,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // Windows 95: grey control surfaces, white where you edit, raised for what you press
         // and sunken for what you fill, a solid navy caption.
         DirectionTheme::RetroWin95 => (if dark {
-            d.surfaces(0x343b44, 0x343b44, 0x343b44, 0x343b44, 0x343b44)
-                .inks(0xffffff, 0x6ea8ff)
-                .select(0x295299)
+            d.surfaces(0x4f5864, 0x4f5864, 0x4f5864, 0x4f5864, 0x4f5864)
+                .inks(0xffffff, 0xb0d6ff)
+                .select(0x193c80)
                 .header(0x244a8a)
-                .bevel(0x6b7580, 0x1e2329)
+                .bevel(0x828d9a, 0x39404a)
                 .borders(0x0b0e11, 0x5a5a5a)
                 .well(0x1b2028)
         } else {
@@ -328,7 +328,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .select(0x000080)
                 .header(0x000080)
         })
-        .primary(if dark { 0x343b44 } else { 0xc0c0c0 })
+        .primary(if dark { 0x4f5864 } else { 0xc0c0c0 })
         .build_of(SurfaceStyle::BevelClassic, 0.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
