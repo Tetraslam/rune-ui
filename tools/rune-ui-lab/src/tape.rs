@@ -153,9 +153,9 @@ impl Demo for rune_ui_folio::Folio {
                     e.key.as_deref() == Some("scrub-2")
                         && e.label.as_deref()
                             == Some(if t == 57 {
-                                "Ink progress: 62"
+                                "Ink progress: 62%"
                             } else {
-                                "Ink progress: 77"
+                                "Ink progress: 77%"
                             })
                 }) =>
             {
@@ -164,8 +164,11 @@ impl Demo for rune_ui_folio::Folio {
             ("citation-hover-corridor", 52) if rt.presented("entropy-card").is_none() => {
                 Some("nested citation missing")
             }
-            ("intake-dropzone-hover-stage", 72) if rt.presented("remove-2").is_none() => {
-                Some("examples not staged")
+            ("intake-dropzone-hover-stage", 56) if rt.presented("remove-2").is_none() => {
+                Some("staged files missing")
+            }
+            ("intake-dropzone-hover-stage", 104) if rt.presented("remove-2").is_some() => {
+                Some("staged file not removed")
             }
             _ => None,
         }
@@ -380,9 +383,8 @@ const DESK: &[Case] = &[
         roi: "zone",
         tape: &[
             (6, Move("zone")),
-            (58, Tap("examples")),
-            (94, Tap("remove-1")),
-            (126, Leave),
+            (64, Tap("remove-1")),
+            (108, Leave),
         ],
     },
     Case {
@@ -408,7 +410,8 @@ impl Case {
             "waterfall-expand" => "waterfall",
             "logs-stick-to-bottom" => "logs",
             "essay" | "citation-hover-corridor" => "essay",
-            "intake-dropzone-hover-stage" | "scrub-history" => "intake",
+            "intake-dropzone-hover-stage" => "intake-staged",
+            "scrub-history" => "ink",
             _ => "view",
         }
     }

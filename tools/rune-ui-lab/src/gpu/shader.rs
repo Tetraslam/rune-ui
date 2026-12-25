@@ -104,64 +104,73 @@ pub fn proof(scale: f32) -> Result {
     let gpu = s.gpu().clone();
     s.finish()?;
     // The isolated fixtures above establish clip geometry and phase. Also
-    // require the actual Folio inspector to paint through its pointer handler.
-    let mut folio = rune_ui_folio::app().headless_stepper_with_gpu(
-        gpu,
-        HeadlessStepperConfig::default()
-            .scene("intake")
-            .size(1280., 800.)
-            .scale(scale)
-            .settle_passes(0),
-    )?;
-    folio.runtime_mut().check_live_only(false);
-    folio.step_frames(4)?;
-    for (key, spec) in ["warp", "ink", "light"].into_iter().zip(field::shaders()) {
+    // verify each dedicated Folio shader studio scene and live optical pointer response.
+    let specs = field::shaders();
+    for (scene, key, spec) in [
+        ("intake", "warp", &specs[0]),
+        ("ink", "ink", &specs[1]),
+        ("optical", "light", &specs[2]),
+    ] {
+        let mut folio = rune_ui_folio::app().headless_stepper_with_gpu(
+            gpu.clone(),
+            HeadlessStepperConfig::default()
+                .scene(scene)
+                .size(1280., 800.)
+                .scale(scale)
+                .settle_passes(0),
+        )?;
+        folio.runtime_mut().check_live_only(false);
+        folio.step_frames(4)?;
         if folio.runtime().presented(key).is_none()
             || !matches!(
                 folio
                     .inner
                     .renderer
-                    .shader_status(&folio.gpu().device, &spec),
+                    .shader_status(&folio.gpu().device, spec),
                 ShaderStatus::Ready
             )
         {
-            errors.push(format!("folio {key} missing or not ready"))
+            errors.push(format!("folio {scene}/{key} missing or not ready"));
+            folio.finish()?;
+            continue;
         }
-    }
-    let rect = folio
-        .runtime()
-        .presented("light")
-        .ok_or("missing optical surface")?
-        .0;
-    let [x, y, w, h] = rect;
-    folio.runtime_mut().pointer_move(x + 0.2 * w, y + 0.2 * h);
-    folio.step_frames(4)?;
-    let before = folio.read_rgba_buffer()?;
-    let rt = folio.runtime_mut();
-    let stats = (rt.stats.rebuilds, rt.stats.relayouts);
-    rt.pointer_move(x + 0.8 * w, y + 0.8 * h);
-    folio.step_frame()?;
-    let after = folio.read_rgba_buffer()?;
-    let rt = folio.runtime();
-    let delta = (rt.stats.rebuilds - stats.0, rt.stats.relayouts - stats.1);
-    let [l, t, r, b] = super::pixels::crop(rect, &after, 0., scale)?;
-    let mut changed = 0;
-    for y in t..b {
-        for x in l..r {
-            if before.pixel(x as u32, y as u32) != after.pixel(x as u32, y as u32) {
-                changed += 1
+        if key == "light" {
+            let rect = folio
+                .runtime()
+                .presented("light")
+                .ok_or("missing optical surface")?
+                .0;
+            let [x, y, w, h] = rect;
+            folio.runtime_mut().pointer_move(x + 0.2 * w, y + 0.2 * h);
+            folio.step_frames(4)?;
+            let before = folio.read_rgba_buffer()?;
+            let rt = folio.runtime_mut();
+            let stats = (rt.stats.rebuilds, rt.stats.relayouts);
+            rt.pointer_move(x + 0.8 * w, y + 0.8 * h);
+            folio.step_frame()?;
+            let after = folio.read_rgba_buffer()?;
+            let rt = folio.runtime();
+            let delta = (rt.stats.rebuilds - stats.0, rt.stats.relayouts - stats.1);
+            let [l, t, r, b] = super::pixels::crop(rect, &after, 0., scale)?;
+            let mut changed = 0;
+            for y in t..b {
+                for x in l..r {
+                    if before.pixel(x as u32, y as u32) != after.pixel(x as u32, y as u32) {
+                        changed += 1
+                    }
+                }
+            }
+            let report = format!(
+                "folio light changed={changed} rebuilds={} relayouts={}",
+                delta.0, delta.1
+            );
+            println!("{report}");
+            if changed == 0 || delta != (0, 0) {
+                errors.push(report)
             }
         }
+        folio.finish()?;
     }
-    let report = format!(
-        "folio light changed={changed} rebuilds={} relayouts={}",
-        delta.0, delta.1
-    );
-    println!("{report}");
-    if changed == 0 || delta != (0, 0) {
-        errors.push(report)
-    }
-    folio.finish()?;
     if errors.is_empty() {
         Ok(())
     } else {
