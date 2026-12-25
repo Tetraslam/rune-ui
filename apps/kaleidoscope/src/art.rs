@@ -1,10 +1,11 @@
 //! Small screen prints. Work in film coordinates, then sample either a full
 //! one-sheet or a wide extraction from its optical centre. Cache the negatives,
 //! not their titles: type stays sharp even when resizing the library.
+use super::COUNT;
 use rune::{El, Pixels, el, text, tok::TextStyle};
 use rune_ui::{color::srgb, fonts};
-use std::{cell::RefCell, collections::HashMap};
-thread_local! {static PRINTS:RefCell<HashMap<(usize,bool),Pixels>>=RefCell::default();}
+use std::{cell::RefCell, sync::OnceLock};
+static PRINTS: [[OnceLock<Pixels>; COUNT]; 2] = [const { [const { OnceLock::new() }; COUNT] }; 2];
 const PALETTES: [[u32; 4]; 12] = [
     [0x131824, 0xbe3926, 0xff9758, 0xffefb0],
     [0x061627, 0x095363, 0x86cbc7, 0xfff6d6],
@@ -26,20 +27,19 @@ fn hash(n: u32) -> f32 {
 }
 fn noise(x: f32) -> f32 {
     let i = x.floor() as i32 as u32;
-    hash(i) + (hash(i.wrapping_add(1)) - hash(i)) * x.rem_euclid(1.)
+    hash(i) + (hash(i.wrapping_add(1)) - hash(i)) * (x - x.floor())
 }
 fn ridge(x: f32) -> f32 {
     noise(x) * 0.17 + noise(x * 4.) * 0.065 + noise(x * 19.) * 0.024 + noise(x * 87.) * 0.011
 }
-fn print(id: usize, wide: bool) -> Pixels {
-    let (w, h) = if wide { (320, 180) } else { (192, 288) };
-    let mut data = Vec::with_capacity(w * h * 4);
+fn print(id: usize, wide: bool, w: usize, h: usize) -> Vec<u8> {
+    let mut data = vec![255; w * h * 4];
     let [black, shade, mid, light] = PALETTES[(id + id / 12 * 5) % 12];
     let phase = id as f32 * 13.77;
     let kind = (id + id / 12 * 3) % 12;
     // Mountain profiles depend on the column, not the pixel. The six layers
     // used to evaluate 24 octaves of noise for every scanline.
-    let mut profiles = [[0.; 7]; 320];
+    let mut profiles = vec![[0.; 7]; w];
     if matches!(kind, 0 | 1 | 4 | 10) {
         for (i, profile) in profiles[..w].iter_mut().enumerate() {
             let x = i as f32 / w as f32;
@@ -62,7 +62,7 @@ fn print(id: usize, wide: bool) -> Pixels {
             }
         }
     }
-    for j in 0..h {
+    for (j, row) in data.chunks_exact_mut(w * 4).enumerate() {
         let y = (j as f32 - h as f32 / 2.) / w as f32
             + if wide && matches!(kind, 0 | 4 | 10) {
                 0.61
@@ -70,10 +70,20 @@ fn print(id: usize, wide: bool) -> Pixels {
                 0.75
             };
         let snow_ridge = if kind == 10 { ridge(y * 5.) } else { 0. };
-        for (i, profile) in profiles[..w].iter().enumerate() {
+        let fade = if wide {
+            0.
+        } else {
+            ((y - 1.02) * 2.4).clamp(0., 0.91)
+        };
+        let v = y - 0.71;
+        let wave = if kind == 9 && v > 0. {
+            (noise(y * 290.) - 0.5) * v * 0.32
+        } else {
+            0.
+        };
+        for (i, (profile, pixel)) in profiles.iter().zip(row.as_chunks_mut::<4>().0).enumerate() {
             let x = i as f32 / w as f32;
             let u = x - 0.5;
-            let v = y - 0.71;
             let r = (u * u + v * v).sqrt();
             let grain = hash((j * w + i) as u32);
             let seed = x + phase;
@@ -96,11 +106,6 @@ fn print(id: usize, wide: bool) -> Pixels {
                     }
                 }
                 9 => {
-                    let wave = if v > 0. {
-                        (noise(y * 290.) - 0.5) * v * 0.32
-                    } else {
-                        0.
-                    };
                     let d = u + wave;
                     if v.abs() < 0.018 + 0.056 * (1. - (d * 5.).abs()).max(0.)
                         || ((d - 0.06).abs() < 0.027 && v.abs() < 0.18)
@@ -254,35 +259,59 @@ fn print(id: usize, wide: bool) -> Pixels {
                 }
                 _ => {
                     let z = v + 0.16 * (x * 4. + y * 3.).sin() + 0.06 * (seed * 7. + y).cos();
-                    if (z * 36.).rem_euclid(1.) < 0.18 && z > -0.4 {
+                    if (z * 36. - (z * 36.).floor()) < 0.18 && z > -0.4 {
                         (light, mid, y * 0.55)
                     } else {
                         (shade, black, y * 0.65)
                     }
                 }
             };
-            let fade = if wide {
-                0.
-            } else {
-                ((y - 1.02) * 2.4).clamp(0., 0.91)
-            };
-            for shift in [16, 8, 0] {
-                let ch = |c: u32| ((c >> shift) & 255u32) as f32;
-                let ink = ch(a) + (ch(b) - ch(a)) * t.clamp(0., 1.);
-                data.push((ink + (ch(black) - ink) * fade + (grain - 0.5) * 27.) as u8)
+            // Fixed-point weights sum to 256. Quantize once for all three inks.
+            let dark = (fade * 256.) as i32;
+            let hi = (t.clamp(0., 1.) * (256 - dark) as f32) as i32;
+            let lo = 256 - dark - hi;
+            let grain = ((grain - 0.5) * 6912.) as i32;
+            for (channel, shift) in pixel.iter_mut().zip([16, 8, 0]) {
+                let ch = |c: u32| ((c >> shift) & 255u32) as i32;
+                *channel =
+                    ((ch(a) * lo + ch(b) * hi + ch(black) * dark + grain) >> 8).clamp(0, 255) as u8;
             }
-            data.push(255);
         }
     }
-    Pixels::from_rgba(w as u32, h as u32, data)
+    data
 }
+// Virtualization probes rows against an estimated viewport before it clips to
+// the shelf. Bind the handle now, expose the negative only on actual mount.
 pub fn still(id: usize, wide: bool) -> El {
-    PRINTS.with(|cache| {
+    let image = PRINTS[usize::from(wide)][id].get_or_init(Pixels::new);
+    let still = el()
+        .key(format!("print-{id}-{wide}"))
+        .pixels(image)
+        .a11y_hidden();
+    if image.size().0 != 0 {
+        return still;
+    }
+    still.on_mount_any(move |tx| {
+        if image.size().0 == 0 {
+            let (w, h) = if wide { (320, 180) } else { (192, 288) };
+            image.set(w as u32, h as u32, print(id, wide, w, h));
+        }
+        tx.live_only();
+    })
+}
+// Keep only the current full-size gallery negative, independent of thumbnail cache.
+pub fn enlargement(id: usize) -> El {
+    thread_local! {static FULL:RefCell<Option<(usize,Pixels)>>=const {RefCell::new(None)};}
+    FULL.with_borrow_mut(|slot| {
+        if let Some((cached, image)) = slot
+            && *cached == id
+        {
+            return el().pixels(image).a11y_hidden();
+        }
         el().pixels(
-            cache
-                .borrow_mut()
-                .entry((id, wide))
-                .or_insert_with(|| print(id, wide)),
+            &slot
+                .insert((id, Pixels::from_rgba(1280, 720, print(id, true, 1280, 720))))
+                .1,
         )
     })
 }
@@ -304,20 +333,7 @@ pub fn poster(id: usize, title: &str, w: f32, wide: bool) -> El {
         title.to_uppercase()
     };
     let base = TextStyle::new(32., 700.).family(family).tracking(1.12);
-    // One slot per film: the family depends only on id, and a rename replaces the slot.
-    thread_local! {
-        static WIDTHS: RefCell<HashMap<usize, (String, f32)>> = RefCell::default();
-    }
-    let measured = WIDTHS.with_borrow_mut(|widths| {
-        if let Some((cached, width)) = widths.get(&id)
-            && cached == &name
-        {
-            return *width;
-        }
-        let width = rune::text::measure(&name, &[], base, None).0;
-        widths.insert(id, (name.clone(), width));
-        width
-    });
+    let measured = fonts::measure_cached(base, &name);
     let size = (w * 0.86 * 32. / measured.max(1.)).min(w * 0.19);
     still(id, false).child(
         el().absolute(0., w * 1.09)
@@ -335,4 +351,23 @@ pub fn poster(id: usize, title: &str, w: f32, wide: bool) -> El {
                     .color(srgb(0xfff1d8)),
             ),
     )
+}
+
+#[test]
+fn opening_shelf_only_exposes_visible_negatives() {
+    let spec = super::spec();
+    let mut s = super::Library::default();
+    s.ws.set_theme(rune_ui::DirectionTheme::Lens);
+    s.ws.dark = Some(true);
+    let mut rt = rune::Runtime::new(s, spec.view, spec.size, rune::Env::new(true, 1.5));
+    for i in 0..3 {
+        rt.frame(i as f64 / 120.);
+    }
+    let cold: Vec<_> = PRINTS[0]
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.get().filter(|image| image.size().0 > 0).map(|_| i))
+        .collect();
+    assert_eq!(cold, (0..12).collect::<Vec<_>>());
+    assert!(PRINTS[1].iter().all(|p| p.get().is_none()));
 }

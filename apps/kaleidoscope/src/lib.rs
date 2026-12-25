@@ -7,16 +7,11 @@ use catalog::*;
 use player::Player;
 use rune::{AppSpec, Key, KeyEvent, PointerPress, TextEdit, Tx};
 use rune_ui::{
-    behaviors::{
-        Command, CommandRegistry, Context, Dispatch, GridFocus2D, Nav, RangeMode, Selection, Stroke,
-    },
-    layers::{DismissReason, Layer, LayerKind, LayerStack, ModalScope},
+    behaviors::{Command, Context, GridFocus2D, Nav, RangeMode, Selection, Stroke},
     prefs::{Breakpoint, BreakpointMemory},
     *,
 };
 struct AppPrefs {
-    theme: DirectionTheme,
-    dark: bool,
     large: BreakpointMemory<bool>,
     filters: [usize; 3],
 }
@@ -29,7 +24,7 @@ struct Edition {
 }
 pub struct Library {
     prefs: AppPrefs,
-    sidebar: SidebarState,
+    ws: WorkspaceState,
     detail: SplitState,
     search: SearchBarState,
     pickers: [PickerState; 5],
@@ -45,28 +40,16 @@ pub struct Library {
     player: Player,
     preview: physics::HoverIntent<usize>,
     menu: ContextMenu,
-    layers: LayerStack,
-    edit: TextEdit,
-    editing: usize,
-    commands: CommandRegistry<&'static str>,
-    palette: PaletteState,
-    toasts: ToastHost,
+    queue_open: bool,
+    look: bool,
+    edit: InlineEdit,
+    request_edit: bool,
 }
 impl Default for Library {
     fn default() -> Self {
-        let theme = std::env::var("RUNE_THEME")
-            .ok()
-            .and_then(|v| DirectionTheme::from_id(&v))
-            .unwrap_or(DirectionTheme::Lens);
-        let dark = !matches!(
-            std::env::var("RUNE_DARK").as_deref(),
-            Ok("0" | "light" | "false")
-        );
-        let mut commands = CommandRegistry::default();
+        let mut ws = WorkspaceState::from_env(DirectionTheme::Lens, true);
+        ws.sidebar = SidebarState::new(214.);
         for (key, label) in [
-            ("[", "Previous direction"),
-            ("]", "Next direction"),
-            ("T", "Toggle light / dark"),
             ("/", "Search library"),
             ("F", "Toggle favorite"),
             ("Q", "Add to queue"),
@@ -75,27 +58,19 @@ impl Default for Library {
             ("E", "Edit metadata"),
         ] {
             assert!(
-                commands
+                ws.commands
                     .register(Command::new(key, label, [Stroke::plain(key)]))
                     .is_ok()
             );
         }
-        let mut layers = LayerStack::default();
-        assert!(
-            layers
-                .push(None, Layer::new("transport", LayerKind::Persistent))
-                .is_some()
-        );
         let mut detail = SplitState::new(320., 284., 440.);
         detail.open = false;
         let mut s = Self {
             prefs: AppPrefs {
-                theme,
-                dark,
                 large: BreakpointMemory([false; 4]),
                 filters: [0; 3],
             },
-            sidebar: SidebarState::new(214.),
+            ws,
             detail,
             search: SearchBarState::new(),
             pickers: Default::default(),
@@ -124,16 +99,14 @@ impl Default for Library {
             projection_rev: 0,
             selection: Selection::default(),
             width: 1000.,
-            height: 590.,
+            height: 620.,
             player: Player::default(),
             preview: Default::default(),
             menu: ContextMenu::default(),
-            layers,
-            edit: TextEdit::new(""),
-            editing: 0,
-            commands,
-            palette: PaletteState::default(),
-            toasts: ToastHost::new(),
+            queue_open: false,
+            look: false,
+            edit: InlineEdit::new(FILMS[0].title),
+            request_edit: false,
         };
         s.refresh();
         s
@@ -205,19 +178,19 @@ impl Library {
                 }
             }
         }
+        let previous = self.selected();
         self.selection.reconcile(&self.projection, &rows);
         self.selection.cursor = self.selection.cursor.or_else(|| rows.first().copied());
+        if previous != self.selected() {
+            self.sync_editor();
+        }
         if self.projection != rows {
             self.projection_rev += 1;
             self.projection = rows;
         }
     }
     fn hover(&mut self, id: usize, on: bool, tx: &mut Tx) {
-        if self.detail.open
-            || self.menu.is_open()
-            || self.palette.is_open()
-            || self.layers.hit("metadata").is_some()
-        {
+        if self.detail.open || self.busy() {
             self.preview.cancel();
             return;
         }
@@ -243,48 +216,35 @@ impl Library {
     fn pick(&mut self, id: usize, shift: bool, add: bool) {
         self.preview.cancel();
         self.selection
-            .click(&self.projection, &id, shift, add, RangeMode::Replace)
+            .click(&self.projection, &id, shift, add, RangeMode::Replace);
+        self.sync_editor();
     }
-    fn close(&mut self, name: &str) {
-        if let Some(id) = self.layers.hit(name) {
-            self.layers.close(id, DismissReason::Imperative, 0.);
+    fn sync_editor(&mut self) {
+        self.request_edit = false;
+        if let Some(id) = self.selected() {
+            self.edit = InlineEdit::new(&self.editions[id].title)
+        } else {
+            self.look = false;
         }
+    }
+    fn busy(&self) -> bool {
+        self.menu.is_open()
+            || self.pickers.iter().any(PickerState::is_open)
+            || self.look
+            || self.queue_open
+            || self.ws.palette.is_open()
     }
     fn toggle_queue(&mut self) {
-        if self.layers.hit("queue").is_some() {
-            self.close("queue")
-        } else {
-            self.layers.push(
-                self.layers.hit("metadata"),
-                Layer::new(
-                    "queue",
-                    LayerKind::Popover {
-                        eat_outside_press: false,
-                    },
-                ),
-            );
-        }
+        self.queue_open = !self.queue_open;
+        self.preview.cancel();
     }
     fn run(&mut self, key: &str, tx: &mut Tx) {
         match key {
-            "[" | "]" => {
-                let all = DirectionTheme::VANGUARD;
-                let i = all
-                    .iter()
-                    .position(|&v| v == self.prefs.theme)
-                    .unwrap_or_default();
-                self.prefs.theme = all[(i + if key == "[" { all.len() - 1 } else { 1 }) % all.len()]
-            }
-            "T" => self.prefs.dark = !self.prefs.dark,
             "/" => self.search.open_and_focus("find-input", tx),
             "I" => self.detail.toggle(),
             _ => {
                 if let Some(i) = SECTIONS.iter().position(|&x| x == key) {
                     self.go(i);
-                    return;
-                }
-                if let Some(theme) = DirectionTheme::from_id(key) {
-                    self.prefs.theme = theme;
                     return;
                 }
                 let Some(id) = self.selected() else { return };
@@ -300,18 +260,9 @@ impl Library {
                 match key {
                     "play" => self.play(id),
                     "edit" | "E" => {
-                        self.editing = id;
-                        self.edit = TextEdit::new(&self.editions[id].title);
-                        self.layers.push(
-                            None,
-                            Layer::new(
-                                "metadata",
-                                LayerKind::Modal {
-                                    scope: ModalScope::ContentInset,
-                                },
-                            ),
-                        );
-                        tx.focus_when_shown("rename", true)
+                        self.preview.cancel();
+                        self.detail.open = true;
+                        self.request_edit = true;
                     }
                     "F" => {
                         let next = !self.editions[id].favorite;
@@ -333,7 +284,7 @@ impl Library {
                             }
                         }
                         let n = self.queue.len() - before;
-                        self.toasts.push(
+                        self.ws.toasts.push(
                             Toast::new(if n == 0 {
                                 "Already queued".into()
                             } else {
@@ -354,36 +305,41 @@ fn key(s: &mut Library, e: &KeyEvent, tx: &mut Tx) -> bool {
         s.preview.cancel();
         return true;
     }
-    if s.menu.is_open()
+    if s.look
+        || s.menu.is_open()
         || s.pickers.iter().any(PickerState::is_open)
-        || s.layers.hit("metadata").is_some()
+        || s.edit.is_editing()
     {
         return false;
     }
-    if e.is_command('k') || e.mods.ctrl && matches!(&e.key,Key::Text(t) if t=="k") {
-        s.close("queue");
-        s.palette.toggle();
+    let typing = s.search.edit.focused || s.queue_open;
+    let mut command = None;
+    if s.ws
+        .handle_key::<Library>(e, typing, tx, || "grid".into(), |id, _| command = Some(id))
+    {
+        s.preview.cancel();
+        if s.ws.palette.is_open() {
+            s.queue_open = false;
+        }
+        if let Some(id) = command {
+            s.run(id, tx)
+        }
         return true;
     }
-    if s.palette.is_open() || s.search.edit.focused || s.layers.hit("queue").is_some() {
+    if typing || s.ws.palette.is_open() {
         return false;
     }
-    if e.is_command('b') {
-        s.sidebar.toggle();
-        return true;
-    }
-    if let Key::Text(t) = &e.key {
-        if t == " " && e.mods.is_empty() {
-            s.toggle();
-            return true;
-        }
-        if let Dispatch::Run(action) =
-            s.commands
-                .press_named(t, e.mods, Context::default(), false, tx.clock())
+    if matches!(&e.key,Key::Text(t) if t==" ") && e.mods.is_empty() {
+        if s.detail.open
+            && s.selected().is_some()
+            && matches!(tx.focused(), None | Some("grid" | "artwork"))
         {
-            s.run(action, tx);
-            return true;
+            s.look = true;
+            tx.focus_when_shown("still-panel", true)
+        } else {
+            s.toggle()
         }
+        return true;
     }
     if tx.focused().is_some_and(|f| f != "grid") {
         return false;
@@ -434,7 +390,7 @@ pub fn spec() -> AppSpec<Library> {
             ("context-menu", |s| {
                 s.menu.open(PointerPress { x: 337., y: 273. })
             }),
-            ("palette", |s| s.palette.open()),
+            ("palette", |s| s.ws.palette.open()),
             ("empty-search", |s| {
                 s.search.edit = TextEdit::new("Callisto Station");
                 s.refresh()
@@ -442,6 +398,10 @@ pub fn spec() -> AppSpec<Library> {
             ("series", |s| {
                 s.go(1);
                 s.detail.open = true
+            }),
+            ("quick-look", |s| {
+                s.detail.open = true;
+                s.look = true
             }),
             ("edit", |s| s.run("edit", &mut Tx::default())),
         ],
