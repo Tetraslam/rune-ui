@@ -14,7 +14,7 @@ pub fn mount(s: &App, p: Paint, layer: &mut Vec<El>) {
     let (panel, focus_return) = match dialog {
         Dialog::StopRun(index) => (stop_run(p, index), "stop-run"),
         Dialog::SignOut => (sign_out(p), "sign-out-button"),
-        Dialog::Shortcuts => (shortcuts(p), "all-shortcuts"),
+        Dialog::Shortcuts => (shortcuts(s, p), "all-shortcuts"),
         Dialog::Compose => (compose(s, p), "compose"),
     };
     ModalSheet::new("dialog", panel)
@@ -118,7 +118,7 @@ fn compose(s: &App, p: Paint) -> El {
 type Binding = (&'static [&'static str], &'static str);
 
 /// Every key the app answers to, in the order you would learn them.
-pub const SHORTCUTS: [(&str, &[Binding]); 3] = [
+pub const SHORTCUTS: [(&str, &[Binding]); 2] = [
     (
         "Anywhere",
         &[
@@ -144,12 +144,14 @@ pub const SHORTCUTS: [(&str, &[Binding]); 3] = [
             (&["V"], "Show or hide the reader"),
         ],
     ),
-    ("Go to", &[(&["G", "I"], "Inbox"), (&["G", "D"], "Drafts"), (&["G", "S"], "Sent"), (&["G", "R"], "Runs")]),
 ];
 
-fn shortcuts(p: Paint) -> El {
+fn shortcuts(s: &App, p: Paint) -> El {
+    let destinations: Vec<_> = s.chord.available(Default::default())
+        .map(|cmd| (cmd.keycaps().into_iter().flatten().collect::<Vec<_>>(), cmd.label)).collect();
+    let nav: Vec<_> = destinations.iter().map(|(caps, label)| (caps.as_slice(), *label)).collect();
     let mut body = row().key("shortcut-columns").w_full().px(p.m.row_px).gap(28.0).items_start();
-    for (i, (title, keys)) in SHORTCUTS.iter().enumerate() {
+    for (i, (title, keys)) in SHORTCUTS.iter().chain([&("Go to", nav.as_slice())]).enumerate() {
         let mut column = col().key(format!("group-{i}")).grow(1.0).min_w(0.0).gap(2.0).child(
             row().w_full().pb(6.0).child(rune_ui::ornament::section_label(p, "section-label", title, 3).grow(1.0).shrink().min_w(0.0)),
         );

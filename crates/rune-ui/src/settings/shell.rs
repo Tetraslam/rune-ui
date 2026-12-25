@@ -15,7 +15,7 @@ use rune::{El, Live, ScrollFade, ScrollPos, ScrollSpec, Transition, col, el, row
 
 use super::nav::TAB_GAP;
 use super::shell_style::{self, ISLAND_CLEAR, ISLAND_INSET, ShellStyle};
-use super::sidebar::{self, Access, FADE_FLOOR, SIDEBAR_SPRING, SidebarState, TRAFFIC_LIGHTS_END};
+use super::sidebar::{self, Access, FADE_FLOOR, SidebarState, TRAFFIC_LIGHTS_END};
 use crate::color::mix_srgb;
 use crate::material::{self, Print, Texture};
 use crate::ornament;
@@ -320,7 +320,7 @@ impl SettingsShell {
             // The foot ends level with the panel's own inner rhythm, clear of the window's edge.
             .pb(style.sidebar_pb())
             .opacity(if open { 1.0 } else { FADE_FLOOR })
-            .opacity_motion(SIDEBAR_SPRING);
+            .opacity_motion(sidebar::spring(p));
         match style {
             ShellStyle::FloatingPanel => {}
             ShellStyle::FlushHairline => {
@@ -345,7 +345,7 @@ impl SettingsShell {
             .role("navigation")
             .w(if open { w } else { 0.0 })
             .h_full()
-            .motion(SIDEBAR_SPRING);
+            .motion(sidebar::spring(p));
         // The island casts its shadow past its slot; the others clip at their edge.
         if !island {
             sidebar = sidebar.clip_soft(0.0);
@@ -399,7 +399,7 @@ impl SettingsShell {
         let status = self.status.filter(|_| is_caption(p) && shows_header(p, self.header));
         let striped = p.spec.idiom.header == HeaderStyle::Striped;
         let pane = pane
-            .motion(SIDEBAR_SPRING)
+            .motion(sidebar::spring(p))
             .children(shows_header(p, self.header).then(|| header(p, &self.title, self.actions, clearance, &rule, self.fill_body)))
             .children(status.clone().filter(|_| striped).map(|line| info_line(p, &line)))
             .child(body_el)
@@ -689,7 +689,7 @@ fn pane_body(p: Paint, key: &str, content: El, rule: Option<Live<f32>>) -> El {
         // Panes swap; they never dissolve into each other.
         .transition(Transition::none())
         .scroll(ScrollSpec { stick_bottom: false })
-        .scroll_fade(if crate::surface::edge_fade(p) == ScrollFade::strength(0.0) { ScrollFade::strength(0.0) } else { ScrollFade::strength(top).linear().with_end(ScrollFade::strength(bottom.min(16.0)).linear()) })
+        .scroll_fade(if crate::surface::edge_fade(p) == ScrollFade::strength(0.0) { ScrollFade::strength(0.0) } else { ScrollFade::strength(top).linear().with_end(ScrollFade::strength(bottom).linear()) })
         // A row brought into view stops clear of the fade under the header.
         .scroll_margin(top)
         .child(column(p, "inset").px(p.m.card_edge()).pt(REST_TOP).pb(bottom).child(content));

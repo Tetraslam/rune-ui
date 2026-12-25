@@ -1,8 +1,9 @@
 //! A menu's entries and the state the app keeps for it: open or not, and the highlight.
 
+use crate::behaviors::{Nav, RovingFocus};
 use rune::{Icon, Key};
 
-use crate::picker::PointerGate;
+use crate::behaviors::PointerGate;
 
 /// One command in a menu.
 #[derive(Clone, Debug)]
@@ -111,6 +112,7 @@ pub struct MenuState {
     highlighted: usize,
     keyboard: bool,
     pointer: PointerGate,
+    typeahead: crate::behaviors::Typeahead,
 }
 
 impl MenuState {
@@ -142,7 +144,8 @@ impl MenuState {
         self.highlighted = (0..entries.len()).find(|&i| enabled(entries, i)).unwrap_or(0);
         self.open = true;
         self.keyboard = false;
-        self.pointer = PointerGate::Unseen;
+        self.pointer = PointerGate::default();
+        self.typeahead.clear();
     }
 
     /// [`Self::open`] from a key, so the highlight paints at once.
@@ -154,7 +157,8 @@ impl MenuState {
     pub fn close(&mut self) {
         self.open = false;
         self.keyboard = false;
-        self.pointer = PointerGate::Unseen;
+        self.pointer = PointerGate::default();
+        self.typeahead.clear();
     }
 
     pub fn toggle(&mut self, entries: &[MenuEntry]) {
@@ -185,24 +189,25 @@ impl MenuState {
         self.hover(entries, at) || took
     }
 
-    /// Moves to the next enabled item; stays on the last. Returns whether it moved.
-    pub fn select_next(&mut self, entries: &[MenuEntry]) -> bool {
-        let from = self.highlighted.saturating_add(1);
-        self.highlight((from..entries.len()).find(|&i| enabled(entries, i)))
+    fn navigate(&mut self, entries: &[MenuEntry], key: Nav) -> bool {
+        let mut focus = RovingFocus { current: Some(self.highlighted), ..Default::default() };
+        self.highlight(focus.navigate(key, entries.len(), |i| enabled(entries, i)))
     }
 
-    /// Moves to the previous enabled item; stays on the first. Returns whether it moved.
+    pub fn select_next(&mut self, entries: &[MenuEntry]) -> bool {
+        self.navigate(entries, Nav::Down)
+    }
+
     pub fn select_prev(&mut self, entries: &[MenuEntry]) -> bool {
-        let to = self.highlighted.min(entries.len());
-        self.highlight((0..to).rev().find(|&i| enabled(entries, i)))
+        self.navigate(entries, Nav::Up)
     }
 
     pub fn select_first(&mut self, entries: &[MenuEntry]) -> bool {
-        self.highlight((0..entries.len()).find(|&i| enabled(entries, i)))
+        self.navigate(entries, Nav::Home)
     }
 
     pub fn select_last(&mut self, entries: &[MenuEntry]) -> bool {
-        self.highlight((0..entries.len()).rev().find(|&i| enabled(entries, i)))
+        self.navigate(entries, Nav::End)
     }
 
     fn highlight(&mut self, to: Option<usize>) -> bool {
@@ -212,6 +217,18 @@ impl MenuState {
         self.keyboard = true;
         self.pointer.park();
         moved
+    }
+
+    /// Like `key`, with clocked prefix search for printable keys.
+    pub fn key_at(&mut self, key: &Key, entries: &[MenuEntry], now: f64) -> MenuKey {
+        if let Key::Text(t) = key && let Some(ch) = t.chars().next()
+            && !ch.is_control() && (ch != ' ' || self.typeahead.typing(now)) {
+            let hit = self.typeahead.find(ch, now, self.highlighted, entries.len(), |i| {
+                entries[i].enabled_item().map(|item| item.label.as_str())
+            });
+            return if self.highlight(hit) { MenuKey::Moved(self.highlighted) } else { MenuKey::Stay };
+        }
+        self.key(key, entries)
     }
 
     /// One key on the open menu. The first arrow after a pointer open lights the first (or,

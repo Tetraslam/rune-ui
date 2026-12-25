@@ -26,8 +26,6 @@ pub const TOAST_WIDTH: f32 = 356.0;
 const FALLBACK_HEIGHT: f32 = 54.0;
 /// Duration of the subtle repeat-pulse bump when the front toast is triggered again.
 const PULSE_SECS: f64 = 0.22;
-/// Spring for the stack fanning out and gathering in: the cards' own [`motion::SETTLE`].
-const STACK_SPRING: Spring = motion::SETTLE.enter;
 /// Spring for the repeat-pulse bump.
 const PULSE_SPRING: Spring = Spring::new(0.16, 0.15);
 /// The status glyph, on the title's first line.
@@ -319,7 +317,9 @@ impl<S: 'static> ToastOverlay<S> {
             if placement.visible {
                 stack_height = stack_height.max(placement.lift + placement.height);
             }
-            let pulsing = !p.reduced_motion && self.host.is_pulsing(entry.id);
+            let moving = crate::ornament::glides(p);
+            let pulsing = moving && self.host.is_pulsing(entry.id);
+            let spring = stack_spring(p, pulsing);
             let scale = if pulsing { placement.scale * 1.028 } else { placement.scale };
             let depth = if self.host.is_expanded() { 0 } else { placement.index };
             let card =
@@ -332,7 +332,7 @@ impl<S: 'static> ToastOverlay<S> {
                 .origin(0.5, 0.0)
                 .scale(scale)
                 .opacity(if placement.visible { 1.0 } else { 0.0 })
-                .motion(if pulsing { PULSE_SPRING } else { STACK_SPRING })
+                .motion(spring)
                 .transition(presence(p))
                 .child(card);
             if !self.host.is_expanded() && placement.index > 0 {
@@ -486,8 +486,11 @@ fn build_card<S: 'static>(
     surface::apply_fill(card, p, SurfaceLevel::Overlay, radius(p), deck_fill(p, depth))
 }
 
-/// How a card comes and goes: up from below the window's edge, fading, on [`motion::SETTLE`];
-/// under Reduce Motion, a fade in place.
+/// Fan the stack on the entrance spring so the cards move together.
+fn stack_spring(p: Paint, pulsing: bool) -> Spring {
+    if !crate::ornament::glides(p) { Spring::NONE } else if pulsing { PULSE_SPRING } else { p.spec.motion.overlay_springs().enter }
+}
+
 fn presence(p: Paint) -> Transition {
     if p.reduced_motion {
         return Transition::opacity().springs(motion::REDUCED);
@@ -497,7 +500,10 @@ fn presence(p: Paint) -> Transition {
         return Transition::none();
     }
     // A notice is a card that comes up from the edge, whole: it is never read through.
-    Transition::move_edge(Edge::Bottom).springs(motion::SETTLE)
+    let mut transition = Transition::move_edge(Edge::Bottom).springs(p.spec.motion.overlay_springs());
+    transition.insertion.opacity = 1.0;
+    transition.removal.opacity = 1.0;
+    transition
 }
 
 /// How much of a card's content shows: all of it on the front card and on every card of a spread
@@ -515,7 +521,7 @@ fn radius(p: Paint) -> f32 {
 /// same glass whose tint steps toward the window the cards sit over, so the stack recedes like
 /// panes resting on one another rather than muddying into grey.
 fn deck_fill(p: Paint, depth: usize) -> Color {
-    let front = SurfaceLevel::Overlay.fill(p);
+    let front = SurfaceLevel::Overlay.fill(p).alpha(1.0);
     let tone = match depth {
         0 => return front,
         1 => front.mix(p.spec.bg_window, 0.35),

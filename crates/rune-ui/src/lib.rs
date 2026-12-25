@@ -9,6 +9,9 @@
 //! - **One [`Paint`]** that every component draws from: type roles, inks, corners, and the
 //!   direction's [`ornament`]s (section labels, dividers, selection shapes, tags, the window
 //!   backdrop).
+//! - **Headless interaction**: compose [`behaviors`] and [`physics`] in app state, route
+//!   floating surfaces through [`layers::LayerStack`], and store validated values in
+//!   [`prefs::Slot`]. [`TickGroup`] drives timed behavior without a wall clock.
 //! - **Workspace components**: [`SettingsShell`] (`AppShell`), [`SplitPane`], [`ListRow`],
 //!   [`TabBar`], [`SearchBar`], [`Composer`], [`Badge`], [`StatusBar`], [`KeyHintBar`], and the
 //!   controls, overlays and settings rows around them.
@@ -37,9 +40,15 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod interaction_tests;
+
+pub use lens::{Change, ChangeReason, Lens, TickGroup, Tickable};
+
 pub mod about;
 pub mod atmosphere;
 pub mod badge;
+pub mod behaviors;
 pub mod button;
 pub mod callout;
 pub mod chart;
@@ -55,7 +64,9 @@ pub mod input;
 pub mod interact;
 pub mod keyboard;
 pub mod keycaps;
+pub mod layers;
 pub mod layout;
+pub mod lens;
 pub mod list;
 pub mod material;
 pub mod menu;
@@ -64,7 +75,9 @@ pub mod motion;
 pub mod ornament;
 pub mod palette;
 pub mod permissions;
+pub mod physics;
 pub mod picker;
+pub mod prefs;
 pub mod prose;
 pub mod search_bar;
 pub mod segmented;

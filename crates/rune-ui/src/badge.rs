@@ -147,7 +147,7 @@ impl AttachmentChip {
     }
 
     pub fn build(self, p: Paint) -> El {
-        if crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
+        let mut chip = if crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
             // Where the direction writes instead of drawing, a file is a line of the text: its
             // name in the link ink, then its size, with a receipt's leaders between where
             // the direction rules its figures off that way.
@@ -159,28 +159,31 @@ impl AttachmentChip {
             if let Some(sz) = self.size_label {
                 line = line.child(text(sz).font(p.tabular(p.meta())).color(p.muted()).nowrap());
             }
-            return line;
-        }
-        let shell = row().key(self.key).h(26.0).pl(8.0).pr(8.0).gap(6.0).center_y();
-        let shell = if p.spec.sketch {
-            shell.fill(p.spec.bg_control).children(crate::sketch::frame(p, p.spec.border_strong))
+            line
         } else {
-            p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(p.spec.border_width.max(0.5), p.spec.border)
-        };
-        let mut chip = crate::interact::control(shell, p, p.k.c.hover, p.k.c.pressed)
-            .child(icon(&icons::PAPERCLIP, 12.5).color(p.muted()).a11y_hidden())
-            // A filename is content, not a label: it keeps the body face and its own case.
-            .child(text(self.filename).font(p.k.ty.small_medium).color(p.text()).nowrap());
+            let shell = row().key(self.key).h(26.0).pl(8.0).pr(8.0).gap(6.0).center_y();
+            let shell = if p.spec.sketch {
+                shell.fill(p.spec.bg_control).children(crate::sketch::frame(p, p.spec.border_strong))
+            } else {
+                p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(p.spec.border_width.max(0.5), p.spec.border)
+            };
+            let mut chip = crate::interact::control(shell, p, p.k.c.hover, p.k.c.pressed)
+                .child(icon(&icons::PAPERCLIP, 12.5).color(p.muted()).a11y_hidden())
+                // A filename is content, not a label: it keeps the body face and its own case.
+                .child(text(self.filename).font(p.k.ty.small_medium).color(p.text()).nowrap());
 
-        if let Some(sz) = self.size_label {
-            chip = chip.child(text(sz).font(p.tabular(p.meta())).color(p.faint()).nowrap());
-        }
+            if let Some(sz) = self.size_label {
+                chip = chip.child(text(sz).font(p.tabular(p.meta())).color(p.faint()).nowrap());
+            }
+            chip
+        };
         if let Some(press) = self.on_press {
-            chip = chip.on_press(press);
+            chip = chip.focusable(true).on_press(press);
         }
         if let Some(remove) = self.on_remove {
             chip = chip.child(
                 p.corner(row().key("remove").size(16.0, 16.0).center(), p.m.radii.xs)
+                    .role("button").label("Remove attachment").focusable(true)
                     .hover_fill(p.k.c.hover)
                     .on_press(remove)
                     .child(icon(&icons::CLOSE, 10.0).color(p.muted()).a11y_hidden()),

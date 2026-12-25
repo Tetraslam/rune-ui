@@ -97,7 +97,7 @@ impl<S: 'static> TextField<S> {
             row().key(format!("{}-box", self.key)).w_full().h(34.0).px(10.0).gap(8.0).center_y(),
             p,
             p.m.radii.md,
-            false,
+            self.value.focused,
         );
         if let Some(glyph) = self.icon {
             field = field.child(icon(glyph, 14.0).color(p.muted()).a11y_hidden());
@@ -108,11 +108,8 @@ impl<S: 'static> TextField<S> {
         if let Some(lbl) = self.label {
             wrap = wrap.child(text(p.format_label(&lbl)).font(p.label()).color(p.muted()));
         }
-        wrap = wrap.child(field);
-        if let Some(err) = self.error {
-            wrap = wrap.child(field_error(p, format!("{}-err", self.key), Some(err.as_str())));
-        }
-        wrap
+        wrap.child(col().w_full().child(field)
+            .child(field_error(p, format!("{}-err", self.key), self.error.as_deref())))
     }
 }
 
@@ -223,6 +220,7 @@ impl<S: 'static> Composer<S> {
         let input_key = format!("{}-body", self.key);
         let access_edit = Rc::clone(&self.access);
         let access_toggle = Rc::clone(&self.access);
+        let access_edit_key = Rc::clone(&self.access);
         let on_submit_key = self.on_submit.clone();
         let on_submit_btn = self.on_submit.clone();
 
@@ -239,8 +237,8 @@ impl<S: 'static> Composer<S> {
             .py(10.0)
             .on_edit(move |s: &mut S| &mut access_edit(s).body)
             .on_input_key(move |s: &mut S, ev, tx| {
-                if ev.mods.cmd && ev.key == Key::Enter {
-                    if let Some(ref cb) = on_submit_key {
+                if (ev.mods.cmd || ev.mods.ctrl) && ev.key == Key::Enter {
+                    if let Some(ref cb) = on_submit_key && !access_edit_key(s).is_empty() {
                         cb(s, tx);
                     }
                     true
@@ -255,9 +253,9 @@ impl<S: 'static> Composer<S> {
             .children(crate::material::living(p.spec.material.field, p.hair, p.m.radii.lg, p.reduced_motion))
             .child(editor);
 
-        if self.state.show_format {
-            card = card.child(format_strip(p, &self.state, &input_key, Rc::clone(&self.access)));
-        }
+        let strip = self.state.show_format.then(|| format_strip(p, &self.state, &input_key, Rc::clone(&self.access)));
+        let fold = col().key("format-fold").w_full().clip_y().children(strip);
+        card = card.child(if p.reduced_motion { fold } else { fold.motion(p.spec.motion.disclosure_springs().enter) });
 
         if !self.state.attachments.is_empty() {
             let mut chips = row().key("attachments").px(12.0).pb(8.0).gap(6.0).flex_wrap();
@@ -326,10 +324,18 @@ fn format_strip<S: 'static>(
 ) -> El {
     let cur_block = state.body.active_block();
     let mk_btn = |label: &'static str, active: bool| {
+        let name = match label {
+            "B" => "Bold", "I" => "Italic", "U" => "Underline", "S" => "Strikethrough",
+            "</>" => "Inline code", "Code" => "Code block", other => other,
+        };
         p.corner(
             row().h(24.0).min_w(26.0).px(7.0).center(),
             p.m.radii.xs,
         )
+        .key(format!("{body_key}-format-{}", if label == "</>" { "inline-code" } else { label }))
+        .role("button").label(name).checked(active)
+        .focusable(true)
+        .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
         .fill(if active { mix_srgb(p.spec.bg_card, p.spec.accent, 0.18) } else { Color::TRANSPARENT })
         .hover_fill(p.k.c.hover)
         .child(text(label).font(if active { p.strong() } else { p.tag() }).color(if active { p.accent() } else { p.muted() }))

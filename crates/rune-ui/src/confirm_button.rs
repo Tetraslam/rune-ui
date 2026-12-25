@@ -167,12 +167,14 @@ impl<S: 'static> ConfirmButton<S> {
         let height = size.height(p);
         let tone = if armed { ButtonTone::Danger } else { ButtonTone::Neutral };
         let ink = if armed || self.danger_at_rest { k.c.danger.fg } else { tone.material(p).ink };
-        let spring = if p.reduced_motion { Spring::NONE } else { MORPH };
+        let spring = if !crate::ornament::glides(p) { Spring::NONE }
+            else if p.spec.motion == crate::theme::MotionProfile::Studio { MORPH }
+            else { p.spec.motion.disclosure_springs().enter };
 
         let label = RollingText::new(format!("{}.label", self.key), shown.clone())
             .font(p.strong())
             .color(ink)
-            .spring(MORPH)
+            .spring(spring)
             .reduced_motion(p.reduced_motion)
             .build(k)
             .a11y_hidden();

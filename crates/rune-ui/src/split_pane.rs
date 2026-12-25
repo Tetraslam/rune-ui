@@ -2,9 +2,10 @@
 
 use std::rc::Rc;
 
-use rune::{AnimExt, Cursor, Drag, El, Phase, Tx, col, el, row};
+use rune::{Cursor, Drag, El, Phase, Tx, col, el, row};
 
 use crate::theme::{Paint, SurfaceStyle};
+use crate::physics::{Detent, DragDeadband, DragOutcome, Input};
 
 /// How wide the seam's hit area is. It lies over the seam and takes no room of its own.
 pub const HIT_W: f32 = 9.0;
@@ -64,14 +65,16 @@ pub struct SplitState {
     pub min: f32,
     pub max: f32,
     pub open: bool,
-    drag_start: Option<f32>,
+    drag_start: Option<DragDeadband>,
+    reset_width: f32,
 }
 
 impl SplitState {
     pub fn new(width: f32, min: f32, max: f32) -> Self {
         let lo = min.min(max).max(160.0);
         let hi = max.max(lo);
-        Self { width: width.clamp(lo, hi), min: lo, max: hi, open: true, drag_start: None }
+        let width = if width.is_finite() { width.clamp(lo, hi) } else { lo };
+        Self { width, min: lo, max: hi, open: true, drag_start: None, reset_width: width }
     }
 
     pub fn set_width(&mut self, width: f32) {
@@ -92,13 +95,24 @@ impl SplitState {
     /// (dragging left widens the detail pane, dragging right narrows it).
     pub fn drag_right_pane(&mut self, drag: &Drag) {
         match drag.phase {
-            Phase::Down => self.drag_start = Some(self.width),
+            Phase::Down => {
+                let input = if drag.touch { Input::Touch } else { Input::Mouse };
+                self.drag_start = Some(DragDeadband::start(self.width, input));
+            }
             Phase::Move => {
-                if let Some(start) = self.drag_start {
-                    self.set_width(start - drag.dx);
+                let home = Detent { value: self.reset_width, capture_pt: 2.0, label: "Default" };
+                if let Some(gesture) = &mut self.drag_start
+                    && let Some(DragOutcome::Drag(width)) = gesture.update(-drag.dx, drag.press_mods.shift, &[home], drag.press_mods.alt) {
+                    self.set_width(width);
                 }
             }
-            Phase::Up => self.drag_start = None,
+            Phase::Up => {
+                let reset = (drag.clicks == 2).then_some(self.reset_width);
+                if let Some(gesture) = self.drag_start.take()
+                    && let DragOutcome::Rollback(width) | DragOutcome::Reset(width) = gesture.finish(drag.cancelled(), reset) {
+                    self.set_width(width);
+                }
+            }
         }
     }
 }
@@ -144,8 +158,7 @@ impl SplitPane {
                         .fill(if dragging { p.spec.accent } else { p.spec.border_strong }),
                 )
                 .group_opacity(if dragging { 1.0 } else { 0.0 }, 1.0);
-            let enter = rune::Curve::tween(0.15, rune::Easing::cubic(0.2, 0.8, 0.2, 1.0)).delay(0.15);
-            let exit = rune::Curve::tween(0.11, rune::Easing::cubic(0.4, 0.0, 1.0, 1.0));
+            let (enter, exit) = crate::interact::hover_curves(p);
             el().key("split-divider")
                 // It hangs off the detail pane's leading edge, so it stays on the seam when a
                 // narrow window squeezes the pane below the width it was dragged to.

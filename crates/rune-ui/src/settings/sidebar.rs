@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use rune::{Anim, AnimExt, Curve, Cursor, Drag, Easing, El, Phase, Spring, Tx, el, icon};
+use rune::{Cursor, Drag, El, Phase, Spring, Tx, el, icon};
 
 use super::shell_style::ShellStyle;
 use crate::theme::Corners as _;
@@ -16,8 +16,12 @@ pub const SIDEBAR_MIN: f32 = 180.0;
 pub const SIDEBAR_MAX: f32 = 380.0;
 /// The sidebar's open and close, the panel beside it and the toggle that rides its edge.
 pub const SIDEBAR_SPRING: Spring = Spring::new(0.3, 0.0);
+
+pub(super) fn spring(p: Paint) -> Spring {
+    if p.reduced_motion { Spring::NONE } else { p.spec.motion.disclosure_springs().enter }
+}
 /// Where the zoom button ends, with the lights on the header's centre line.
-pub const TRAFFIC_LIGHTS_END: f32 = 85.0;
+pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") { 85.0 } else { 0.0 };
 /// The collapsed toggle's box: from the header's padding (18) to past the lights.
 pub const COLLAPSED_SLOT: f32 = TRAFFIC_LIGHTS_END + 16.0 - 18.0 + 32.0;
 /// How far a closed sidebar's contents dim at the end of their flight.
@@ -142,8 +146,7 @@ pub(crate) type Access<S> = Rc<dyn Fn(&mut S) -> &mut SidebarState>;
 /// pointer with no spring lag.
 pub(crate) fn resize_handle<S: 'static>(p: Paint, state: SidebarState, style: ShellStyle, access: Access<S>) -> El {
     let c = &p.k.c;
-    let enter = Curve::tween(0.15, Easing::cubic(0.2, 0.8, 0.2, 1.0)).delay(0.2);
-    let exit = Curve::tween(0.11, Easing::cubic(0.4, 0.0, 1.0, 1.0));
+    let (enter, exit) = crate::interact::hover_curves(p);
     let dragging = state.is_dragging();
     el().key("sidebar-resize")
         .absolute(style.handle_x(state.width, HANDLE_W), 0.0)
@@ -178,6 +181,7 @@ pub(crate) fn toggle_x(p: Paint, state: SidebarState, style: ShellStyle) -> f32 
 pub(crate) fn toggle<S: 'static>(p: Paint, state: SidebarState, style: ShellStyle, access: Access<S>) -> El {
     let c = &p.k.c;
     let open = state.open;
+    let (enter, exit) = crate::interact::hover_curves(p);
     let x = toggle_x(p, state, style);
     let inset = (TOGGLE - TOGGLE_GLYPH) / 2.0;
     let glyph = |key: &str, glyph, shown: bool| {
@@ -186,7 +190,7 @@ pub(crate) fn toggle<S: 'static>(p: Paint, state: SidebarState, style: ShellStyl
             .color(c.icon_muted)
             .absolute(inset, inset)
             .opacity(if shown { 1.0 } else { 0.0 })
-            .opacity_motion(SIDEBAR_SPRING)
+            .opacity_motion(spring(p))
             .a11y_hidden()
     };
     el().key("sidebar-toggle")
@@ -197,13 +201,13 @@ pub(crate) fn toggle<S: 'static>(p: Paint, state: SidebarState, style: ShellStyl
         .rounded_for(p, p.m.radii.md)
         .hover(c.hover)
         .press(c.pressed)
-        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-        .motion(SIDEBAR_SPRING)
+        .hover_motion(enter, exit)
+        .motion(spring(p))
         .focusable(true)
         .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
         .on_press(move |s: &mut S| access(s).toggle())
         .child(glyph("open-glyph", &icons::LAYOUT_LEFT, open))
-        .child(glyph("closed-glyph", &icons::LAYOUT_LEFT, !open))
+        .child(glyph("closed-glyph", p.k.glyph.caret_right, !open))
 }
 
 #[cfg(test)]

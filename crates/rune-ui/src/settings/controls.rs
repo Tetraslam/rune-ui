@@ -197,7 +197,12 @@ impl SettingsDisclosure {
         };
         // One caret that turns a quarter on the fold's own spring, rather than two glyphs that
         // swap: the turn is part of the same motion as the fold.
-        let turn: Anim = if p.reduced_motion { Anim::INSTANT } else { DISCLOSURE_SPRING.into() };
+        let spring = if p.spec.motion == crate::theme::MotionProfile::Studio {
+            DISCLOSURE_SPRING
+        } else {
+            p.spec.motion.disclosure_springs().enter
+        };
+        let turn: Anim = if p.reduced_motion { Anim::INSTANT } else { spring.into() };
         let chevron = icon(p.k.glyph.caret_right, 14.0)
             .key("chevron")
             .color(c.icon_muted)
@@ -241,7 +246,7 @@ impl SettingsDisclosure {
             let reduced = p.reduced_motion;
             disclosure = disclosure.on_toggle_handler(TxHandler::from_erased(move |s, tx| {
                 if !reduced {
-                    tx.motion(DISCLOSURE_SPRING);
+                    tx.motion(spring);
                 }
                 toggle.call(s, tx);
             }));
@@ -257,7 +262,7 @@ impl SettingsDisclosure {
             Transition::opacity().springs(motion::REDUCED)
         } else {
             Transition::asymmetric(Transition::opacity(), Transition::identity().fade_last(FOLD_FADE))
-                .springs(SpringPair::new(DISCLOSURE_SPRING, DISCLOSURE_SPRING))
+                .springs(SpringPair::new(spring, spring))
         };
         let fold = col()
             .key(format!("{}-fold", self.key))

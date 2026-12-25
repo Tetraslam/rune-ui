@@ -38,6 +38,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar)
         .build(p);
 
+    if let [prefix] = s.chord.prefix() && !s.palette.is_open() && s.dialog.is_none() {
+        let hints = s.chord.hints(Default::default())
+            .filter_map(|cmd| cmd.keys.get(1).map(|k| rune_ui::ChordHint::new(k.key, cmd.label)))
+            .collect();
+        rune_ui::ChordBar::new(prefix.key, hints).mount(p, &mut layer);
+    }
     overlays::mount(s, p, &mut layer);
     if s.palette.is_open() {
         CommandPalette::new(&s.palette, commands::items(s), |s: &mut App| &mut s.palette, commands::run)

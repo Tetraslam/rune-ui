@@ -11,20 +11,28 @@ use crate::theme::Paint;
 pub struct ChordState {
     pub active: bool,
     pub prefix: &'static str,
+    expires: Option<u64>,
 }
 
 impl ChordState {
     pub const fn new(prefix: &'static str) -> Self {
-        Self { active: false, prefix }
+        Self { active: false, prefix, expires: None }
     }
 
     pub fn arm(&mut self) {
         self.active = true;
+        self.expires = None;
+    }
+
+    pub fn arm_at(&mut self, now: f64) {
+        self.active = true;
+        self.expires = Some((now + 0.8).to_bits());
     }
 
     pub fn cancel(&mut self) -> bool {
         let was = self.active;
         self.active = false;
+        self.expires = None;
         was
     }
 
@@ -34,6 +42,7 @@ impl ChordState {
             return None;
         }
         self.active = false;
+        self.expires = None;
         if ev.mods.cmd || ev.mods.alt || ev.mods.ctrl {
             return None;
         }
@@ -41,6 +50,14 @@ impl ChordState {
             Key::Text(t) => t.chars().next().filter(|_| t.chars().count() == 1),
             _ => None,
         }
+    }
+}
+
+impl crate::Tickable for ChordState {
+    fn deadline(&self) -> Option<f64> { self.expires.map(f64::from_bits) }
+    fn advance(&mut self, now: f64) -> bool {
+        if self.active && self.expires.is_none() { self.arm_at(now); }
+        self.deadline().is_some_and(|at| now >= at) && self.cancel()
     }
 }
 
@@ -88,6 +105,8 @@ impl ChordBar {
         layer.push(
             row()
                 .key("chord-layer")
+                .inert()
+                .transition(crate::motion::modal_panel(p))
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
@@ -149,6 +168,17 @@ mod tests {
 
     fn ev(key: Key) -> KeyEvent {
         KeyEvent { key, mods: Mods::default() }
+    }
+
+    #[test]
+    fn chord_timeout() {
+        use crate::Tickable;
+        let mut c = ChordState::new("g");
+        c.arm_at(1.0);
+        assert!(!c.advance(1.79));
+        assert!(c.advance(1.8));
+        assert_eq!(c.deadline(), None);
+        assert_eq!(c.consume(&ev(Key::Text("i".into()))), None);
     }
 
     #[test]

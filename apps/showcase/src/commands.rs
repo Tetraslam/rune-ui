@@ -6,14 +6,34 @@ use rune_ui::{Density, DirectionTheme, PaletteItem, PaletteStep, icons};
 use crate::data::Mailbox;
 use crate::state::{App, Dialog, PRIMARY, View};
 
+use rune_ui::behaviors::{Command, CommandRegistry, Context, Stroke};
+
+pub fn navigation() -> CommandRegistry<&'static str> {
+    let mut registry = CommandRegistry::default();
+    for (id, label, suffix) in [
+        ("go:inbox", "Inbox", "I"), ("go:drafts", "Drafts", "D"),
+        ("go:sent", "Sent", "S"), ("go:runs", "Runs", "R"),
+    ] {
+        let entry = Command::new(id, label, [Stroke::plain("G"), Stroke::plain(suffix)]);
+        assert!(registry.register(entry).is_ok(), "conflicting navigation shortcut: {id}");
+    }
+    registry
+}
+
 pub fn items(s: &App) -> Vec<PaletteItem> {
     let dark = s.is_dark();
-    let mut out = vec![
-        PaletteItem::new("go:inbox", "Inbox", "Go to").icon(&icons::INBOX).keys(&["G", "I"]),
-        PaletteItem::new("go:drafts", "Drafts", "Go to").icon(&icons::FILE).keys(&["G", "D"]),
-        PaletteItem::new("go:sent", "Sent", "Go to").icon(&icons::SEND).keys(&["G", "S"]),
+    let mut out: Vec<_> = s.chord.available(Context::default()).map(|cmd| {
+        let icon = match cmd.id {
+            "go:inbox" => &icons::INBOX,
+            "go:drafts" => &icons::FILE,
+            "go:sent" => &icons::SEND,
+            _ => &icons::CHART,
+        };
+        let caps = cmd.keycaps().into_iter().flatten().collect::<Vec<_>>();
+        PaletteItem::new(cmd.id, cmd.label, "Go to").icon(icon).keys(&caps)
+    }).collect();
+    out.extend([
         PaletteItem::new("go:archive", "Archive", "Go to").icon(&icons::ARCHIVE),
-        PaletteItem::new("go:runs", "Runs", "Go to").icon(&icons::CHART).keys(&["G", "R"]),
         PaletteItem::new("go:settings", "Settings", "Go to").icon(&icons::SETTINGS).keys(&[","]),
         PaletteItem::new("direction", "Change direction", "Appearance")
             .subtitle(s.theme.label())
@@ -31,7 +51,7 @@ pub fn items(s: &App) -> Vec<PaletteItem> {
             .keys(&["V"]),
         PaletteItem::new("sidebar", "Hide or show the sidebar", "Window").icon(&icons::LAYOUT_LEFT).keys(&[PRIMARY, "B"]),
         PaletteItem::new("shortcuts", "Show every key", "Window").icon(&icons::KEYBOARD).keys(&["?"]),
-    ];
+    ]);
     if s.open_thread().is_some() {
         out.push(PaletteItem::new("archive", "Archive this thread", "Mail").icon(&icons::ARCHIVE).keys(&["E"]));
     }
@@ -92,5 +112,28 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) {
             s.archive(tx);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune_ui::behaviors::Dispatch;
+
+    #[test]
+    fn every_navigation_hint_runs_its_palette_destination() {
+        let mut app = App::default();
+        let mut tx = Tx::default();
+        let mut count = 0;
+        for item in items(&app).iter().filter(|item| item.group == "Go to" && item.keys.len() == 2) {
+            for cap in &item.keys {
+                let ev = rune::KeyEvent { key: rune::Key::Text(cap.to_lowercase()), mods: rune::Mods::NONE };
+                assert!(crate::on_key(&mut app, &ev, &mut tx));
+            }
+            assert_eq!(Some(app.view), item.id.strip_prefix("go:").and_then(View::from_key));
+            count += 1;
+        }
+        assert_eq!(count, 4);
+        assert_eq!(app.chord.press_named("g", rune::Mods::NONE, Context { typing: true, ..Default::default() }, false, 1.), Dispatch::Pass);
     }
 }

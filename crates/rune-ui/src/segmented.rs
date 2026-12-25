@@ -31,7 +31,7 @@
 use std::rc::Rc;
 
 use rune::{
-    Anim, Color, Curve, Direction, Easing, El, GridTrack, Key, KeyEvent, KeyHandler, Mods, Shadow, Spring,
+    Color, Direction, El, GridTrack, Key, KeyEvent, KeyHandler, Mods, Shadow, Spring,
     TextStyle, Tx, TxHandler, el, row, text,
 };
 use rune_headless::{Segmented as RadioSegments, SegmentedItem};
@@ -46,8 +46,6 @@ pub const INSET: f32 = 2.0;
 /// A segment's side padding in a [`Segmented::compact`] control: every density's label still
 /// reads whole in a sidebar dragged down to its narrowest, in every profile.
 pub const COMPACT_PX: f32 = 3.0;
-/// How long an unselected label takes to dim again after the pointer leaves it.
-const HOVER_OUT: f32 = 0.10;
 /// How far an off segment, or a disabled control's pill, steps back from the light.
 const DISABLED_DIM: f32 = 0.45;
 
@@ -433,7 +431,8 @@ impl Segmented {
                 seg = seg.border(p.spec.border_width.max(1.0), p.spec.border_strong);
             }
             if live {
-                seg = seg.hover_group().hover_motion(Anim::INSTANT, Curve::tween(HOVER_OUT, Easing::EASE_OUT));
+                let (enter, exit) = crate::interact::hover_curves(p);
+                seg = seg.hover_group().hover_motion(enter, exit);
             }
             if let Some(help) = &help {
                 seg = seg.help(help.clone());

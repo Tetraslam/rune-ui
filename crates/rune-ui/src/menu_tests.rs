@@ -220,3 +220,16 @@ fn a_resting_pointer_never_takes_the_keyboards_place() {
     state.close();
     assert!(!state.pointer_over(&entries, 1, [0.0, 0.0]), "a closed menu ignores the pointer");
 }
+
+#[test]
+fn timed_menu_search_cycles_but_does_not_activate() {
+    let entries = actions();
+    let mut state = MenuState::new();
+    state.open(&entries);
+    let d = Key::Text("d".into());
+    assert_eq!(state.key_at(&d, &entries, 1.0), MenuKey::Moved(1));
+    assert_eq!(state.key_at(&d, &entries, 1.4), MenuKey::Moved(6));
+    assert_eq!(state.key_at(&Key::Text("a".into()), &entries, 2.3), MenuKey::Stay);
+    assert_eq!(id(&state, &entries).as_deref(), Some("delete"));
+    assert!(state.is_open());
+}

@@ -51,8 +51,11 @@ impl TabItem {
     }
 }
 
+type MoveWire = Box<dyn FnOnce(El, Vec<String>) -> El>;
+
 /// Horizontal tab / filter bar suited for pane headers and list toolbars.
 pub struct TabBar {
+    on_move: Option<MoveWire>,
     key: String,
     items: Vec<TabItem>,
     active: String,
@@ -61,11 +64,21 @@ pub struct TabBar {
 
 impl TabBar {
     pub fn new(key: impl Into<String>, items: Vec<TabItem>, active: impl Into<String>) -> Self {
-        Self { key: key.into(), items, active: active.into(), on_pick: None }
+        Self { key: key.into(), items, active: active.into(), on_pick: None, on_move: None }
     }
 
     pub fn on_pick<S: 'static>(mut self, f: impl Fn(&mut S, &str) + 'static) -> Self {
         let f = std::rc::Rc::new(f);
+        let moved = f.clone();
+        self.on_move = Some(Box::new(move |strip, ids| {
+            strip.focus_group().focus_group_axis(rune::FocusGroupAxis::Horizontal)
+                .on_focus_group_move(move |s: &mut S, item, tx| {
+                    if let Some(id) = ids.get(item.index) {
+                        moved(s, id);
+                        if let Some(key) = item.key { tx.scroll_into_view(key); }
+                    }
+                })
+        }));
         self.on_pick = Some(Box::new(move |id: String| {
             let f = std::rc::Rc::clone(&f);
             TxHandler::new(move |s: &mut S, _: &mut Tx| f(s, &id))
@@ -100,6 +113,10 @@ impl TabBar {
             .scroll_x_wheel(true)
             .scroll_edge_fade(18.0);
 
+        if let Some(wire) = self.on_move {
+            strip = wire(strip, self.items.iter().map(|t| t.id.clone()).collect())
+                .focus_group_active(format!("tab-{}", self.active));
+        }
         for item in self.items {
             let on = item.id == self.active;
             let quiet = (p.muted(), p.faint());
@@ -119,10 +136,8 @@ impl TabBar {
             let glide = |shape: El, part: &str| {
                 // A filled indicator flying along the strip blots out the tabs it crosses; only
                 // a line under them travels.
-                // Every indicator cuts with its label. A line still on its way under the tab
-                // between says the wrong thing for as long as it travels.
-                if false && ornament::glides(p) {
-                    shape.matched(format!("{strip_key}-{part}")).matched_in_place()// Quick: the line is under the new tab before the eye has left the old one.
+                if matches!(part, "rule" | "pill") && ornament::glides(p) {
+                    shape.matched(format!("{strip_key}-{part}")).matched_in_place()
                         .matched_motion(rune::Spring::new(0.07, 0.0)).animated_changes()
                 } else {
                     // An indicator that cuts is gone from the old tab in the frame it lands.
@@ -213,9 +228,11 @@ impl TabBar {
                 tab = tab.child(text(n.to_string()).key("count").font(p.tabular(p.tag())).color(count_fg).nowrap());
             }
             if let Some(ref wire) = self.on_pick {
-                tab = tab.on_press(wire(item.id));
+                tab = tab.focusable(true)
+                    .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, -1.0), crate::interact::ring(p).2)
+                    .on_press(wire(item.id));
             }
-            strip = strip.child(tab);
+            strip = strip.child(tab.a11y_selected(on));
         }
         strip
     }

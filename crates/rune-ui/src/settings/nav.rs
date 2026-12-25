@@ -1,7 +1,7 @@
 //! The shell's navigation: items in the sidebar (or pills in the compact top bar) and the quiet
 //! labels over their groups.
 
-use rune::{Anim, Current, El, Icon, Spring, Transition, Tx, TxHandler, col, el, icon, row, text};
+use rune::{Current, El, Icon, Spring, Transition, Tx, TxHandler, col, el, icon, row, text};
 
 use super::shell_style::ShellStyle;
 use crate::ornament;
@@ -12,7 +12,7 @@ pub(crate) const TAB_GAP: f32 = 2.0;
 
 /// One navigation item in the shell's sidebar (or a compact pill in the `< 800` pt top bar).
 ///
-/// It changes at once: a selection or a hover lands on the next frame, never fades. In the
+/// Selection lands at once. Hover follows the direction’s release curve. In the
 /// sidebar its hit area takes half the gap to each neighbour, so the pointer is always over one.
 pub struct NavItem {
     key: String,
@@ -132,6 +132,7 @@ impl NavItem {
         }
         // Half the gap above and below belongs to this item; the pill inside it paints.
         let half = if compact { 0.0 } else { p.m.nav_gap / 2.0 };
+        let (enter, exit) = crate::interact::hover_curves(p);
         let mut item = col()
             .key(self.key)
             .role("button")
@@ -140,8 +141,8 @@ impl NavItem {
             .py(half)
             .hover_group()
             .transition(Transition::none())
-            .hover_motion(Anim::INSTANT, Anim::INSTANT)
-            .group_motion(Anim::INSTANT, Anim::INSTANT)
+            .hover_motion(enter, exit)
+            .group_motion(enter, exit)
             // Colours land at once; the item still rides its sidebar's flight.
             .motion(Spring::NONE)
             .child(pill);

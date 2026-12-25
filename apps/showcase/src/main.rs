@@ -11,15 +11,17 @@ mod state;
 mod views;
 
 use rune::{App as RuneApp, AppSpec, Chrome, Key, KeyEvent, Tx, WindowOptions};
-use rune_ui::{ListKeyAction, dispatch_list_key, fonts};
+use rune_ui::{Tickable, ListKeyAction, dispatch_list_key, fonts};
 
-use data::Mailbox;
+use rune_ui::behaviors::{Context, Dispatch};
 use state::{App, Dialog, View, WINDOW};
 
 /// The smallest window the three views still work in.
 const MIN: (f32, f32) = (560.0, 480.0);
 
 fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    s.chord.advance(tx.clock());
+    if s.is_typing() || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt { s.chord.cancel(); }
     let bare = !ev.mods.shift && !ev.mods.alt;
     // Stepping the direction works from anywhere, whatever is open or focused, so a state can
     // be looked at (and rendered) in every direction without leaving it.
@@ -42,25 +44,24 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
 
-    // The second key of a go-to chord.
-    if s.chord.active {
-        if ev.key == Key::Escape {
-            s.chord.cancel();
-            return true;
-        }
-        if let Some(ch) = s.chord.consume(ev) {
-            match ch {
-                'i' => s.go(View::Mail(Mailbox::Inbox)),
-                'd' => s.go(View::Mail(Mailbox::Drafts)),
-                's' => s.go(View::Mail(Mailbox::Sent)),
-                'r' => s.go(View::Runs),
-                _ => {}
-            }
-            return true;
-        }
-    }
-
     let typing = s.is_typing() || s.view == View::Settings && tx.focused().is_some();
+    if let Key::Text(name) = &ev.key {
+        let context = Context { typing, ..Context::default() };
+        match s.chord.press_named(name, ev.mods, context, false, tx.clock()) {
+            Dispatch::Pass => {}
+            Dispatch::Consumed => return true,
+            Dispatch::Pending => {
+                s.chord.tick(tx.clock(), tx);
+                return true;
+            }
+            Dispatch::Run(id) => {
+                commands::run(s, id, tx);
+                return true;
+            }
+        }
+    } else if s.chord.cancel() && ev.key == Key::Escape {
+        return true;
+    }
     if s.reply_open && ev.key == Key::Escape {
         s.reply_open = false;
         return true;
@@ -80,7 +81,6 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             "," => s.go(View::Settings),
             "?" => s.dialog = Some(Dialog::Shortcuts),
-            "g" => s.chord.arm(),
             "c" => s.start_compose(tx),
             "/" if s.mailbox().is_some() => s.search.open_and_focus("search-input", tx),
             "v" if s.mailbox().is_some() => s.reader.toggle(),

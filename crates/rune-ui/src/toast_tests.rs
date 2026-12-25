@@ -84,14 +84,15 @@ fn cards_behind_the_front_one_step_toward_the_window() {
 #[test]
 fn the_front_card_stands_on_the_overlay_ground() {
     for dark in [false, true] {
-        assert_eq!(deck_fill(paint(dark), 0), SurfaceLevel::Overlay.fill(paint(dark)), "dark: {dark}");
+        assert_eq!(deck_fill(paint(dark), 0), SurfaceLevel::Overlay.fill(paint(dark)).alpha(1.0), "dark: {dark}");
     }
 }
 
 #[test]
-fn cards_rise_from_the_bottom_edge_on_settle_and_leave_faster() {
+fn cards_rise_from_the_bottom_edge_on_profile_and_leave_faster() {
     let t = presence(paint(true));
-    assert_eq!(t.springs, motion::SETTLE);
+    assert_eq!(t.springs, paint(true).spec.motion.overlay_springs());
+    assert_eq!(t.removal.opacity, 1.0);
     assert!(t.springs.exit.duration < t.springs.enter.duration);
     assert!(t.insertion.offset_fraction.y > 0.0, "enters from below");
     assert_eq!(t.insertion.offset_fraction.x, 0.0);
@@ -131,6 +132,7 @@ fn collapsed_cards_behind_the_front_show_only_their_shell() {
 
 #[test]
 fn the_stack_fans_out_on_the_cards_own_spring() {
-    assert_eq!(STACK_SPRING, motion::SETTLE.enter);
-    assert_eq!((STACK_SPRING.duration, STACK_SPRING.bounce), (0.30, 0.0));
+    let p = paint(true);
+    assert_eq!(stack_spring(p, false), presence(p).springs.enter);
+    assert_eq!(stack_spring(p.with_reduced_motion(true), true), Spring::NONE);
 }
