@@ -108,7 +108,14 @@ pub fn title_font(p: Paint) -> TextStyle {
 
 /// The scrim's colour for `p`'s appearance ([`SCRIM`]).
 pub fn scrim(p: Paint) -> Color {
+    if rack_focus(p) {
+        return if p.dark() { crate::color::srgb(0x071324).alpha(0.52) } else { crate::color::srgb(0xf6e9d0).alpha(0.22) };
+    }
     Color::BLACK.alpha(if p.dark() { SCRIM.0 } else { SCRIM.1 })
+}
+
+fn rack_focus(p: Paint) -> bool {
+    p.theme == crate::DirectionTheme::Lens && !p.reduced_motion
 }
 
 /// What a modal's scrim covers.
@@ -253,6 +260,8 @@ impl ModalPanel {
             .fill(SurfaceLevel::Overlay.fill(p))
             // Keep focused controls active when clicking empty panel space (with tx.live_only()).
             .child(Dialog::focus_shield())
+            .children((self.role == "alertdialog" && p.theme == crate::DirectionTheme::EvangelionNerv)
+                .then(|| crate::nerv_instruments::hazard(p)))
             .children(caption)
             .child(content)
             .children(footer);
@@ -267,7 +276,9 @@ impl ModalPanel {
     fn heading(&mut self, p: Paint, desc_key: &str, captioned: bool) -> El {
         // Under a caption bar the title is already said; the heading keeps its place for the
         // close button and the description.
-        let title = text(if captioned { String::new() } else { self.title.clone() })
+        let title = text(if captioned { String::new() } else if p.theme == crate::DirectionTheme::RawText {
+            format!("# {}", self.title)
+        } else { self.title.clone() })
             .key("title")
             .role("heading")
             .level(1)
@@ -580,14 +591,13 @@ impl ModalSheet {
         // clicking the backdrop never double-invokes `close`.
         let cut = motion::arrival(p) == motion::Arrival::Cut && !p.reduced_motion;
         let scrim_motion = if cut { Transition::opacity().springs(motion::POP_PRESS) } else { motion::modal_scrim(p) };
-        layer.push(
-            pin(el().key(format!("{}-scrim", self.key)))
+        let backdrop = pin(el().key(format!("{}-scrim", self.key)))
                 .role("none")
                 .rounded_for(p, radius)
                 .fill(scrim(p))
                 .transition(scrim_motion)
-                .a11y_hidden(),
-        );
+                .a11y_hidden();
+        layer.push(if rack_focus(p) { backdrop.backdrop_blur(12.0) } else { backdrop });
 
         let mut modal_panel = panel.shrink().min_h(0.0);
         if motion::arrival(p) == motion::Arrival::Cut {
@@ -647,6 +657,18 @@ mod tests {
 
     const DT: f64 = 1.0 / 60.0;
     const MESSAGE: &str = "A workspace needs a name.";
+
+    #[test]
+    fn lens_scrim_returns_to_the_static_scrim_under_reduced_motion() {
+        for dark in [true, false] {
+            let p = Paint::themed(crate::DirectionTheme::Lens, dark, Density::Standard, 2.);
+            assert!(rack_focus(p));
+            assert_eq!(scrim(p).a, if dark { 0.52 } else { 0.22 });
+            let still = p.with_reduced_motion(true);
+            assert!(!rack_focus(still));
+            assert_eq!(scrim(still), scrim(Paint::new(dark, Density::Standard, 2.)));
+        }
+    }
 
     #[test]
     fn builds_open_and_shut_in_both_appearances_and_under_reduce_motion() {

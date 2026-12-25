@@ -342,6 +342,10 @@ pub fn tile(texture: Texture, scale: f32) -> Option<Pixels> {
     if texture == Texture::None {
         return None;
     }
+    let scale = match texture {
+        Texture::Blotch | Texture::Woodgrain | Texture::Rag | Texture::Fiber | Texture::Linen => scale.min(1.0),
+        _ => scale,
+    };
     let key = (texture, (scale * 4.0).round().max(1.0) as u32);
     Some(TILES.with(|tiles| {
         tiles

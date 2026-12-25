@@ -66,7 +66,7 @@ fn opening(p: Paint, style: Lead, first: &str, para: impl Fn(String, String) -> 
     let letter = text(initial.to_string()).key("initial").font(face).nowrap().a11y_hidden();
     // Measured, not guessed: the first line starts exactly where the letter ends.
     // (Less the letter's own right-hand bearing, which at this size is a visible gap.)
-    let wide = (rune::text::measure(&initial.to_string(), &[], face, None).0 - size * 0.07).ceil();
+    let wide = (crate::fonts::measure_cached(face, &initial.to_string()) - size * 0.07).ceil();
     let (cell, room) = match style {
         // A versal: the letter alone, in the rubric's red, a hairline of the same red under
         // it. No box is drawn round it; the letter is the first letter of its word.
@@ -202,7 +202,7 @@ impl Headline {
         }
         for (i, line) in lines.iter().enumerate() {
             // Sized so the squeezed line is exactly the measure wide, within what still reads.
-            let natural = rune::text::measure(line, &[], probe, None).0.max(1.0) / 100.0;
+            let natural = crate::fonts::measure_cached(probe, line).max(1.0) / 100.0;
             let size = (room / (natural * SQUEEZE)).clamp(20.0, 76.0).floor();
             let face = rune::TextStyle::new(size, s.type_voice.display_weight).family(s.type_voice.display_family).lh((size * 0.96).round());
             let drawn = natural * size;

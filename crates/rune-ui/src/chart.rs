@@ -289,6 +289,14 @@ impl LineChart {
     }
 
     pub fn build(mut self, p: Paint) -> El {
+        if self.description.is_empty()
+            && let Some(lead) = self.series.iter().find(|s| s.lead).or_else(|| self.series.first())
+        {
+            self.description = match lead.values.iter().rev().find(|v| v.is_finite()) {
+                Some(value) => format!("{}: {}", lead.label, tick_label(*value)),
+                None => lead.label.clone(),
+            };
+        }
         let style = style_of(p);
         let frame = if style == ChartStyle::RangeFrame { self.frame_bounds() } else { None };
         if style == ChartStyle::RangeFrame {
@@ -304,7 +312,7 @@ impl LineChart {
         let (lo, hi) = self.range;
         let figure = p.tabular(p.meta());
         let labels: Vec<_> = self.y_ticks.iter().copied().map(tick_label).collect();
-        let measure = |s: &str| rune::text::measure(s, &[], figure, None).0.ceil();
+        let measure = |s: &str| crate::fonts::measure_cached(figure, s).ceil();
         let end_label = |s: &Series| match (style, s.values.iter().rev().find(|v| v.is_finite())) {
             (ChartStyle::RangeFrame, Some(last)) => format!("{}  {}", s.label, tick_label(*last)),
             _ => s.label.clone(),
@@ -331,8 +339,7 @@ impl LineChart {
         for &tick in &self.y_ticks {
             let y = y_of(tick).round() + hair / 2.0;
             shape = match style {
-                // No rule across the data: a tick where the figure is.
-                ChartStyle::RangeFrame => shape.stroke(vec![[0.0, y_of(tick)], [5.0, y_of(tick)]], hair, p.spec.border_strong),
+                ChartStyle::RangeFrame => shape,
                 ChartStyle::Reticle => dotted(shape, [0.0, y], [plot_w, y], 6.0, 1.0, p.spec.border_strong),
                 ChartStyle::Drafting => dotted(shape, [0.0, y], [plot_w, y], 4.0, 1.0, grid),
                 _ => shape.stroke(vec![[0.0, y], [plot_w, y]], hair, grid),
@@ -469,6 +476,16 @@ mod tests {
         assert_eq!([0., 0.25, 0.5, 1., -12345.5, 1e-8].map(tick_label), ["0", "0.25", "0.5", "1", "-12345.5", "1e-8"]);
     }
     use crate::theme::{Density, DirectionTheme};
+
+    #[test]
+    fn accessible_name_prefers_explicit_copy_then_the_last_observed_lead_value() {
+        let p = Paint::themed(DirectionTheme::TufteDataInk, false, Density::Standard, 2.);
+        let chart = || LineChart::new("range", 360., 140.)
+            .series(Series::new("Baseline", vec![2., 4.], Color::BLACK))
+            .series(Series::new("Requests", vec![3., 8.5, f32::NAN], Color::BLACK).lead());
+        assert_eq!(chart().build(p).label_ref(), Some("Requests: 8.5"));
+        assert_eq!(chart().description("Traffic").build(p).label_ref(), Some("Traffic"));
+    }
 
     #[test]
     fn frame_uses_observations_not_axis_limits_or_missing_slots() {

@@ -193,7 +193,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .border_strong(0x1b1a1c)
                 .backdrop(0x9db7c9, 0xefe6d0)
                 .header(0xb23a2b)
-                .primary(0x1f4e79)
+                .primary(0xb23a2b)
         })
         .lift(0.0)
         .atmosphere(crate::theme::Atmosphere::Bokashi)

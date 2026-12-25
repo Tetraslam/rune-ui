@@ -50,7 +50,30 @@ pub fn ring_offset(p: Paint, nudge: f32) -> f32 {
 /// puts it (negative for a ring that must sit inside).
 pub fn focus_ring(el: El, p: Paint, nudge: f32) -> El {
     let (width, _, color) = ring(p);
-    el.focus_ring(width, ring_offset(p, nudge), color)
+    let offset = ring_offset(p, nudge);
+    if p.theme == crate::DirectionTheme::RetroWin95 && let Some(key) = el.key_ref() {
+        // The tile is exactly two device pixels wide, including on fractional displays.
+        let width = p.hair;
+        thread_local! {
+            static DOTS: rune::Pixels = rune::Pixels::from_rgba(2, 2, vec![
+                255,255,255,255, 0,0,0,0, 0,0,0,0, 255,255,255,255,
+            ]);
+        }
+        let inset = Some((-offset).max(2.));
+        let pixel = DOTS.with(Clone::clone);
+        let edge = |name, l, t, r, b| rune::el().key(name).pin(l, t, r, b)
+            .pixels_tile(&pixel, [2. * width; 2]).pixels_tint(color).image_filter(rune::ImageFilter::Nearest);
+        let reveal = if p.reduced_motion { Anim::INSTANT } else { Curve::tween(0.055, Easing::EASE_OUT).into() };
+        let dots = rune::el().key("focus-dots").pin(inset, inset, inset, inset)
+            .group_focus_within(key.to_owned()).group_opacity(0., 1.).group_motion(reveal, reveal)
+            .a11y_hidden()
+            .child(edge("t", Some(0.), Some(0.), Some(0.), None).h(width))
+            .child(edge("b", Some(0.), None, Some(0.), Some(0.)).h(width))
+            .child(edge("l", Some(0.), Some(0.), None, Some(0.)).w(width))
+            .child(edge("r", None, Some(0.), Some(0.), Some(0.)).w(width));
+        return el.no_focus_ring().child(dots);
+    }
+    el.focus_ring(width, offset, color)
 }
 
 /// The curves a hover arrives and leaves on: a quick rise, a short decay out, and no decay at

@@ -7,6 +7,12 @@ use std::rc::Rc;
 fn console(p: Paint) -> bool {
     p.theme == DirectionTheme::EvangelionNerv
 }
+pub(crate) fn hazard(p: Paint) -> El {
+    use crate::material::{Print, Texture, printed};
+    printed(rune::el().key("hazard").w_full().h(4.).fill(p.danger()).inert().a11y_hidden(),
+        Print::new(Texture::Hazard, Color::BLACK, 1.), p.hair, 0.)
+}
+
 const DIGITS: [u8; 10] = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
 /// The six corners are constructed before applying the common 0.12 shear to the dial.
 fn bar(x: f32, y: f32, len: f32, t: f32, vertical: bool, h: f32) -> [[f32; 2]; 6] {
@@ -151,6 +157,10 @@ impl SharedEdgeStrip<'_> {
             .key(self.key.to_owned())
             .w_full()
             .role(if pick.is_some() { "radiogroup" } else { "group" });
+        if pick.is_some() {
+            strip = strip.focus_group().focus_group_axis(rune::FocusGroupAxis::Horizontal)
+                .focus_group_active(format!("{}-{}", self.key, active.unwrap_or(0)));
+        }
         for (i, &label) in self.labels.iter().enumerate() {
             let lit = active == Some(i);
             let solid = lit && pick.is_some();
@@ -187,7 +197,7 @@ impl SharedEdgeStrip<'_> {
                     .role("radio")
                     .checked(lit)
                     .label(label.to_owned())
-                    .focusable(i == active.unwrap_or(0))
+                    .focusable(true)
                     .hover(crate::surface::tint(p, 0.10, 0.06))
                     .on_press(move |s: &mut S| press(s, i))
                     .on_key(move |s: &mut S, e, tx| {
@@ -334,6 +344,7 @@ impl ActionBand<'_> {
             .fill(p.spec.bg_panel)
             .border(1., signal)
             .w_full()
+            .children(console(p).then(|| hazard(p)))
             .child(heading)
             .child(
                 col()

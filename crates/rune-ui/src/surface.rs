@@ -40,7 +40,7 @@ impl SurfaceLevel {
 
     pub fn backdrop_blur(self, p: Paint) -> Option<f32> {
         if self == Self::Panel && p.spec.surface_style == SurfaceStyle::AquaGloss {
-            return Some(16.);
+            return Some(10.);
         }
         let glass = matches!(
             p.spec.surface_style,
@@ -265,6 +265,7 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
     match p.theme {
         UkiyoeWoodblock if quiet => return el.fill(fill),
         UkiyoeWoodblock => return el.fill(fill).border(1.5, p.spec.border_strong),
+        RawText if !quiet => return el.fill(fill).border(p.hair, p.spec.ink),
         RawText | TufteDataInk if quiet => return el.fill(if fill == level.fill(p) { p.spec.bg_panel } else { fill }),
         _ => {}
     }
@@ -279,6 +280,22 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
     let mut el = p.corner(el.fill(fill), radius);
     if bw > 0.0 {
         el = el.border_gradient(bw, top, bottom);
+    }
+    if p.theme == HardwareSpecimen && matches!(level, SurfaceLevel::Card | SurfaceLevel::Overlay) {
+        let w = p.hair;
+        let edge = Some(0.);
+        for (key, [l, t, r, b], sides) in [
+            ("datum-tl", [edge, edge, None, None], [w, 0., 0., w]),
+            ("datum-tr", [None, edge, edge, None], [w, w, 0., 0.]),
+            ("datum-bl", [edge, None, None, edge], [0., 0., w, w]),
+            ("datum-br", [None, None, edge, edge], [0., w, w, 0.]),
+        ] {
+            el = el.child(rune::el().key(key).pin(l, t, r, b).size(4., 4.)
+                .border_sides(sides, p.spec.ink).inert().a11y_hidden());
+        }
+    }
+    if p.theme == WarmPaper && matches!(level, SurfaceLevel::Floating | SurfaceLevel::Panel) {
+        el = el.box_shadow(Shadow { y: 0.5, inset: true, color: Color::WHITE.alpha(if p.dark() { 0.13 } else { 0.85 }), ..Shadow::default() });
     }
     let lift = p.spec.lift;
 
@@ -312,12 +329,15 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
         }
         SurfaceStyle::AquaGloss => {
             let haze = if quiet { 0.74 } else { 0.94 };
-            let sky = crate::color::srgb(if p.dark() { 0x49c9f3 } else { 0xffffff });
+            let sky = crate::color::srgb(if p.dark() { 0x5ce1ff } else { 0xffffff });
             let water = crate::color::srgb(if p.dark() { 0x006768 } else { 0x85dbef });
-            el = el.gradient(
-                mix_srgb(fill, sky, if p.dark() { 0.16 } else { 0.61 }).alpha(haze),
-                mix_srgb(fill, water, 0.12).alpha(haze),
-            );
+            let top = mix_srgb(fill, sky, if p.dark() { 0.10 } else { 0.61 }).alpha(haze);
+            let foot = mix_srgb(fill, water, 0.12).alpha(haze);
+            el = if quiet {
+                el.gradient(top, foot)
+            } else {
+                glass(el, top, foot, sky, p.dark())
+            };
             let sheen = Color::WHITE.alpha(if p.dark() { 0.42 } else { 0.92 });
             el = el.box_shadow(Shadow {
                 x: 1.,
@@ -362,7 +382,10 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
                         ..Shadow::default()
                     });
             }
-            if let Some(sigma) = level.backdrop_blur(p) {
+            // Modal sheets are opaque and already rack-focus their backdrop.
+            if !(p.theme == Lens && level == SurfaceLevel::Overlay && fill.a == 1.)
+                && let Some(sigma) = level.backdrop_blur(p)
+            {
                 el = el.backdrop_blur(sigma);
             }
             for &(y, blur, alpha) in level.drops(p) {
@@ -372,6 +395,14 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
         }
     }
     el
+}
+
+/// A sharp horizon between sky and water, with a second reflection at grazing incidence.
+pub(crate) fn glass(el: El, sky: Color, water: Color, caustic: Color, dark: bool) -> El {
+    el.linear_gradient(std::f32::consts::PI, [
+        (0., sky), (0.44, mix_srgb(sky, water, 0.32)),
+        (0.441, water), (0.74, water), (1., mix_srgb(water, caustic, 0.19)),
+    ]).box_shadow(Shadow { y: -1., inset: true, color: caustic.alpha(if dark { 0.68 } else { 0.94 }), ..Shadow::default() })
 }
 
 pub fn control_rim(p: Paint) -> (Color, Color) {
@@ -408,7 +439,7 @@ pub fn well(el: El, p: Paint) -> El {
 }
 
 pub fn control_fill(p: Paint, active: bool) -> Color {
-    let base = p.spec.bg_control;
+    let base = p.spec.bg_well.unwrap_or(p.spec.bg_control);
     if active && p.spec.surface_style != SurfaceStyle::BevelClassic {
         mix_srgb(base, p.spec.ink, if p.dark() { 0.08 } else { 0.05 })
     } else {
@@ -432,12 +463,21 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
     }
     let mut el = p.corner(el, radius).fill(fill);
     if p.theme == crate::DirectionTheme::UkiyoeWoodblock {
-        return if active { el.border(1.5, p.spec.border_strong) } else { el };
+        let line = p.spec.border_strong;
+        return if active {
+            el.border(1.5, line).box_shadow(offset_shadow(0.75, p.spec.header_fill))
+        } else { el.border(1., line.alpha(0.55)) };
     }
     if style != SurfaceStyle::BevelClassic {
         el = el.border_gradient(p.spec.border_width.max(RIM), top, bottom);
     }
     el = match style {
+        _ if p.theme == crate::DirectionTheme::BraunFunctionalism => el
+            .box_shadow(Shadow { y: 1.5, inset: true, color: Color::BLACK.alpha(0.14), ..Shadow::default() })
+            .box_shadow(Shadow { y: -0.5, inset: true, color: Color::WHITE.alpha(if p.dark() { 0.08 } else { 0.7 }), ..Shadow::default() }),
+        _ if p.theme == crate::DirectionTheme::WarmPaper => el.box_shadow(Shadow {
+            y: 0.5, inset: true, color: crate::color::srgb(0x1a140c).alpha(if p.dark() { 0.48 } else { 0.08 }), ..Shadow::default()
+        }),
         SurfaceStyle::BevelClassic => bevel(el, p, false),
         SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {
             if active { el.box_shadow(offset_shadow(2.0 * p.spec.lift, p.spec.shadow_color)) } else { el }
@@ -456,6 +496,15 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
 
 /// Lays the direction's field print under `el`'s later children.
 pub fn field_print(el: El, p: Paint, radius: f32) -> El {
+    // The primary field wakes with the pointer or keyboard, with no idle clock.
+    if p.theme == crate::DirectionTheme::LiveDither && !p.reduced_motion
+        && let Some(key) = el.key_ref()
+        && let Some(print) = crate::material::overlay(p.spec.material.field, p.hair, radius)
+    {
+        let (enter, leave) = crate::interact::hover_curves(p);
+        let print = print.group_focus_within(key.to_owned()).group_opacity(0.66, 1.).group_motion(enter, leave);
+        return el.hover_group_pointer().child(print);
+    }
     crate::material::printed(el, p.spec.material.field, p.hair, radius)
 }
 
