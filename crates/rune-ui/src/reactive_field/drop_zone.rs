@@ -408,7 +408,7 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
                 })
                 .child(super::layer().origin(0., 0.5).scale_xy(w, 1.).fill(accent.alpha(0.08)))
                 .child(text("Submit").font(p.strong()).color(accent).a11y_hidden())
-                .child(text("→").font(p.strong()).color(accent).a11y_hidden().offset(8. + 2. * edge, 0.))
+                .child(text("→").font(p.strong()).color(accent).a11y_hidden().ml(8.).offset(if p.reduced_motion { 0. } else { 2. * edge }, 0.))
                 .on_hover_change(move |s: &mut S, b, tx| access(s).change(|s| s.submit_hover = b, animate, tx))
                 .on_focus_change(move |s: &mut S, b, tx| access(s).change(|s| s.submit_focus = b, animate, tx)),
             move |s: &mut S, tx: &mut Tx| {

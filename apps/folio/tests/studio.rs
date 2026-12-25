@@ -61,10 +61,10 @@ fn held_hover_goes_idle_without_changing_the_target() {
 }
 #[test]
 fn review_before_submit() {
-    let mut rt = mount("intake");
+    let rt = mount("intake");
     assert!(bounds(&rt, "zone-submit").is_none());
-    rt.click("examples");
-    rt.frame(0.02);
+    assert!(bounds(&rt, "examples").is_none());
+    let mut rt = mount("intake-staged");
     assert!(bounds(&rt, "remove-2").is_some());
     rt.click("remove-1");
     rt.frame(0.02);
@@ -75,6 +75,64 @@ fn review_before_submit() {
     assert!(bounds(&rt, "examples").is_none());
 }
 #[test]
+fn each_bench_exposes_only_its_own_parameters() {
+    for (scene, expected) in [
+        ("intake", vec![0, 1]),
+        ("ink", vec![2]),
+        ("optical", vec![3]),
+    ] {
+        let rt = mount(scene);
+        for i in 0..4 {
+            for prefix in ["scrub", "slider"] {
+                assert_eq!(
+                    bounds(&rt, &format!("{prefix}-{i}")).is_some(),
+                    expected.contains(&i),
+                    "{scene} {prefix}-{i}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn staged_submit_arrow_stays_put_under_reduced_motion() {
+    for scale in [1.25, 1.5] {
+        let mut rt = app().headless_runtime((1280., 800.), Env::new(false, scale));
+        rt.set_system_reduced_motion(true);
+        let (_, set) = spec()
+            .scenes
+            .iter()
+            .find(|(k, _)| *k == "intake-staged")
+            .unwrap_or_else(|| panic!("missing staged scene"));
+        set(&mut rt.state);
+        rt.frame(0.);
+        let arrow = |rt: &Runtime<Folio>| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.text.as_deref() == Some("→"))
+                .unwrap_or_else(|| panic!("missing submit arrow"))
+                .rect
+        };
+        let before = arrow(&rt);
+        for tick in 1..=90 {
+            if tick == 58 {
+                over(&mut rt, "zone-submit");
+            }
+            rt.frame(1. / 120.);
+            assert_eq!(arrow(&rt), before, "{scale}x tick {tick}");
+        }
+    }
+}
+
+#[test]
+fn scenes_pass_accessibility_audit() {
+    for (scene, _) in spec().scenes {
+        let rt = mount(scene);
+        let issues = rt.a11y_audit_with(&rune::A11yAuditOptions::all());
+        assert!(issues.is_empty(), "{scene}: {issues:?}");
+    }
+}
+#[test]
 fn scenes_have_a_nonempty_tree_and_workspace() {
     for (scene, _) in spec().scenes {
         let rt = mount(scene);
@@ -82,10 +140,11 @@ fn scenes_have_a_nonempty_tree_and_workspace() {
         assert!(
             bounds(
                 &rt,
-                if scene.starts_with("intake") {
-                    "zone"
-                } else {
-                    "context-loss"
+                match *scene {
+                    "ink" => "ink",
+                    "optical" => "light",
+                    s if s.starts_with("intake") => "zone",
+                    _ => "context-loss",
                 }
             )
             .is_some()
@@ -95,7 +154,7 @@ fn scenes_have_a_nonempty_tree_and_workspace() {
 
 #[test]
 fn one_long_drag_is_one_history_step() {
-    let mut rt = mount("intake");
+    let mut rt = mount("ink");
     let value = |rt: &Runtime<Folio>| {
         rt.elements()
             .into_iter()
@@ -166,7 +225,8 @@ fn compact_navigation_swaps_tree_for_file_tabs() {
     rt.click("notes");
     rt.frame(0.02);
     assert!(bounds(&rt, "read-notes").is_some());
-    rt.click("switch");
+    rt.click("intake");
     rt.frame(0.02);
-    assert!(bounds(&rt, "scrub-3").is_some());
+    assert!(bounds(&rt, "scrub-0").is_some());
+    assert!(bounds(&rt, "scrub-3").is_none());
 }

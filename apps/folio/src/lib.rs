@@ -5,7 +5,7 @@ mod intake;
 use intake::Lab;
 use rune::{AppSpec, Cx, El, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_ui::{
-    AppShell, Button, ButtonTone, CommandPalette, ComposerState, DirectionTheme, Paint,
+    AppShell, Button, ButtonSize, ButtonTone, CommandPalette, ComposerState, DirectionTheme, Paint,
     PaletteItem, PaletteState, SidebarState, TreeView, fonts,
     popover::HoverPath,
     reactive_field,
@@ -54,7 +54,7 @@ impl Default for Folio {
                 std::env::var("RUNE_DARK").as_deref(),
                 Ok("1" | "true" | "dark")
             ),
-            sidebar: SidebarState::new(238.),
+            sidebar: SidebarState::new(220.),
             tree,
             page: "essay".into(),
             palette: PaletteState::default(),
@@ -77,22 +77,13 @@ impl Folio {
         self.page = id.into();
         self.lab.motion = Default::default();
     }
-    fn navigate(&mut self, id: &str, tx: &mut Tx) {
-        self.go(id);
-        match id {
-            "ink" => tx.scroll_into_view("scrub-2"),
-            "optical" => tx.scroll_into_view("scrub-3"),
-            "intake" => tx.scroll_into_view("zone"),
-            _ => {}
-        }
-    }
     fn command(&mut self, id: &str, tx: &mut Tx) {
         if let Some(theme) = DirectionTheme::from_id(id) {
             self.theme = theme;
         } else if id == "appearance" {
             self.dark = !self.dark;
         } else {
-            self.navigate(id, tx);
+            self.go(id);
         }
         tx.instant();
     }
@@ -108,17 +99,19 @@ fn action(p: Paint, key: &str, label: &str, run: impl Fn(&mut Folio, &mut Tx) + 
             } else {
                 "Ctrl K"
             }),
-        "switch" => button.icon(&icons::INBOX),
         "direction" => button.icon(&icons::PALETTE),
         "mode" => button.icon(if p.dark() { &icons::SUN } else { &icons::MOON }),
-        "examples" => button.icon(&icons::PLUS),
         _ => button,
     };
     button
-        .tone(if key == "search" {
-            ButtonTone::Neutral
-        } else {
-            ButtonTone::Ghost
+        .tone(ButtonTone::GhostMuted)
+        .size(ButtonSize::Small)
+        .label(match key {
+            "search" => "Find in vault",
+            "mode" if p.dark() => "Light mode",
+            "mode" => "Dark mode",
+            "direction" => "Change theme",
+            _ => label,
         })
         .key(key)
         .on_press_tx(run)
@@ -156,58 +149,48 @@ fn view(s: &Folio, cx: &mut Cx<Folio>) -> El {
     let nav = if p.layout.compact_nav {
         INDEX
             .iter()
-            .map(|&(_, id, name)| action(p, id, name, move |s, tx| s.navigate(id, tx)))
+            .map(|&(_, id, name)| action(p, id, name, move |s, _| s.go(id)))
             .collect()
     } else {
         let tree = TreeView::new(|s: &Folio| &s.tree, |s| &mut s.tree)
-            .configure(|t| t.on_select(|s, id, tx| s.navigate(id, tx)))
+            .configure(|t| t.on_select(|s, id, _| s.go(id)))
             .build(p, s);
-        vec![col().h(340.).child(tree)]
+        vec![col().h((cx.window_size().1 - 124.).min(380.)).child(tree)]
     };
-    let search = || action(p, "search", "Search vault", |s, _| s.palette.open());
-    let switch = || action(p, "switch", "Asset intake", |s, _| s.go("intake"));
-    let foot = col()
-        .gap(7.)
-        .child(p.divider())
-        .child(action(p, "direction", s.theme.label(), |s, _| {
-            s.palette.open();
-            s.palette.push_step(rune_ui::PaletteStep::new(
-                "directions",
-                "Direction",
-                directions(),
-            ));
-        }))
-        .child(action(
-            p,
-            "mode",
-            if s.dark { "Light mode" } else { "Dark mode" },
-            |s, _| s.dark = !s.dark,
-        ));
+    let search = || action(p, "search", "Find", |s, _| s.palette.open());
+    let foot = || {
+        row()
+            .center_y()
+            .child(action(
+                p,
+                "direction",
+                if s.sidebar.width < 215. {
+                    ""
+                } else {
+                    s.theme.label()
+                },
+                |s, _| {
+                    s.palette.open();
+                    s.palette.push_step(rune_ui::PaletteStep::new(
+                        "directions",
+                        "Direction",
+                        directions(),
+                    ));
+                },
+            ))
+            .child(rune::el().grow(1.))
+            .child(action(p, "mode", "", |s, _| s.dark = !s.dark))
+    };
     let window = AppShell::new("Folio", body)
         .style(s.theme.recommended_shell())
         .fill_body(true)
-        .sidebar_top(20.)
+        .sidebar_top(18.)
         .header(false)
-        .sidebar_toggle(false)
-        .head(
-            col()
-                .gap(12.)
-                .child(
-                    row()
-                        .px(8.)
-                        .center_y()
-                        .child(title(p, "Folio", 38.))
-                        .child(rune::el().grow(1.))
-                        .child(label(p, "Vault")),
-                )
-                .child(search())
-                .child(switch())
-                .child(p.divider()),
-        )
+        .head(row().h(44.).child(search()))
         .nav(nav)
         .compact_head(search())
-        .compact_foot(switch())
-        .foot(foot)
+        .compact_foot(foot())
+        .foot(foot())
         .sidebar(&s.sidebar, |s: &mut Folio| &mut s.sidebar)
         .build(p);
     if s.palette.is_open() {
@@ -255,7 +238,7 @@ fn on_key(s: &mut Folio, e: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if e.is_command('z') && matches!(s.page.as_str(), "intake" | "ink" | "optical") {
-        return s.lab.restore(e.mods.shift, tx.clock());
+        return s.lab.restore(&s.page, e.mods.shift, tx.clock());
     }
     false
 }
@@ -278,13 +261,15 @@ pub fn spec() -> AppSpec<Folio> {
                 s.path.open(1, "entropy", 0.);
             }),
             ("intake", |s| s.go("intake")),
+            ("ink", |s| s.go("ink")),
+            ("optical", |s| s.go("optical")),
             ("intake-hover", |s| {
                 s.go("intake");
                 s.lab.motion = reactive_field::DropMotion::hovered();
             }),
             ("intake-staged", |s| {
                 s.go("intake");
-                s.lab.examples();
+                s.lab.stage_scene();
             }),
         ],
         ..AppSpec::new("Folio", (1280., 800.), Folio::default, view)
@@ -324,6 +309,8 @@ mod tests {
                         "citation-popover" => "entropy-card",
                         "essay" => "shannon-trigger",
                         "intake-staged" => "zone-submit",
+                        "ink" => "ink",
+                        "optical" => "light",
                         _ => "zone",
                     };
                     assert!(
@@ -332,6 +319,25 @@ mod tests {
                             && e.rect[3] > 0.),
                         "{theme:?} dark={dark} {name}"
                     );
+                    if name == "citation-popover" {
+                        let rect = |key: &str| {
+                            rt.elements()
+                                .into_iter()
+                                .find(|e| e.key.as_deref() == Some(key))
+                                .unwrap_or_else(|| panic!("missing {key}"))
+                                .rect
+                        };
+                        let first = rect("shannon-card");
+                        let last = rect("entropy-card");
+                        let table = rect("table-start");
+                        assert!(
+                            first[1] + first[3] <= last[1] + 1. && last[1] + last[3] < table[1],
+                            "{theme:?}: {first:?} {last:?} {table:?}"
+                        );
+                        assert!(
+                            rect("shannon-trigger")[3] >= 24. && rect("entropy-trigger")[3] >= 24.
+                        );
+                    }
                 }
             }
         }

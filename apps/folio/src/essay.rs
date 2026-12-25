@@ -8,18 +8,23 @@ fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
             "shannon",
             "Shannon, 1951",
             "Prediction and Entropy of Printed English",
-            "Claude E. Shannon asked readers to guess the next letter of a passage. Their successive guesses put bounds on the information in written English. Bell System Technical Journal, 30, pp. 50–64.",
+            "C. E. Shannon, Bell Syst. Tech. J. 30 (1951), 50–64.",
         )
     } else {
         (
             "entropy",
             "Conditional entropy",
-            "The price of uncertainty",
-            "H(X | Y) averages the surprise of X after Y is known. If the prefix determines the next letter, the conditional entropy is zero. A model can still pay extra for a bad guess.",
+            "H(X | Y)",
+            "Mean surprise of X once Y is known.",
         )
     };
-    let trigger = text(link).font(p.strong()).color(p.accent()).inert();
-    HoverCard {
+    let trigger = row()
+        .h(26.)
+        .center_y()
+        .child(text(link).font(p.strong()).color(p.accent()))
+        .inert();
+    let start = layers.len();
+    let link_el = HoverCard {
         key,
         depth,
         path: &s.path,
@@ -32,20 +37,12 @@ fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
         layers,
         |children| {
             let card = col()
-                .w(286.)
-                .px(14.)
-                .py(12.)
-                .gap(10.)
-                .child(label(
-                    p,
-                    if depth == 0 {
-                        "01   /   Source"
-                    } else {
-                        "02   /   Definition"
-                    },
-                ))
-                .child(title(p, heading, 22.))
-                .child(text(copy).font(p.row_title()).color(p.text()).wrap());
+                .w(220.)
+                .px(12.)
+                .py(10.)
+                .gap(6.)
+                .child(title(p, heading, 17.))
+                .child(text(copy).font(p.description()).color(p.text()).wrap());
             if depth == 0 {
                 card.child(p.divider()).child(citation(s, p, 1, children))
             } else {
@@ -55,8 +52,17 @@ fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
     )
     .role("link")
     .label(link)
-    .shrink()
-    .min_w(0.)
+    .min_h(26.);
+    if let Some(card) = layers.get_mut(start) {
+        // Keep the entire reference chain in the notes column.
+        *card = std::mem::replace(card, el()).anchored_fit(
+            if depth == 0 { "source" } else { "shannon-card" },
+            rune::Side::Bottom,
+            rune::Align::Start,
+            4.,
+        );
+    }
+    link_el
 }
 fn paired(wide: bool, main: El, note: El) -> El {
     if wide {
@@ -81,8 +87,9 @@ fn figure(s: &Folio, p: Paint, width: f32) -> El {
         .y_ticks(&[2., 3., 4., 5.])
         .x_labels(&["1", "4", "16", "64", "256"])
         .inspect(s.sample, |s: &mut Folio, v| s.sample = v)
-        .build(p);
-    let mut table = col().gap(7.).child(p.divider());
+        .build(p)
+        .label("Bits per letter by context length");
+    let mut table = col().pt(30.).gap(7.).child(p.divider().key("table-start"));
     for (i, loss) in LOSS.iter().enumerate().step_by(2) {
         table = table.child(
             row()
@@ -103,14 +110,9 @@ fn figure(s: &Folio, p: Paint, width: f32) -> El {
         width > 440.,
         col()
             .gap(8.)
-            .child(label(p, "Fig. 1    /    Bits per letter"))
+            .child(label(p, "Fig. 1    /    Bits per letter, simulated"))
             .child(chart),
-        table.child(p.divider().key("table-end")).child(
-            text("Illustrative data. Each step doubles the visible context.")
-                .font(p.description())
-                .color(p.muted())
-                .wrap(),
-        ),
+        table.child(p.divider().key("table-end")),
     )
 }
 pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
@@ -132,7 +134,7 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
         .w_full()
         .h_full()
         .px(pad)
-        .py(38.)
+        .py(if s.sidebar.open { 38. } else { 60. })
         .gap(24.);
     if s.page == "essay" {
         let mast = col()
@@ -163,21 +165,39 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
                     .wrap(),
             );
         let lead = Prose::new("lead", LEAD).lead(true).build(p);
+        let citing = s.path.visible(0, "shannon", s.now);
         let source = col()
+            .min_h(if wide {
+                100.
+            } else if citing {
+                340.
+            } else {
+                0.
+            })
             .gap(8.)
             .child(p.divider())
             .child(
                 row()
+                    .key("source")
+                    .center_y()
                     .gap(8.)
                     .child(label(p, "01"))
                     .child(citation(s, p, 0, layers)),
             )
-            .child(text(NOTE).font(p.description()).color(p.muted()).wrap());
+            .child(
+                text(NOTE)
+                    .font(p.description())
+                    .color(p.muted())
+                    .wrap()
+                    .opacity(if citing { 0. } else { 1. }),
+            );
         let body = col()
+            .min_h(if wide { 148. } else { 0. })
             .gap(13.)
             .child(title(p, "A wager on the next letter", 30.))
             .child(Prose::new("wager", WAGER).build(p));
         let math = col()
+            .opacity(if wide && citing { 0. } else { 1. })
             .gap(8.)
             .child(p.divider())
             .child(label(p, "02    /    Surprisal"))
@@ -224,8 +244,7 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
 }
 
 const LEAD: &str = "Ask a friend to finish the word ‘tele’. A phone, a scope, a gram? Now tell them the sentence began with an astronomer. You have changed the price of the next letter without changing the word.¹";
-const NOTE: &str =
-    "The guessing game makes a statistical quantity tangible. Try it with the last line of a poem.";
+const NOTE: &str = "Shannon counted the guesses readers needed to identify each successive letter.";
 const WAGER: &str = "Imagine a code that charges one bit each time you halve the set of possibilities. If your model gives the next letter a probability of one in eight, its ideal bill is three bits. Raise that probability to one in two and you owe only one.²";
 const SECTIONS: &[(&str, &str)] = &[
     (
