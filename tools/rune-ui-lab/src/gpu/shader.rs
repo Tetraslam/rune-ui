@@ -18,7 +18,7 @@ const STOCKS: [(&str, usize, f32); 7] = [
 struct Fields {
     phase: Live<f32>,
     point: Live<[f32; 2]>,
-    ink: f32,
+    ink: Live<f32>,
 }
 fn view(s: &Fields, cx: &mut Cx<Fields>) -> El {
     let renderer = cx.renderer_kind();
@@ -28,13 +28,31 @@ fn view(s: &Fields, cx: &mut Cx<Fields>) -> El {
             .radius(24.)
             .clip_rounded(24.)
     };
+    let specs = field::shaders();
+    // The Folio control below uses scalar progress. Exercise the same pipeline
+    // with a live uniform here so all three animation paths must bypass layout.
+    let p = rune_ui::Paint::themed(
+        rune_ui::DirectionTheme::LiveDither,
+        true,
+        rune_ui::Density::Standard,
+        1.,
+    );
+    let ink = ElementShader::new(&specs[1])
+        .uniform_f32(0.)
+        .live_f32(&s.ink)
+        .uniform_color(p.accent())
+        .uniform_color(p.spec.bg_panel);
     let mut root = el()
         .size(480., 512.)
         .fill(Color::BLACK)
         .child(host(0.).child(field::warp(renderer, &s.phase, true)))
-        .child(host(1.).child(field::ink(renderer, s.ink)))
+        .child(host(1.).child(el().size(128., 96.).fill(Color::WHITE).shader(ink)))
+        .child(
+            host(1.)
+                .absolute(176., 400.)
+                .child(field::ink_in(p, renderer, 0.6)),
+        )
         .child(field::optical_surface(host(2.), renderer, &s.point, false));
-    let specs = field::shaders();
     for (i, (_, family, mode)) in STOCKS.into_iter().enumerate() {
         root = root.child(
             el().absolute(16. + (i % 3) as f32 * 160., 144. + (i / 3) as f32 * 128.)
@@ -56,7 +74,7 @@ pub fn proof(scale: f32) -> Result {
         || Fields {
             phase: Live::new(0.),
             point: Live::new([0.2, 0.2]),
-            ink: 0.,
+            ink: Live::new(0.),
         },
         view,
     ))
@@ -112,11 +130,26 @@ pub fn proof(scale: f32) -> Result {
                 state.phase.set(0.1875);
                 tx.live_only()
             }),
-            1 => rt.update(|state, _| state.ink = 0.6),
+            1 => rt.update(|state, tx| {
+                state.ink.set(0.6);
+                tx.live_only()
+            }),
             _ => rt.pointer_move(336. + 0.8 * 128., 16. + 0.8 * 96.),
         }
         s.step_frame()?;
         let after = s.read_rgba_buffer()?;
+        if i == 1 {
+            // The live probe must reproduce the production scalar field.
+            let [l, t, r, b] = super::pixels::crop([200., 40., 80., 48.], &after, 0., scale)?;
+            let offset = (384. * scale).round() as usize;
+            if (t..b).any(|y| {
+                (l..r).any(|x| {
+                    after.pixel(x as u32, y as u32) != after.pixel(x as u32, (y + offset) as u32)
+                })
+            }) {
+                errors.push("live ink differs from scalar field".to_string());
+            }
+        }
         let rt = s.runtime();
         let delta = (rt.stats.rebuilds - stats.0, rt.stats.relayouts - stats.1);
         let (mut changed, mut bleed) = (0, 0);
@@ -143,7 +176,7 @@ pub fn proof(scale: f32) -> Result {
             delta.0, delta.1
         );
         println!("{report}");
-        if changed == 0 || bleed > 0 || (i != 1 && delta != (0, 0)) {
+        if changed == 0 || bleed > 0 || delta != (0, 0) {
             errors.push(report)
         }
         before = after;
@@ -153,6 +186,8 @@ pub fn proof(scale: f32) -> Result {
     // The isolated fixtures above establish clip geometry and phase. Also
     // verify each dedicated Folio shader studio scene and live optical pointer response.
     let specs = field::shaders();
+    let ws = rune_ui::WorkspaceState::from_env(rune_ui::DirectionTheme::TufteDataInk, false);
+    let style = ws.theme.spec(ws.dark.unwrap_or(false)).surface_style;
     for (scene, key, spec) in [
         ("intake", "warp", &specs[0]),
         ("ink", "ink", &specs[1]),
@@ -168,6 +203,7 @@ pub fn proof(scale: f32) -> Result {
         )?;
         folio.runtime_mut().check_live_only(false);
         folio.step_frames(4)?;
+        let key = specimen_key(key, style);
         if folio.runtime().presented(key).is_none()
             || !matches!(
                 folio
@@ -225,4 +261,22 @@ pub fn proof(scale: f32) -> Result {
     } else {
         Err(errors.join("; "))
     }
+}
+
+fn specimen_key(key: &str, style: rune_ui::SurfaceStyle) -> &str {
+    // The classic drop zone deliberately mounts a bevel instead of warp.
+    // Still require renderer readiness and the isolated warp draw above.
+    if key == "warp" && style == rune_ui::SurfaceStyle::BevelClassic {
+        "zone"
+    } else {
+        key
+    }
+}
+
+#[test]
+fn only_classic_intake_has_a_static_face() {
+    use rune_ui::SurfaceStyle::*;
+    assert_eq!(specimen_key("warp", BevelClassic), "zone");
+    assert_eq!(specimen_key("ink", BevelClassic), "ink");
+    assert_eq!(specimen_key("warp", StudioLit), "warp");
 }

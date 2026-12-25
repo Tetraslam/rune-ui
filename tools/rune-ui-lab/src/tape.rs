@@ -693,7 +693,8 @@ pub fn center<S: 'static>(rt: &Runtime<S>, k: &str) -> Result<(f32, f32)> {
         let [x, y, w, h] = node.rect;
         return Ok((x + w / 2., y + h / 2.));
     }
-    rt.find(k).ok_or_else(|| format!("missing target {k}"))
+    // A scrolled card's layout center may be outside its viewport.
+    rt.core().find_shown(k)
 }
 pub fn dispatch<S: Demo>(rt: &mut Runtime<S>, a: Action) -> Result {
     match a {
@@ -781,6 +782,31 @@ impl Case {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipped_poster_hover_starts_inside_the_grid() {
+        let case = MEDIA[0];
+        let mut rt = Appearance {
+            scale: 1.25,
+            dark: true,
+            ..Default::default()
+        }
+        .mount::<kaleidoscope::Library>(case, false);
+        rt.frame(0.);
+        for t in 0..32 {
+            for a in case.actions(t, 120) {
+                dispatch(&mut rt, a).unwrap();
+            }
+            rt.frame(1. / 120.);
+        }
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("film-2"))
+            .unwrap()
+            .visible;
+        let (cx, cy) = center(&rt, "film-2").unwrap();
+        assert!((x..x + w).contains(&cx) && (y..y + h).contains(&cy));
+    }
     #[test]
     fn tapes_reach_their_targets() {
         exercise::<atelier::Atelier>();

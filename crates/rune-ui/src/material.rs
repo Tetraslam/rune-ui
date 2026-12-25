@@ -90,7 +90,7 @@ impl Texture {
             Self::Grid => 200.0,
             Self::Laid => 48.0,
             Self::Linen => 64.0,
-            Self::Grain | Self::Stipple => 96.0,
+            Self::Grain | Self::Stipple => 384.0,
             Self::Scribble | Self::ScribbleAlt | Self::ScribbleV | Self::ScribbleVAlt => 192.0,
             Self::Dither | Self::Warp | Self::Terrazzo => 128.0,
             Self::Rag | Self::Brushed => 160.0,
@@ -440,7 +440,7 @@ pub fn render(texture: Texture, scale: f32) -> (u32, u32, Vec<u8>) {
             })
         }
         Texture::Grain => {
-            let soft = prepare(24, 3, |v| (v, v));
+            let soft = prepare(96, 3, |v| (v, v));
             raster(size, |x, y| (0.55 * tooth(x, y) + 0.45 * soft(x, y)).powf(1.6))
         }
         Texture::Dither | Texture::Warp => {
@@ -451,7 +451,7 @@ pub fn render(texture: Texture, scale: f32) -> (u32, u32, Vec<u8>) {
             })
         }
         Texture::Stipple => {
-            let clump = prepare(6, 13, |v| (v, v));
+            let clump = prepare(24, 13, |v| (v, v));
             raster(size, |x, y| f32::from(tooth(x, y) < 0.10 + 0.34 * clump(x, y)))
         }
         Texture::Blotch => {
@@ -631,6 +631,23 @@ mod tests {
                 let alphas: Vec<u8> = rgba.iter().skip(3).step_by(4).copied().collect();
                 assert!(alphas.iter().any(|&a| a > 32), "{texture:?} prints nothing at {scale}x");
                 assert!(alphas.iter().any(|&a| a < 224), "{texture:?} floods at {scale}x");
+            }
+        }
+    }
+
+    #[test]
+    fn organic_tooth_does_not_repeat_at_stamp_intervals() {
+        for texture in [Texture::Grain, Texture::Stipple] {
+            for scale in [1.25, 1.5] {
+                let (w, _, rgba) = render(texture, scale);
+                let lag = (96. * scale) as usize;
+                let edge = w as usize;
+                assert!(edge as f32 / scale > 240.);
+                let alpha = |x: usize, y: usize| rgba[(y * edge + x) * 4 + 3];
+                for (dx, dy) in [(lag, 0), (0, lag)] {
+                    let different = (0..lag).filter(|&i| alpha(i, i) != alpha(i + dx, i + dy)).count();
+                    assert!(different > lag / 5, "{texture:?} repeats at {scale}x");
+                }
             }
         }
     }
