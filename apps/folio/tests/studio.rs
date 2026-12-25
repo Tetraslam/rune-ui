@@ -136,6 +136,12 @@ fn scenes_pass_accessibility_audit() {
 fn scenes_have_a_nonempty_tree_and_workspace() {
     for (scene, _) in spec().scenes {
         let rt = mount(scene);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.label.as_deref() == Some("Reading journal") && e.visible[3] > 0.),
+            "{scene}: empty vault"
+        );
         assert!(bounds(&rt, "viewport").is_some_and(|r| r[3] > 300.));
         assert!(
             bounds(
@@ -229,4 +235,63 @@ fn compact_navigation_swaps_tree_for_file_tabs() {
     rt.frame(0.02);
     assert!(bounds(&rt, "scrub-0").is_some());
     assert!(bounds(&rt, "scrub-3").is_none());
+}
+
+#[test]
+fn cancel_numeric_edit_restores_the_scrub_target() {
+    let mut rt = mount("ink");
+    rt.update(|_, tx| tx.focus("scrub-2", true));
+    rt.frame(0.02);
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Text("10".into()));
+    key(&mut rt, Key::Escape);
+    rt.frame(0.02);
+    assert_eq!(rt.presented_focus_key(), Some("scrub-2"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Ink progress: 62%"))
+    );
+}
+
+#[test]
+fn lightbox_keeps_the_bench_and_returns_focus() {
+    let mut rt = mount("ink");
+    rt.click("expand");
+    rt.frame(0.02);
+    rt.frame(0.02);
+    for (arrow, shader) in [
+        (Key::Left, "warp"),
+        (Key::Right, "ink"),
+        (Key::Right, "light"),
+    ] {
+        key(&mut rt, arrow);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(shader)
+                    && e.visible[2] > 1000.
+                    && e.visible[3] > 600.),
+            "{shader}"
+        );
+    }
+    key(&mut rt, Key::Escape);
+    rt.frame(0.02);
+    assert_eq!(rt.presented_focus_key(), Some("expand"));
+    assert!(bounds(&rt, "scrub-2").is_some());
+}
+#[test]
+fn tag_typing_survives_navigation_without_opening_theme_shortcuts() {
+    let mut rt = app().headless_runtime((620., 540.), Env::new(false, 1.25));
+    rt.frame(0.);
+    rt.click("notes");
+    rt.frame(0.02);
+    rt.click("tags");
+    for k in [Key::Text("t".into()), Key::Text("heory".into()), Key::Enter] {
+        key(&mut rt, k);
+    }
+    rt.click("essay");
+    rt.frame(0.02);
+    assert!(bounds(&rt, "read-essay").is_some());
+    assert!(bounds(&rt, "tags-theory").is_some());
 }

@@ -1,6 +1,6 @@
 use super::*;
 use rune::{ScrollSpec, el};
-use rune_ui::{Composer, HoverCard, LineChart, Prose, Series};
+use rune_ui::{Composer, HoverCard, LineChart, Marginalia, Prose, Series, TitlePlate};
 
 fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
     let (key, link, heading, copy) = if depth == 0 {
@@ -28,7 +28,7 @@ fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
         key,
         depth,
         path: &s.path,
-        now: s.now,
+        now: s.ws.now,
     }
     .nested(
         p,
@@ -64,23 +64,9 @@ fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
     }
     link_el
 }
-fn paired(wide: bool, main: El, note: El) -> El {
-    if wide {
-        row()
-            .gap(36.)
-            .w_full()
-            .child(main.grow(1.).shrink().min_w(0.))
-            .child(note.w(212.))
-    } else {
-        col()
-            .gap(16.)
-            .w_full()
-            .child(main.w_full())
-            .child(note.w_full())
-    }
-}
 const LOSS: [f32; 9] = [4.76, 4.13, 3.61, 3.09, 2.75, 2.49, 2.34, 2.25, 2.19];
-fn figure(s: &Folio, p: Paint, width: f32) -> El {
+fn figure(s: &Folio, p: Paint, available: f32, wide: bool) -> El {
+    let width = if wide { available - 240. } else { available };
     let chart = LineChart::new("context-loss", width, 178.)
         .series(Series::new("Bits per letter", LOSS.to_vec(), p.accent()).lead())
         .range(2., 5.)
@@ -106,66 +92,37 @@ fn figure(s: &Folio, p: Paint, width: f32) -> El {
                 .child(text(format!("{loss:.2}")).font(p.mono()).color(p.text())),
         );
     }
-    paired(
-        width > 440.,
+    Marginalia::new(
         col()
             .gap(8.)
             .child(label(p, "Fig. 1    /    Bits per letter, simulated"))
             .child(chart),
         table.child(p.divider().key("table-end")),
     )
+    .measure(available)
+    .build()
 }
 pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
-    let pad = if room > 820. {
-        ((room - 936.) / 2.).max(56.)
-    } else {
-        24.
-    };
-    let available = (room - 2. * pad - 42.).clamp(200., 936.);
-    let wide = available > 700.;
-    let width = if wide {
-        available - 248.
-    } else {
-        available.min(440.)
-    };
+    let pad = ((room - 856.) / 2.).max(24.);
+    let available = room - 2. * pad - 42.;
+    let wide = Marginalia::new(el(), el()).measure(available).wide();
     let mut page = col()
         .key(format!("read-{}", s.page))
         .scroll(ScrollSpec::default())
         .w_full()
         .h_full()
         .px(pad)
-        .py(if s.sidebar.open { 38. } else { 60. })
+        .py(if s.ws.sidebar.open { 38. } else { 60. })
         .gap(24.);
     if s.page == "essay" {
-        let mast = col()
-            .gap(12.)
-            .child(
-                row()
-                    .center_y()
-                    .child(label(p, "Essays    /    Information theory"))
-                    .child(el().grow(1.))
-                    .child(
-                        text("No.  01      ·      Dec 2026")
-                            .font(p.meta())
-                            .color(p.muted()),
-                    ),
-            )
-            .child(el().w_full().h(1.).fill(p.text()));
-        let intro = col()
-            .gap(12.)
-            .child(title(
-                p,
-                "The price of a bit",
-                (available * 0.092).clamp(38., 82.),
-            ))
-            .child(
-                text("What a shorter message tells us about a better guess.")
-                    .font(p.serif_italic(24., 32.))
-                    .color(p.muted())
-                    .wrap(),
-            );
+        let mast = TitlePlate::new("masthead", "The price of a bit")
+            .kicker("Essays    /    Information theory")
+            .meta("No.  01      ·      Dec 2026")
+            .subtitle("What a shorter message tells us about a better guess.")
+            .measure(available)
+            .build(p);
         let lead = Prose::new("lead", LEAD).lead(true).build(p);
-        let citing = s.path.visible(0, "shannon", s.now);
+        let citing = s.path.visible(0, "shannon", s.ws.now);
         let source = col()
             .min_h(if wide {
                 100.
@@ -214,12 +171,11 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
             );
         page = page
             .child(mast)
-            .child(intro)
-            .child(paired(wide, lead, source))
-            .child(paired(wide, body, math));
+            .child(Marginalia::new(lead, source).measure(available).build())
+            .child(Marginalia::new(body, math).measure(available).build());
     }
     if s.page != "notes" {
-        page = page.child(figure(s, p, width));
+        page = page.child(figure(s, p, available, wide));
     }
     if s.page == "essay" {
         for (i, (heading, copy)) in SECTIONS.iter().enumerate() {
@@ -240,6 +196,19 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, layers: &mut Vec<El>) -> El {
                 .placeholder("Record a question for the next experiment…")
                 .footer(false)
                 .build(p),
+        )
+        .child(
+            row()
+                .center_y()
+                .gap(12.)
+                .child(text("Tags").font(p.meta()).color(p.muted()))
+                .child(
+                    s.tags
+                        .build(p, "tags", "Journal tags", |s: &mut Folio| &mut s.tags)
+                        .grow(1.)
+                        .min_w(0.)
+                        .shrink(),
+                ),
         )
 }
 
