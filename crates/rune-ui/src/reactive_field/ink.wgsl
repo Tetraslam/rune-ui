@@ -22,7 +22,8 @@ fn noise(p: vec2<f32>) -> f32 {
     let tooth = grain(floor(pt * 1.6)) - 0.5;
     let d = rune_param(0u) * 1.08 - 0.04 - (0.55*input.uv.x + 0.45*wash + tooth*0.018);
     let tide = 1.0 - smoothstep(0.0, 0.023, abs(d - 0.009));
-    let ink = mix(vec3<f32>(0.05,0.18,0.32), vec3<f32>(0.34,0.69,0.69), wash) * (1.0 - tide*0.47);
-    let paper = vec3<f32>(0.965,0.93,0.84);
-    return rune_from_srgb(vec4<f32>(mix(paper, ink, smoothstep(-0.005,0.006,d)) + tooth*0.055, 1));
+    let pigment = rune_linear_to_srgb(vec3<f32>(rune_param(1u), rune_param(2u), rune_param(3u)));
+    let ground = rune_linear_to_srgb(vec3<f32>(rune_param(5u), rune_param(6u), rune_param(7u)));
+    let ink = mix(pigment, ground, wash*0.78) * (1.0 - tide*0.35);
+    return rune_from_srgb(vec4<f32>(ink + tooth*0.055, smoothstep(-0.005,0.006,d)));
 }

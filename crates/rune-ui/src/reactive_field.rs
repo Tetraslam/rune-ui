@@ -1,7 +1,7 @@
 //! Clockless materials. Put these inert layers *before* the content, never on its parent:
 //! an element shader replaces all the pixels in its subtree. Pass [`shaders`] to
 //! `App::prewarm_shaders`. Without isolation the same subtree is the CPU artwork.
-use crate::color::srgb;
+use crate::{Density, DirectionTheme, Paint, color::mix_srgb};
 use rune::{El, ElementShader, ImageFilter, Live, Pixels, RendererKind, ShaderSpec, el};
 use std::sync::LazyLock;
 
@@ -56,16 +56,13 @@ fn wash(ink: bool) -> Pixels {
         for x in 0..320 {
             let (u, v) = (x as f32 / 320., y as f32 / 128.);
             let grain = ((x * 73 + y * 41 + x * y * 7) % 17) as f32 - 8.;
-            let color = if ink {
-                let pool = 0.5 + 0.22 * (u * 18. + v * 3.).sin() + 0.21 * (v * 15. - u * 3.).cos();
-                [18. + 54. * pool + grain, 52. + 95. * pool + grain, 82. + 75. * pool + grain]
+            let coverage = if ink {
+                0.58 + 0.18 * (u * 18. + v * 3.).sin() + 0.18 * (v * 15. - u * 3.).cos() + grain / 100.
             } else {
                 let d = (u - 0.42) * 1.2 + v - 0.34 + (u - 0.5).powi(2);
-                let shine = (-32. * d * d).exp() * (-(u - 0.42).powi(2) * 9.).exp();
-                [26. + 90. * shine, 60. - 28. * v + 123. * shine, 91. - 48. * v + 133. * shine]
+                0.16 * (1. - v) + 0.8 * (-32. * d * d - (u - 0.42).powi(2) * 9.).exp()
             };
-            rgba.extend(color.map(|c| c as u8));
-            rgba.push(255);
+            rgba.extend([255, 255, 255, (coverage * 255.) as u8]);
         }
     }
     Pixels::from_rgba(320, 128, rgba)
@@ -74,56 +71,163 @@ fn layer() -> El {
     el().absolute(0., 0.).w_full().h_full().inert().a11y_hidden()
 }
 
-/// Ordered warp. `phase` is an integrated angle in radians, never wall time.
+/// Subscribe to compilation changes in a view that presents field diagnostics.
+pub fn status<S: 'static>(cx: &rune::Cx<S>) -> [rune::ShaderStatus; 3] {
+    shaders().map(|spec| cx.shader_status(&spec))
+}
+
+// Compatibility for the standalone fields example. Apps should supply the actual paint.
+fn default_paint() -> Paint {
+    Paint::themed(DirectionTheme::LiveDither, true, Density::Standard, 1.)
+}
+
+/// The outer positional slot scopes the shader key even for siblings made in a loop.
+fn slot(kind: &'static str, art: El) -> El {
+    layer().child(art.key(kind))
+}
+
 pub fn warp(renderer: RendererKind, phase: &Live<f32>, lit: bool) -> El {
-    let mask = layer().pixels(&DOTS.with(Clone::clone)).image_filter(ImageFilter::Nearest).pixels_tint(srgb(if lit {
-        0x1a4a3a
-    } else {
-        0x0f1a24
-    }));
-    let base = layer().key("warp").fill(srgb(0x07090d)).child(mask);
-    if renderer.is_cpu() {
-        return base;
-    }
-    base.shader(ElementShader::new(&*WARP).live_f32(phase).uniform_f32(f32::from(lit)))
+    warp_in(default_paint(), renderer, phase, &Live::new(f32::from(lit)))
 }
 
-/// Reveal against normalized progress (scroll, hover or a finite timeline).
+/// Ordered warp. Phase is an integrated angle; edge follows the rim envelope.
+pub fn warp_in(p: Paint, renderer: RendererKind, phase: &Live<f32>, edge: &Live<f32>) -> El {
+    let back = p.spec.bg_card;
+    let bold = p.theme == DirectionTheme::LiveDither;
+    let dormant = mix_srgb(back, p.text(), if bold { 0.095 } else { 0.048 });
+    let lit = mix_srgb(back, p.accent(), if bold { 0.29 } else { 0.12 });
+    let mask = layer()
+        .pixels_tile(&DOTS.with(Clone::clone), [1000., 260.])
+        .image_filter(ImageFilter::Nearest)
+        .pixels_tint(mix_srgb(dormant, lit, edge.get()));
+    let base = layer().fill(back).child(mask);
+    slot(
+        "warp",
+        if renderer.is_cpu() {
+            base
+        } else {
+            base.shader(
+                ElementShader::new(&*WARP)
+                    .live_f32(phase)
+                    .live_f32(edge)
+                    .uniform_color(back)
+                    .uniform_color(dormant)
+                    .uniform_color(lit),
+            )
+        },
+    )
+}
 pub fn ink(renderer: RendererKind, progress: f32) -> El {
+    ink_in(default_paint(), renderer, progress)
+}
+
+/// Reveal pigment over the caller's ground, never over a synthetic opaque sheet.
+pub fn ink_in(p: Paint, renderer: RendererKind, progress: f32) -> El {
     let t = progress.clamp(0., 1.);
-    let base = layer().key("ink").fill(srgb(0xf6edd6)).child(layer().pixels(&PAPER.with(Clone::clone)).opacity(t));
-    if renderer.is_cpu() {
-        return base;
-    }
-    base.shader(ElementShader::new(&*INK).uniform_f32(t))
+    let base = layer().child(layer().pixels(&PAPER.with(Clone::clone)).pixels_tint(p.accent()).opacity(t));
+    slot(
+        "ink",
+        if renderer.is_cpu() {
+            base
+        } else {
+            base.shader(
+                ElementShader::new(&*INK)
+                    .uniform_f32(t)
+                    .uniform_color(p.accent())
+                    .uniform_color(p.spec.bg_panel),
+            )
+        },
+    )
 }
-
-/// Softbox on a curved face. Normalized pointer coordinates, local to the host.
 pub fn light(renderer: RendererKind, point: &Live<[f32; 2]>) -> El {
-    let base = layer().key("light").pixels(&SOFTBOX.with(Clone::clone));
-    if renderer.is_cpu() {
-        return base;
-    }
-    base.shader(ElementShader::new(&*LIGHT).live_vec2(point))
+    light_in(default_paint(), renderer, point)
 }
 
-/// Apply to the hit owner before adding labels. The shader is its first child.
+pub fn light_in(p: Paint, renderer: RendererKind, point: &Live<[f32; 2]>) -> El {
+    let back = mix_srgb(p.spec.bg_panel, p.accent(), if p.dark() { 0.08 } else { 0.44 });
+    let tint = mix_srgb(p.accent(), rune::Color::WHITE, 0.32);
+    let base = layer().fill(back).child(layer().pixels(&SOFTBOX.with(Clone::clone)).pixels_tint(tint));
+    slot(
+        "light",
+        if renderer.is_cpu() {
+            base
+        } else {
+            base.shader(ElementShader::new(&*LIGHT).live_vec2(point).uniform_color(back).uniform_color(tint))
+        },
+    )
+}
+
 pub fn optical_surface(host: El, renderer: RendererKind, point: &Live<[f32; 2]>, reduced_motion: bool) -> El {
-    let point = point.clone();
-    let host = host.child(light(renderer, &point));
-    if reduced_motion || renderer.is_cpu() {
+    optical_surface_in(default_paint().with_reduced_motion(reduced_motion), host, renderer, point)
+}
+
+/// Crossfade to a fixed softbox on exit. Path bindings chain with caller handlers
+/// (including their transaction flags) rather than replacing them.
+pub fn optical_surface_in(p: Paint, host: El, renderer: RendererKind, point: &Live<[f32; 2]>) -> El {
+    let rest = light_in(p, renderer, &Live::new([0.42, 0.34]));
+    let host = host.child(rest);
+    if p.reduced_motion || renderer.is_cpu() {
         return host;
     }
-    host.on_pointer_move_any(move |ev, tx| {
-        point.set([(ev.x / ev.w.max(1.)).clamp(0., 1.), (ev.y / ev.h.max(1.)).clamp(0., 1.)]);
-        tx.live_only();
-    })
+    let point = point.clone();
+    let (enter, leave) = crate::interact::hover_curves(p);
+    host.hover_group_pointer()
+        .hover_motion(enter, leave)
+        .child(light_in(p, renderer, &point).group_opacity(0., 1.))
+        .bind_path(move |_, patch| {
+            let point = point.clone();
+            patch.on_pointer_move_any(move |ev, tx| {
+                point.set([(ev.x / ev.w.max(1.)).clamp(0., 1.), (ev.y / ev.h.max(1.)).clamp(0., 1.)]);
+                tx.live_only();
+            });
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rune::{Env, Runtime, render::cpu_boot};
+
+    #[test]
+    fn zero_ink_siblings_leave_every_pixel_untouched() {
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                el().size(120., 64.)
+                    .fill(rune::Color::WHITE)
+                    .children((0..2).map(|_| ink(RendererKind::Cpu, 0.)))
+            },
+            (120., 64.),
+            Env::new(false, 1.),
+        );
+        rt.set_renderer_kind(RendererKind::Cpu);
+        rt.frame(0.);
+        let scene = cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (120, 64), [0.; 4]);
+        let mut buf = vec![0; 120 * 64 * 4];
+        cpu_boot::paint(&scene, &mut cpu_boot::Target::new(&mut buf, 120, 64), 1).unwrap();
+        assert!(buf.iter().all(|&channel| channel == 255));
+    }
+
+    #[test]
+    fn optics_chain_the_host_pointer_observer() {
+        let mut rt = Runtime::new(
+            (false, Live::new([0., 0.])),
+            |state, _| {
+                let host = el()
+                    .key("host")
+                    .size(120., 64.)
+                    .on_pointer_move_local(|s: &mut (bool, Live<[f32; 2]>), _, _| s.0 = true);
+                optical_surface(host, RendererKind::Gpu, &state.1, false)
+            },
+            (120., 64.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        rt.pointer_move(60., 32.);
+        rt.frame(0.02);
+        assert!(rt.state.0);
+        assert_eq!(rt.state.1.get(), [0.5, 0.5]);
+    }
 
     #[test]
     fn signed_lattice_matches_reference() {

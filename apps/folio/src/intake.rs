@@ -228,17 +228,17 @@ fn inspector(s: &Folio, p: Paint, renderer: RendererKind) -> El {
             panel = panel
                 .child(p.divider().key("ink-rule"))
                 .child(label(p, "Ink reveal"))
-                .child(specimen.child(reactive_field::ink(renderer, n.value() as f32 / 100.)));
+                .child(specimen.child(reactive_field::ink_in(p, renderer, n.value() as f32 / 100.)));
         } else if i == 3 {
             panel = panel
                 .child(p.divider().key("light-rule"))
                 .child(label(p, "Optical specular"))
                 .child(
-                    reactive_field::optical_surface(
+                    reactive_field::optical_surface_in(
+                        p,
                         specimen,
                         renderer,
                         &lab.point,
-                        p.reduced_motion,
                     )
                     .opacity(n.value() as f32 / 100.),
                 );

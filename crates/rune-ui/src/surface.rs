@@ -7,6 +7,13 @@ use rune::{Color, El, Shadow, TextStyle, row, text};
 use crate::color::mix_srgb;
 use crate::theme::{Paint, SurfaceStyle};
 
+/// Release maturity of a direction, independent of its visual category.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ThemeTier {
+    Vanguard,
+    Experimental,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SurfaceLevel {
     Panel,
@@ -20,6 +27,9 @@ impl SurfaceLevel {
     pub const ALL: [SurfaceLevel; 4] = [Self::Panel, Self::Card, Self::Floating, Self::Overlay];
 
     pub fn fill(self, p: Paint) -> Color {
+        if p.theme == crate::DirectionTheme::RetroWin95 {
+            return p.spec.bg_panel;
+        }
         match self {
             Self::Panel => p.spec.bg_panel,
             Self::Card => p.spec.bg_card,
@@ -29,7 +39,13 @@ impl SurfaceLevel {
     }
 
     pub fn backdrop_blur(self, p: Paint) -> Option<f32> {
-        let glass = matches!(p.spec.surface_style, SurfaceStyle::StudioLit | SurfaceStyle::AquaGloss | SurfaceStyle::SoftBloom);
+        if self == Self::Panel && p.spec.surface_style == SurfaceStyle::AquaGloss {
+            return Some(16.);
+        }
+        let glass = matches!(
+            p.spec.surface_style,
+            SurfaceStyle::StudioLit | SurfaceStyle::AquaGloss | SurfaceStyle::SoftBloom
+        );
         if !glass {
             return None;
         }
@@ -86,6 +102,10 @@ impl SurfaceLevel {
     }
 
     pub fn drops(self, p: Paint) -> &'static [(f32, f32, f32)] {
+        use crate::DirectionTheme::*;
+        if matches!(p.theme, UkiyoeWoodblock | TufteDataInk | RawText | RetroWin95 | EvangelionNerv) {
+            return &[];
+        }
         match p.spec.surface_style {
             SurfaceStyle::TechnicalHairline => match (self, p.dark()) {
                 (Self::Floating | Self::Overlay, true) => &[(8.0, 20.0, 0.45)],
@@ -240,6 +260,14 @@ pub fn edge_fade(p: Paint) -> rune::ScrollFade {
 }
 
 pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Color) -> El {
+    use crate::DirectionTheme::*;
+    let quiet = matches!(level, SurfaceLevel::Panel | SurfaceLevel::Card);
+    match p.theme {
+        UkiyoeWoodblock if quiet => return el.fill(fill),
+        UkiyoeWoodblock => return el.fill(fill).border(1.5, p.spec.border_strong),
+        RawText | TufteDataInk if quiet => return el.fill(if fill == level.fill(p) { p.spec.bg_panel } else { fill }),
+        _ => {}
+    }
     let (top, bottom) = level.rim_over(p, over_page(p, fill));
     let style = p.spec.surface_style;
     let bw = if style == SurfaceStyle::BevelClassic { 0.0 } else { p.spec.border_width.max(RIM) };
@@ -283,13 +311,18 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
             el = bevel(el, p, level != SurfaceLevel::Card);
         }
         SurfaceStyle::AquaGloss => {
-            if matches!(level, SurfaceLevel::Card | SurfaceLevel::Panel) {
-                el = el.gradient(fill.alpha(0.93), mix_srgb(fill, p.spec.accent, 0.08).alpha(0.81));
-            }
-            let sheen = Color::WHITE.alpha(if p.dark() { 0.24 } else { 0.82 });
+            let haze = if quiet { 0.74 } else { 0.94 };
+            let sky = crate::color::srgb(if p.dark() { 0x49c9f3 } else { 0xffffff });
+            let water = crate::color::srgb(if p.dark() { 0x006768 } else { 0x85dbef });
+            el = el.gradient(
+                mix_srgb(fill, sky, if p.dark() { 0.16 } else { 0.61 }).alpha(haze),
+                mix_srgb(fill, water, 0.12).alpha(haze),
+            );
+            let sheen = Color::WHITE.alpha(if p.dark() { 0.42 } else { 0.92 });
             el = el.box_shadow(Shadow {
-                y: 1.5,
-                blur: 3.0,
+                x: 1.,
+                y: 1.,
+                blur: 0.,
                 color: sheen,
                 inset: true,
                 ..Shadow::default()
@@ -317,6 +350,18 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
             }
         }
         SurfaceStyle::StudioLit | SurfaceStyle::TechnicalHairline | SurfaceStyle::SoftBloom => {
+            if p.theme == Lens {
+                let sun = crate::color::srgb(if p.dark() { 0xffbf87 } else { 0xfff8d9 });
+                el = el
+                    .gradient(mix_srgb(fill, sun, if p.dark() { 0.045 } else { 0.34 }), fill)
+                    .box_shadow(Shadow {
+                        x: 1.,
+                        y: 1.,
+                        inset: true,
+                        color: sun.alpha(0.55),
+                        ..Shadow::default()
+                    });
+            }
             if let Some(sigma) = level.backdrop_blur(p) {
                 el = el.backdrop_blur(sigma);
             }
@@ -351,7 +396,7 @@ pub fn control_rim_over(p: Paint, ground: Color) -> (Color, Color) {
 pub const WELL_INSET: f32 = crate::theme::PANEL_INSET / 2.0;
 
 /// Sinks `el` (a scrolling list, a document) into the chrome as a content well where the
-/// direction has one: a white list bevelled into a grey 1995 window. Anywhere else `el` comes
+/// direction has one: a list bevelled into a grey 1995 window. Anywhere else `el` comes
 /// back as it was. Give the result the growth the element had.
 pub fn well(el: El, p: Paint) -> El {
     match p.spec.bg_well {
@@ -364,7 +409,7 @@ pub fn well(el: El, p: Paint) -> El {
 
 pub fn control_fill(p: Paint, active: bool) -> Color {
     let base = p.spec.bg_control;
-    if active {
+    if active && p.spec.surface_style != SurfaceStyle::BevelClassic {
         mix_srgb(base, p.spec.ink, if p.dark() { 0.08 } else { 0.05 })
     } else {
         base
@@ -386,6 +431,9 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
         return field_print(el.fill(fill).children(crate::sketch::frame(p, line)), p, 0.0);
     }
     let mut el = p.corner(el, radius).fill(fill);
+    if p.theme == crate::DirectionTheme::UkiyoeWoodblock {
+        return if active { el.border(1.5, p.spec.border_strong) } else { el };
+    }
     if style != SurfaceStyle::BevelClassic {
         el = el.border_gradient(p.spec.border_width.max(RIM), top, bottom);
     }

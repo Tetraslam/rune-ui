@@ -59,8 +59,9 @@ pub fn items(s: &App) -> Vec<PaletteItem> {
 }
 
 pub fn theme_step(current: DirectionTheme) -> PaletteStep {
-    let items = DirectionTheme::ALL
-        .into_iter()
+    let items = DirectionTheme::VANGUARD
+        .iter()
+        .copied()
         .map(|t| {
             let item = PaletteItem::new(format!("theme:{}", t.id()), t.label(), t.category().label()).subtitle(t.summary());
             if t == current { item.keys(&["✓"]) } else { item }

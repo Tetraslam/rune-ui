@@ -2,6 +2,7 @@
 //! not requests for human intervention. Only the application can supply an ActionBand.
 use crate::{DirectionTheme, Paint, color::srgb};
 use rune::{Color, El, Key, Shape, Tx, canvas, col, row, text};
+use std::rc::Rc;
 
 fn console(p: Paint) -> bool {
     p.theme == DirectionTheme::EvangelionNerv
@@ -19,8 +20,25 @@ pub struct SevenSeg<'a> {
     pub value: &'a str,
     pub height: f32,
 }
-impl SevenSeg<'_> {
+pub struct Dial<'a>(SevenSeg<'a>, bool);
+impl Dial<'_> {
+    #[track_caller]
     pub fn build(self, p: Paint) -> El {
+        self.0.draw(p, self.1)
+    }
+}
+impl<'a> SevenSeg<'a> {
+    pub fn alarm(self, on: bool) -> Dial<'a> {
+        Dial(self, on)
+    }
+    #[track_caller]
+    pub fn build(self, p: Paint) -> El {
+        self.draw(p, false)
+    }
+    #[track_caller]
+    fn draw(self, p: Paint, alarm: bool) -> El {
+        let id = format!("dial:{}", std::panic::Location::caller());
+        let lit = if alarm { p.danger() } else { p.accent() };
         let h = self.height.max(16.);
         let w = h * 0.5;
         let t = (h * 0.11).max(2.);
@@ -32,26 +50,51 @@ impl SevenSeg<'_> {
                     line_height: h,
                     ..p.display()
                 }))
-                .color(p.text())
+                .color(if alarm { lit } else { p.text() })
+                .key(id.clone())
                 .nowrap()
         };
         if !console(p) || self.value.is_empty() {
             return plain();
         }
-        let off = if p.dark() {
-            srgb(0x1a0d03)
-        } else {
-            p.spec.accent.alpha(0.09)
-        };
+        let off = if p.dark() { srgb(0x1a0d03) } else { p.spec.accent.alpha(0.09) };
         let mut shape = Shape::new();
         let mut x = 0.;
         for ch in self.value.chars() {
-            if ch == ':' {
-                for y in [h * 0.32, h * 0.70] {
+            if matches!(ch, ':' | '.' | ',') {
+                let dots: &[f32] = if ch == ':' {
+                    &[0.32, 0.70]
+                } else if ch == ',' {
+                    &[0.80]
+                } else {
+                    &[0.92]
+                };
+                for y in dots.iter().map(|v| v * h) {
                     let d = t * 0.55;
-                    shape = shape.rect([x + 0.11 * h + 0.12 * (h - y) - d, y - d, 2. * d, 2. * d], p.accent());
+                    shape = shape.rect([x + 0.104 * h + 0.12 * (h - y) - d, y - d, 2. * d, 2. * d], lit);
                 }
-                x += h * 0.22;
+                if ch == ',' {
+                    shape = shape.fill([[x + 0.075 * h, 0.84 * h], [x + 0.175 * h, 0.84 * h], [x + 0.05 * h, h]], lit);
+                }
+                x += h * 0.26;
+                continue;
+            }
+            if ch == '+' {
+                shape = shape
+                    .fill(bar(x + r, h / 2., w - t, t, false, h), lit)
+                    .fill(bar(x + w / 2., h * 0.28, h * 0.44, t, true, h), lit);
+                x += w + h * 0.18;
+                continue;
+            }
+            if ch == '%' {
+                for (u, v) in [(0.17, 0.14), (0.35, 0.66)] {
+                    shape = shape.rounded_rect([x + h * u, h * v, h * 0.2, h * 0.2], t, lit);
+                }
+                shape = shape.fill(
+                    [[x, h * 0.89], [x + h * 0.5, h * 0.08], [x + h * 0.61, h * 0.08], [x + h * 0.11, h * 0.89]],
+                    lit,
+                );
+                x += w + h * 0.18;
                 continue;
             }
             let mask = match ch {
@@ -75,15 +118,13 @@ impl SevenSeg<'_> {
             .enumerate()
             {
                 let length = if vertical { h / 2. - r - 0.3 * t } else { w - t };
-                shape = shape.fill(
-                    bar(x + left, top, length, t, vertical, h),
-                    if mask & (1 << i) != 0 { p.accent() } else { off },
-                );
+                shape = shape.fill(bar(x + left, top, length, t, vertical, h), if mask & (1 << i) != 0 { lit } else { off });
             }
             x += w + h * 0.18;
         }
-        let width = x + h * 0.12 - if self.value.ends_with(':') { 0. } else { h * 0.18 };
+        let width = if self.value.ends_with([':', '.', ',']) { x } else { x - h * 0.06 };
         canvas(shape.view_box(width, h))
+            .key(id)
             .size(width, h)
             .role("img")
             .label(self.value.to_owned())
@@ -95,28 +136,28 @@ pub struct SharedEdgeStrip<'a> {
     pub labels: &'a [&'a str],
     pub active: Option<usize>,
 }
+type Pick<S> = Rc<dyn Fn(&mut S, usize)>;
 impl SharedEdgeStrip<'_> {
     pub fn readout(self, p: Paint) -> El {
         self.draw::<()>(p, None)
     }
-    pub fn selector<S: 'static>(self, p: Paint, pick: fn(&mut S, usize)) -> El {
-        self.draw(p, Some(pick))
+    pub fn selector<S: 'static>(self, p: Paint, pick: impl Fn(&mut S, usize) + 'static) -> El {
+        self.draw(p, Some(Rc::new(pick)))
     }
-    fn draw<S: 'static>(self, p: Paint, pick: Option<fn(&mut S, usize)>) -> El {
+    fn draw<S: 'static>(self, p: Paint, pick: Option<Pick<S>>) -> El {
         let n = self.labels.len();
         let active = self.active.filter(|&i| i < n);
         let mut strip = row()
             .key(self.key.to_owned())
             .w_full()
-            .gap(-1.)
             .role(if pick.is_some() { "radiogroup" } else { "group" });
         for (i, &label) in self.labels.iter().enumerate() {
             let lit = active == Some(i);
             let solid = lit && pick.is_some();
             let line = if lit { p.accent() } else { p.spec.border };
-            // The inactive neighbour yields its joining edge, so the active outline always
-            // paints above it without changing tab order or the size of either cell.
-            let left = if i > 0 && active == Some(i - 1) { 0. } else { 1. };
+            // Exactly one cell owns each joint. An active cell always owns both edges.
+            let left = f32::from(i == 0 || lit);
+            let right = f32::from(active != Some(i + 1));
             let mut cell = row()
                 .key(format!("{}-{i}", self.key))
                 .grow(1.)
@@ -124,7 +165,7 @@ impl SharedEdgeStrip<'_> {
                 .min_w(0.)
                 .h(if pick.is_some() { 28. } else { 20. })
                 .center()
-                .border_sides([1., 1., 1., left], line)
+                .border_sides([1., right, 1., left], line)
                 .child(text(p.format_label(label)).font(p.label()).truncate().color(if solid {
                     p.accent_on()
                 } else if lit {
@@ -137,16 +178,28 @@ impl SharedEdgeStrip<'_> {
             if solid {
                 cell = cell.fill(p.accent_fill());
             }
-            if let Some(f) = pick {
+            if let Some(f) = &pick {
+                let press = f.clone();
+                let f = f.clone();
+                cell = crate::interact::focus_ring(crate::motion::tactile_press(cell, p), p, 1.);
                 let id = self.key.to_owned();
                 cell = cell
                     .role("radio")
                     .checked(lit)
                     .label(label.to_owned())
                     .focusable(i == active.unwrap_or(0))
-                    .focus_ring(1., 1., p.accent())
-                    .on_press(move |s: &mut S| f(s, i))
+                    .hover(crate::surface::tint(p, 0.10, 0.06))
+                    .on_press(move |s: &mut S| press(s, i))
                     .on_key(move |s: &mut S, e, tx| {
+                        if e.mods.cmd || e.mods.ctrl || e.mods.alt {
+                            return false;
+                        }
+                        if e.key == Key::Enter || matches!(&e.key,Key::Text(t) if t==" ") {
+                            if !tx.key_repeat() {
+                                f(s, i);
+                            }
+                            return true;
+                        }
                         let j = match e.key {
                             Key::Left | Key::Up => (i + n - 1) % n,
                             Key::Right | Key::Down => (i + 1) % n,
@@ -170,16 +223,22 @@ pub enum Vote {
     Refuse,
     Unknown,
 }
-pub struct VoteCells<'a>(pub [(&'a str, Vote); 3]);
-impl VoteCells<'_> {
+pub struct VoteCells<T>(pub T);
+fn inverse(signal: Color) -> Color {
+    if crate::color::wcag(Color::BLACK, signal) >= 4.5 {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
+impl<'a, T: AsRef<[(&'a str, Vote)]>> VoteCells<T> {
+    #[track_caller]
     pub fn build(self, p: Paint) -> El {
-        let mut cells = row().w_full().gap(4.);
-        for (i, (label, vote)) in self.0.into_iter().enumerate() {
+        let mut cells = row().key(format!("votes:{}", std::panic::Location::caller())).w_full().gap(4.);
+        for (i, &(label, vote)) in self.0.as_ref().iter().enumerate() {
             let (mark, word, ink) = match vote {
                 Vote::Approve => ("+", "approved", p.success()),
-                // An accent can be the same mint as approval. Refusal alone is
-                // not an alarm: invert the neutral ink instead of spending red.
-                Vote::Refuse => ("×", "refused", p.text()),
+                Vote::Refuse => ("×", "refused", p.danger()),
                 Vote::Unknown => ("?", "unknown", p.muted()),
             };
             let mut cell = row()
@@ -195,7 +254,7 @@ impl VoteCells<'_> {
             if vote == Vote::Refuse {
                 cell = cell.fill(ink);
             }
-            let fg = if vote == Vote::Refuse { p.spec.bg_panel } else { ink };
+            let fg = if vote == Vote::Refuse { inverse(ink) } else { ink };
             cells = cells.child(
                 cell.child(text(mark).font(p.strong()).color(fg))
                     .child(text(p.format_label(label)).font(p.label()).color(fg).truncate()),
@@ -215,49 +274,77 @@ pub struct ActionBand<'a> {
 impl ActionBand<'_> {
     pub fn build<S: 'static>(self, p: Paint, key: &str, act: impl Fn(&mut S, &mut Tx) + 'static) -> El {
         let loud = console(p);
-        let signal = if loud { srgb(0xff2a1a) } else { p.danger() };
-        let on_signal = if crate::color::wcag(Color::BLACK, signal) >= 4.5 { Color::BLACK } else { Color::WHITE };
+        let signal = if loud {
+            p.danger()
+        } else {
+            srgb(if p.dark() { 0xff3725 } else { 0xc51b12 })
+        };
+        let on_signal = inverse(signal);
+        let rail = if loud { 20. } else { 12. };
+        // Shape at 84% advance and restore the cap height vertically. Wrapping uses
+        // the actual compressed advance, not the width of the unscaled headline.
+        let squeeze = if loud { 0.84 } else { 1. };
         let title = text(self.title.to_owned())
             .wrap()
             .w_full()
-            .font(if loud { rune::TextStyle { size: 42., line_height: 48., ..p.display() } } else { p.title() })
+            .font(if loud {
+                rune::TextStyle {
+                    size: 42. * squeeze,
+                    line_height: 42.,
+                    tracking: -0.7,
+                    ..p.display()
+                }
+            } else {
+                p.title()
+            })
+            .scale_xy(1., 1. / squeeze)
             .color(on_signal);
-        let heading = row().w_full().px(12.).py(6.).fill(signal).child(title);
-        let line = if loud && p.dark() { signal } else { p.danger() };
+        let heading = row().w_full().px(rail).py(6.).fill(signal).child(title);
+        let line = p.danger();
+        let act = Rc::new(act);
+        let keys = act.clone();
         let button = row()
             .key(format!("{key}-action"))
             .role("button")
             .label(self.action.to_owned())
             .focusable(true)
-            .focus_ring(1., 2., p.accent())
-            .border(1., line)
+            .fill(signal)
             .px(12.)
             .py(6.)
             .center()
-            .hover(line.alpha(0.12))
-            .on_press(act)
-            .child(text(self.action.to_owned()).font(p.strong()).color(line).wrap());
-        col().key(key.to_owned()).role("alert").w_full().child(heading).child(
-            col()
-                .w_full()
-                .padding(12.)
-                .gap(6.)
-                .child(
-                    text(self.cause.to_owned())
-                        .w_full()
-                        .font(p.row_title())
-                        .color(p.text())
-                        .wrap(),
-                )
-                .child(
-                    text(self.remedy.to_owned())
-                        .w_full()
-                        .font(p.strong())
-                        .color(line)
-                        .wrap(),
-                )
-                .child(button),
-        )
+            .hover_brightness(1.06)
+            .on_press(move |s: &mut S, tx: &mut Tx| act(s, tx))
+            .on_key(move |s: &mut S, e, tx| {
+                if e.mods.cmd || e.mods.ctrl || e.mods.alt {
+                    return false;
+                }
+                if e.key == Key::Enter || matches!(&e.key,Key::Text(t) if t==" ") {
+                    if !tx.key_repeat() {
+                        keys(s, tx);
+                    }
+                    return true;
+                }
+                false
+            })
+            .child(text(self.action.to_owned()).font(p.strong()).color(on_signal).wrap());
+        let button = crate::interact::focus_ring(crate::motion::tactile_press(button, p), p, 2.);
+        col()
+            .key(key.to_owned())
+            .role("alert")
+            .fill(p.spec.bg_panel)
+            .border(1., signal)
+            .w_full()
+            .child(heading)
+            .child(
+                col()
+                    .w_full()
+                    .px(rail)
+                    .py(10.)
+                    .gap(6.)
+                    .child(text(self.cause.to_owned()).w_full().font(p.row_title()).color(p.text()).wrap())
+                    .child(text(self.remedy.to_owned()).w_full().font(p.strong()).color(line).wrap())
+                    .child(row().w_full().child(button)),
+            )
     }
 }
 #[cfg(test)]
@@ -296,11 +383,7 @@ mod runtime_tests {
             active: Some(s.picked),
         }
         .selector(p, |s: &mut Host, i| s.picked = i);
-        let votes = VoteCells([
-            ("Input", Vote::Approve),
-            ("Output", Vote::Refuse),
-            ("Audit", Vote::Unknown),
-        ]);
+        let votes = VoteCells([("Input", Vote::Approve), ("Output", Vote::Refuse), ("Audit", Vote::Unknown)]);
         let alert = ActionBand {
             title: "Write failed",
             cause: "No space left on the backup volume.",
@@ -313,15 +396,52 @@ mod runtime_tests {
             .child(votes.build(p))
             .child(
                 SevenSeg {
-                    value: "12:03",
+                    value: "+12:03.4%",
                     height: 36.,
                 }
                 .build(p),
             )
-            .children(
-                s.action
-                    .then(|| alert.build(p, "alert", |s: &mut Host, _| s.action = false)),
-            )
+            .children(s.action.then(|| alert.build(p, "alert", |s: &mut Host, _| s.action = false)))
+    }
+    #[test]
+    #[ignore = "requires a headless GPU for vector canvas rasterization"]
+    fn decimal_alarm_plate() -> Result<(), String> {
+        use rune::{App, AppSpec, tooling::HeadlessStepperConfig};
+        let spec = AppSpec::new(
+            "Decimal proof",
+            (420., 120.),
+            || false,
+            |&dark, _| {
+                let p = Paint::themed(DirectionTheme::EvangelionNerv, dark, Density::Compact, 2.);
+                col().size(420., 120.).center().fill(p.spec.bg_panel).child(
+                    SevenSeg {
+                        value: "+1,042.3%",
+                        height: 58.,
+                    }
+                    .alarm(true)
+                    .build(p),
+                )
+            },
+        );
+        let mut gpu = App::new(spec).headless_stepper(HeadlessStepperConfig::default().size(420., 120.).scale(2.))?;
+        for dark in [false, true] {
+            gpu.runtime_mut().update(move |state, _| *state = dark);
+            gpu.step_frames(2)?;
+            let rgba = gpu.read_rgba_buffer()?.bytes;
+            let reds = rgba.as_chunks::<4>().0.iter().filter(|c| c[0] > 165 && c[1] < 65 && c[2] < 55).count();
+            assert!(reds > 6000, "{reds} alarm pixels");
+            if let Some(dir) = std::env::var_os("RUNE_INSTRUMENT_PROOFS") {
+                let frame = rune::FramePixels {
+                    width: 840,
+                    height: 240,
+                    scale: 2.,
+                    rgba: rgba.into(),
+                };
+                std::fs::write(std::path::PathBuf::from(dir).join(format!("decimal-{dark}.png")), frame.to_png().unwrap()).unwrap();
+            }
+        }
+        gpu.finish()?;
+        Ok(())
     }
     #[test]
     fn only_an_explicit_request_mounts_an_action() {
@@ -340,7 +460,7 @@ mod runtime_tests {
         assert!(rt.presented("alert-action").is_none());
         let a = rt.presented("scope-0").unwrap().0;
         let b = rt.presented("scope-1").unwrap().0;
-        assert!((a[0] + a[2] - b[0] - 1.).abs() < 0.5, "{a:?}, {b:?}");
+        assert!((a[0] + a[2] - b[0]).abs() < 0.5, "{a:?}, {b:?}");
         rt.update(|s, tx| {
             s.action = true;
             tx.focus("scope-0", true)
@@ -352,9 +472,40 @@ mod runtime_tests {
         });
         rt.frame(0.2);
         assert_eq!(rt.state.picked, 1);
+        assert!(rt.presented("alert-action").unwrap().0[2] < 300.);
         rt.click("alert-action");
         rt.frame(0.3);
         assert!(!rt.state.action);
+    }
+    #[test]
+    fn keyboard_activates_unselected_strip_and_remedy() {
+        for key in [Key::Enter, Key::Text(" ".into())] {
+            let mut rt = Runtime::new(
+                Host {
+                    theme: DirectionTheme::EvangelionNerv,
+                    dark: true,
+                    picked: usize::MAX,
+                    action: true,
+                },
+                view,
+                (420., 500.),
+                Env::new(true, 1.25),
+            );
+            rt.frame(0.);
+            for id in ["scope-0", "alert-action"] {
+                rt.update(move |_, tx| tx.focus(id, true));
+                rt.frame(0.02);
+                let ev = KeyEvent {
+                    key: key.clone(),
+                    mods: Default::default(),
+                };
+                rt.key(ev.clone());
+                let _released = rt.key_up(ev);
+                rt.frame(0.02);
+            }
+            assert_eq!(rt.state.picked, 0);
+            assert!(!rt.state.action);
+        }
     }
     #[test]
     fn fallback_instruments_fit_every_direction() {

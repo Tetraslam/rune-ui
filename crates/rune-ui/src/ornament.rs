@@ -284,9 +284,7 @@ pub fn selected(row: El, p: Paint, radius: f32) -> El {
 /// `glide` id: when the selection moves, they fly from the old row to the new one instead of
 /// vanishing and reappearing. Directions that cut (and reduced motion) land at once.
 pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> El {
-    let shapes = selection_shapes(p, radius, |key| {
-        el().key(key).absolute(0., 0.).w_full().h_full().inert().a11y_hidden()
-    });
+    let shapes = selection_shapes(p, radius, |key| el().key(key).absolute(0., 0.).w_full().h_full().inert().a11y_hidden());
     // A standalone row does not know its position in a virtual list. Keep
     // its flight in place and paint the destination *before* all its peers.
     // For a shared parent, `SelectionTrack` owns the persistent frames.
@@ -615,8 +613,6 @@ mod tests {
     fn labels_follow_the_idiom() {
         let raw = Paint::themed(DirectionTheme::RawText, false, Density::Standard, 2.0);
         assert_eq!(label_copy(raw, "Today"), "## today");
-        let acid = Paint::themed(DirectionTheme::AcidGraphics, true, Density::Standard, 2.0);
-        assert_eq!(label_copy(acid, "Today"), "[ TODAY ]");
         let paper = Paint::themed(DirectionTheme::WarmPaper, false, Density::Standard, 2.0);
         assert_eq!(label_copy(paper, "Today"), "Today");
     }

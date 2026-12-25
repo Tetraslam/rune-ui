@@ -261,7 +261,7 @@ impl Library {
     fn run(&mut self, key: &str, tx: &mut Tx) {
         match key {
             "[" | "]" => {
-                let all = DirectionTheme::ALL;
+                let all = DirectionTheme::VANGUARD;
                 let i = all
                     .iter()
                     .position(|&v| v == self.prefs.theme)

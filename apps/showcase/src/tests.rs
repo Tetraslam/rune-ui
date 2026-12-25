@@ -21,7 +21,7 @@ fn runtime(theme: DirectionTheme, dark: bool, view: View) -> Runtime<App> {
 #[test]
 fn every_direction_draws_light_and_dark_and_carries_every_view() {
     // Mail in both appearances, then the other two views in one appearance each: every
-    // direction meets every view, and every appearance, without drawing all 258 frames.
+    // direction meets every view and both appearances.
     for theme in DirectionTheme::ALL {
         for (dark, view) in [(false, VIEWS[0]), (true, VIEWS[0]), (true, VIEWS[1]), (false, VIEWS[2])] {
             let mut rt = runtime(theme, dark, view);
@@ -71,7 +71,8 @@ fn the_palette_reaches_every_direction_and_stepping_wraps() {
         assert_eq!(s.theme, theme);
         assert_eq!(s.shell, theme.recommended_shell());
     }
-    let last = s.theme;
+    let last = DirectionTheme::RetroWin95;
+    s.set_theme(last);
     s.step_theme(1);
     assert_eq!(s.theme, DirectionTheme::ALL[0]);
     s.step_theme(-1);
@@ -249,7 +250,7 @@ mod geometry {
     #[test]
     fn a_narrow_window_squeezes_the_reader_before_the_list() {
         use rune_ui::split_pane::PRIMARY_MIN;
-        for theme in [DirectionTheme::WarmPaper, DirectionTheme::BentoGrid, DirectionTheme::RetroWin95] {
+        for theme in [DirectionTheme::WarmPaper, DirectionTheme::LiveDither, DirectionTheme::RetroWin95] {
             let mut rt = Runtime::new(App::default(), frame::view, (940.0, 560.0), Env::new(false, 2.0));
             rt.state.set_theme(theme);
             rt.frame(1.0 / 60.0);
@@ -557,7 +558,7 @@ mod interaction {
     #[test]
     fn tab_moves_a_visible_ring_through_the_window() {
         use rune::{Key, KeyEvent, Mods};
-        for theme in [DirectionTheme::BraunFunctionalism, DirectionTheme::RetroWin95, DirectionTheme::Neobrutalism, DirectionTheme::Fui] {
+        for theme in [DirectionTheme::BraunFunctionalism, DirectionTheme::RetroWin95, DirectionTheme::Neobrutalism, DirectionTheme::HardwareSpecimen] {
             let mut rt = settled(theme, View::Settings);
             let mut seen = Vec::new();
             for step in 0..6 {

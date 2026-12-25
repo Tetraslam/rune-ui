@@ -1,11 +1,11 @@
-//! Exhaustive theme tests across all 43 directions × 2 appearances (86 complete themes):
+//! Exhaustive theme tests across all 27 directions × 2 appearances (54 complete themes):
 //! WCAG contrast floors, light/dark polarity, status readability, density invariants, and kit wiring.
 
 use super::*;
 use crate::color::{self, Cvd, StatusPalette, delta_e, luminance, simulate, stevens, wcag};
 
 #[test]
-fn all_43_directions_have_unique_ids_and_round_trip() {
+fn all_27_directions_have_unique_ids_and_round_trip() {
     let mut ids = std::collections::BTreeSet::new();
     for theme in DirectionTheme::ALL {
         assert!(ids.insert(theme.id()), "duplicate theme id: {}", theme.id());
@@ -14,7 +14,34 @@ fn all_43_directions_have_unique_ids_and_round_trip() {
         assert!(!theme.summary().is_empty());
     }
     assert_eq!(ids.len(), THEME_COUNT);
-    assert_eq!(THEME_COUNT, 43);
+    assert_eq!(THEME_COUNT, 27);
+    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..13]);
+    for (i, t) in DirectionTheme::ALL.into_iter().enumerate() {
+        assert_eq!(t.index(), i);
+        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 13);
+    }
+    assert_eq!(DirectionTheme::from_id("native-material"), Some(DirectionTheme::RawText));
+}
+
+#[test]
+fn vanguard_chrome_keeps_its_material_in_both_appearances() {
+    use crate::surface::SurfaceLevel;
+    for dark in [false, true] {
+        let paint = |theme| Paint::themed(theme, dark, Density::Standard, 1.25);
+        let win = paint(DirectionTheme::RetroWin95);
+        let face = color::srgb(if dark { 0x343b44 } else { 0xc0c0c0 });
+        assert_eq!(win.spec.bg_window, face);
+        assert_eq!(win.spec.bg_well, Some(face));
+        for level in SurfaceLevel::ALL {
+            assert_eq!(level.fill(win), face);
+            assert!(level.drops(paint(DirectionTheme::UkiyoeWoodblock)).is_empty());
+        }
+        let nerv = paint(DirectionTheme::EvangelionNerv);
+        assert_eq!(nerv.danger(), nerv.spec.status.danger.signal);
+        assert_ne!(nerv.danger(), nerv.accent());
+        assert_ne!(nerv.muted(), nerv.accent());
+        assert!(SurfaceLevel::Panel.backdrop_blur(paint(DirectionTheme::FrutigerAero)).is_some());
+    }
 }
 
 #[test]
@@ -191,7 +218,7 @@ fn type_roles_keep_their_order_in_every_direction() {
 fn corners_follow_the_direction() {
     let square = Paint::themed(DirectionTheme::RetroWin95, false, Density::Standard, 2.0);
     assert_eq!(square.round(14.0), 0.0, "a square direction rounds nothing");
-    let soft = Paint::themed(DirectionTheme::BentoGrid, false, Density::Standard, 2.0);
+    let soft = Paint::themed(DirectionTheme::Lens, false, Density::Standard, 2.0);
     assert_eq!(soft.round(14.0), 14.0, "a soft direction keeps a modal's corner");
     let crisp = Paint::themed(DirectionTheme::HardwareSpecimen, false, Density::Standard, 2.0);
     assert!(crisp.round(14.0) <= crisp.spec.radii.xl + 2.0, "a crisp direction caps it near its own largest");
