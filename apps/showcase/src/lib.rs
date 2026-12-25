@@ -147,8 +147,8 @@ fn list_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 _ => at,
             };
             if let Some(&run) = visible.get(next) {
-                s.run = run;
-                tx.scroll_into_view_in("runs-scroll", format!("run-{}", data::RUNS[run].id));
+                s.select_run(run);
+                s.run_table.reveal(data::RUNS[run].id, tx);
             }
             true
         }
@@ -201,16 +201,16 @@ pub fn spec() -> AppSpec<App> {
             }),
             ("stop-run", |s| {
                 s.view = View::Runs;
-                s.run = 0;
+                s.select_run(0);
                 s.open_dialog(Dialog::StopRun(0));
             }),
             ("running", |s| {
                 s.view = View::Runs;
-                s.run = 0;
+                s.select_run(0);
             }),
             ("diverged", |s| {
                 s.view = View::Runs;
-                s.run = 2;
+                s.select_run(2);
             }),
             ("shortcuts", |s| s.open_dialog(Dialog::Shortcuts)),
             ("toast", |s| {

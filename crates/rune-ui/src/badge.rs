@@ -151,7 +151,11 @@ impl AttachmentChip {
             // Where the direction writes instead of drawing, a file is a line of the text: its
             // name in the link ink, then its size, with a receipt's leaders between where
             // the direction rules its figures off that way.
-            let mut line = row().key(self.key).h(24.0).gap(8.0).center_y().role("link").label(self.filename.clone());
+            let label = match &self.size_label {
+                Some(size) => format!("{} {size}", self.filename),
+                None => self.filename.clone(),
+            };
+            let mut line = row().key(self.key).h(24.0).gap(8.0).center_y().role("link").label(label);
             line = line.hover_group().child(text(self.filename).font(p.row_title()).color(p.spec.accent_ink).nowrap().group_color(p.text()));
             if p.spec.idiom.leaders {
                 line = line.w_full().child(crate::ornament::leader(p, p.spec.border_strong));

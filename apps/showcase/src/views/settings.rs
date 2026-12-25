@@ -17,6 +17,8 @@ pub fn view(s: &App, p: Paint, layer: &mut Vec<El>) -> El {
 const SEGMENT_W: f32 = 92.0;
 
 fn appearance(s: &App, p: Paint) -> El {
+    let mut segment = p;
+    segment.m.row_h_compact = segment.m.row_h_compact.max(24.0 + 2.0 * rune_ui::segmented::INSET);
     let appearance = match s.dark {
         Some(false) => 0,
         Some(true) => 1,
@@ -47,7 +49,7 @@ fn appearance(s: &App, p: Paint) -> El {
                         .fit()
                         .columns(SEGMENT_W)
                         .on_pick(|s: &mut App, i, tx| s.set_dark([Some(false), Some(true), None][i.min(2)], tx))
-                        .build(p),
+                        .build(segment),
                 )
                 .build(p),
         )
@@ -62,7 +64,7 @@ fn appearance(s: &App, p: Paint) -> El {
                             tx.instant();
                             s.density = Density::from_index(i);
                         })
-                        .build(p),
+                        .build(segment),
                 )
                 .build(p),
         )
@@ -74,11 +76,23 @@ fn appearance(s: &App, p: Paint) -> El {
                         .fit()
                         .columns(SEGMENT_W)
                         .on_pick(|s: &mut App, i, _| s.shell = ShellStyle::from_index(i))
-                        .build(p),
+                        .build(segment),
                 )
                 .build(p),
         )
         .build(p)
+}
+
+// Keep the direction's track and thumb at their natural size. Only the focusable
+// control gets the extra space; the surrounding row remains inert.
+fn switch_row(row: SettingsRow, p: Paint) -> El {
+    let mut row = row.build(p);
+    for control in &mut row.children {
+        if control.key_ref() == Some("switch") {
+            *control = std::mem::replace(control, rune::el()).min_w(24.0).min_h(24.0).center();
+        }
+    }
+    row
 }
 
 fn reading(s: &App, p: Paint, layer: &mut Vec<El>) -> El {
@@ -96,12 +110,11 @@ fn reading(s: &App, p: Paint, layer: &mut Vec<El>) -> El {
     .build(p, layer);
     SettingsSection::new("reading", "Reading")
         .row(
-            SettingsRow::new("snippets", "Show how each message begins")
+            switch_row(SettingsRow::new("snippets", "Show how each message begins")
                 .description("After the subject, when the list has the room.")
-                .switch(g.snippets, |s: &mut App, on| s.settings.snippets = on)
-                .build(p),
+                .switch(g.snippets, |s: &mut App, on| s.settings.snippets = on), p),
         )
-        .row(SettingsRow::new("group-by-day", "Group mail by day").switch(g.group_by_day, |s: &mut App, on| s.settings.group_by_day = on).build(p))
+        .row(switch_row(SettingsRow::new("group-by-day", "Group mail by day").switch(g.group_by_day, |s: &mut App, on| s.settings.group_by_day = on), p))
         .row(SettingsRow::new("mark-read-row", "Mark a thread read").control(mark_read).build(p))
         .build(p)
 }
@@ -110,21 +123,18 @@ fn notifications(s: &App, p: Paint) -> El {
     let g = &s.settings;
     SettingsSection::new("notifications", "Notifications")
         .row(
-            SettingsRow::new("notify-mail", "Mail from people")
+            switch_row(SettingsRow::new("notify-mail", "Mail from people")
                 .description("Notices never notify.")
-                .switch(g.notify_mail, |s: &mut App, on| s.settings.notify_mail = on)
-                .build(p),
+                .switch(g.notify_mail, |s: &mut App, on| s.settings.notify_mail = on), p),
         )
         .row(
-            SettingsRow::new("notify-runs", "A run finishes or fails")
-                .switch(g.notify_runs, |s: &mut App, on| s.settings.notify_runs = on)
-                .build(p),
+            switch_row(SettingsRow::new("notify-runs", "A run finishes or fails")
+                .switch(g.notify_runs, |s: &mut App, on| s.settings.notify_runs = on), p),
         )
         .row(
-            SettingsRow::new("quiet-hours", "Quiet hours")
+            switch_row(SettingsRow::new("quiet-hours", "Quiet hours")
                 .description("Nothing between 22:00 and 07:00.")
-                .switch(g.quiet_hours, |s: &mut App, on| s.settings.quiet_hours = on)
-                .build(p),
+                .switch(g.quiet_hours, |s: &mut App, on| s.settings.quiet_hours = on), p),
         )
         .build(p)
 }

@@ -75,10 +75,11 @@ impl<S: 'static> TextField<S> {
         let mut input = crate::surface::caret(text_input(&self.value, p.row_title()), p, p.row_title())
             .key(format!("{}-input", self.key))
             .single_line()
+            .caret_blink(false)
             .min_h(28.0)
             .align_y(rune::Align::Center)
             .label(self.label.clone().unwrap_or_else(|| self.placeholder.clone()))
-            .placeholder(self.placeholder, p.faint())
+            .placeholder(self.placeholder, rune_kit::legible_on_all(p.faint(), &[surface::control_fill(p, self.value.focused)], 4.6))
             .color(p.text())
             .grow(1.0)
             .min_w(0.0)
@@ -235,7 +236,8 @@ impl<S: 'static> Composer<S> {
             .label(self.placeholder.clone())
             .wrap()
             .rich_style(rich_style(p))
-            .placeholder(self.placeholder, p.faint())
+            .caret_blink(false)
+            .placeholder(self.placeholder, rune_kit::legible_on_all(p.faint(), &[p.spec.bg_card], 4.6))
             .color(p.text())
             .w_full()
             .min_h(self.min_height)
@@ -253,10 +255,9 @@ impl<S: 'static> Composer<S> {
                 }
             });
 
-        // The composer is the surface that takes something from you: it carries the direction's
-        // field print, alive where the direction's field is.
+        // Keep the field texture behind the editor without an idle opacity loop.
         let mut card = surface::apply(col().key(self.key.clone()).w_full(), p, SurfaceLevel::Card, p.m.radii.lg)
-            .children(crate::material::living(p.spec.material.field, p.hair, p.m.radii.lg, p.reduced_motion))
+            .children(crate::material::overlay(p.spec.material.field, p.hair, p.m.radii.lg))
             .child(editor);
 
         let strip = self.state.show_format.then(|| format_strip(p, &self.state, &input_key, Rc::clone(&self.access)));

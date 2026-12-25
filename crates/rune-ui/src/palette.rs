@@ -15,7 +15,6 @@ use rune::{
     Anim, El, PointerEvent, ScrollFade, ScrollSpec, Spring, TextStyle, Tx, WheelEvent, col, el, icon, rich,
     row, text,
 };
-use rune_kit::{FieldMetrics, TextInput};
 
 use crate::theme::Corners as _;
 use crate::motion;
@@ -233,8 +232,12 @@ impl<S: 'static> CommandPalette<S> {
             .child(rule(p, "palette-rule-top"))
             .child(scroll)
             .child(rule(p, "palette-rule-foot"))
-            .child(footer(p, hits.len(), in_step));
-        surface::apply(frame, p, SurfaceLevel::Overlay, FRAME_RADIUS)
+            // The key legends and count use the panel's quiet inks. Give them their
+            // native ground rather than tinting an already elevated overlay.
+            .child(footer(p, hits.len(), in_step).fill(p.spec.bg_panel));
+        let overlay = SurfaceLevel::Overlay.fill(p);
+        let ground = if crate::color::wcag(p.faint(), overlay) < 4.5 { p.spec.bg_panel } else { overlay };
+        surface::apply_fill(frame, p, SurfaceLevel::Overlay, FRAME_RADIUS, ground)
     }
 
     /// The search line: glyph on the icon column, any steps as chips, the query on the title
@@ -248,18 +251,19 @@ impl<S: 'static> CommandPalette<S> {
         let (access, items, run) = (Rc::clone(&self.access), Rc::clone(&self.items), Rc::clone(&self.run));
         let (edit, change, landing) = (Rc::clone(&self.access), Rc::clone(&self.access), Rc::clone(&self.landing));
         let clear_on_escape = self.clear_on_escape;
-        // The field pads its text by this much; pulling it back lands the text on the rail.
-        let field_pad = k.metrics.field.unwrap_or_else(|| FieldMetrics::kit(k)).padding_x;
-
-        let mut search = TextInput::new(self.state.query())
-            .plain()
+        // The editor itself owns the combobox semantics and focus. A second focusable
+        // wrapper would add a dead Tab stop between the query and the results.
+        let mut search = surface::caret(rune::text_input(self.state.query(), QUERY), p, QUERY)
+            .single_line()
+            .caret_blink(false)
             .autofocus()
-            .placeholder(placeholder)
-            .text_style(QUERY)
-            .width(None)
+            .min_h(32.0)
+            .align_y(rune::Align::Center)
+            .placeholder(placeholder, p.muted())
+            .color(p.text())
             .on_edit(move |s: &mut S| edit(s).query_mut())
-            .on_change(move |s: &mut S, _| change(s).query_changed())
-            .on_key(move |s: &mut S, ev, tx| match access(s).key_clearing(ev, &items, clear_on_escape) {
+            .on_input_change(move |s: &mut S, _| change(s).query_changed())
+            .on_input_key(move |s: &mut S, ev, tx| match access(s).key_clearing(ev, &items, clear_on_escape) {
                 PaletteKey::Pass => false,
                 PaletteKey::Moved { id, .. } => {
                     tx.local_only();
@@ -284,7 +288,6 @@ impl<S: 'static> CommandPalette<S> {
                     true
                 }
             })
-            .build(k)
             .key("palette-search")
             .role("combobox")
             .label("Search commands")
@@ -292,8 +295,7 @@ impl<S: 'static> CommandPalette<S> {
             .controls("palette-rows")
             .grow(1.0)
             .shrink()
-            .min_w(0.0)
-            .ml(-field_pad);
+            .min_w(0.0);
         if let Some(active_id) = active_row {
             search = search.active_descendant(active_id);
         }

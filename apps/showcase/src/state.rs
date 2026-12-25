@@ -198,6 +198,7 @@ pub struct App {
     pub composer: ComposerState,
 
     pub run: usize,
+    pub run_table: rune_kit::TableState,
     pub sample: Option<usize>,
     pub run_filter: RunFilter,
     pub report: SplitState,
@@ -238,6 +239,11 @@ impl Default for App {
             reply_open: false,
             composer: ComposerState::new(""),
             run: 1,
+            run_table: {
+                let mut table = rune_kit::TableState::new().key("runs-scroll");
+                table.select(data::RUNS[1].id);
+                table
+            },
             sample: None,
             run_filter: RunFilter::default(),
             report: SplitState::new(436.0, 380.0, 600.0),
@@ -469,6 +475,12 @@ impl App {
         self.compose = Compose::default();
         self.close_dialog(tx);
         self.toast(Toast::new("Sent"), tx);
+    }
+
+    pub fn select_run(&mut self, index: usize) {
+        self.run = index;
+        self.run_table.select(data::RUNS[index].id);
+        self.sample = None;
     }
 
     /// The runs the table shows, as indices into [`data::RUNS`].

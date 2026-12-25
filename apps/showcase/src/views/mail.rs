@@ -48,12 +48,29 @@ fn toolbar(s: &App, p: Paint) -> El {
                 if split == Split::Everything { item } else { item.count(count(split)) }
             })
             .collect();
-        TabBar::new("splits", items, s.split.key())
+        let mut strip = TabBar::new("splits", items, s.split.key())
             .on_pick(|s: &mut App, id: &str| {
                 s.split = Split::from_key(id);
                 s.list = rune_ui::ListState::new();
             })
-            .build(p)
+            .build(p);
+        // In a written strip the brackets are selection marks, not part of the
+        // tab name. Keep the label stable when the marks change hands.
+        if p.spec.idiom.tab == rune_ui::theme::TabStyle::Bracket {
+            for split in Split::ALL {
+                let key = format!("tab-{}", split.key());
+                let Some(tab) = strip.children.iter_mut().find(|t| t.key_ref() == Some(&key)) else { continue };
+                let Some(label) = tab.children.iter_mut().find(|t| t.key_ref() == Some("label")) else { continue };
+                let on = s.split == split;
+                let font = if on { p.strong() } else { p.row_title() };
+                let bracket = |mark| text(mark).font(font).color(if on { p.text() } else { rune::Color::TRANSPARENT }).a11y_hidden();
+                *label = row().center_y().child(bracket("["))
+                    .child(text(p.format_label(split.label())).key("label").font(font)
+                        .color(if on { p.text() } else { p.muted() }).group_color(p.text()).nowrap())
+                    .child(bracket("]"));
+            }
+        }
+        strip
     } else {
         // Outside the inbox there is nothing to split: the mailbox names itself.
         row()
@@ -64,7 +81,7 @@ fn toolbar(s: &App, p: Paint) -> El {
             .child(text(mailbox.title()).font(p.strong()).color(p.text()))
             .child(text(s.count_in(mailbox).to_string()).font(p.tabular(p.meta())).color(p.faint()))
     };
-    let search = SearchBar::new("search", &s.search, |s: &mut App| &mut s.search)
+    let mut search = SearchBar::new("search", &s.search, |s: &mut App| &mut s.search)
         .placeholder("Search mail")
         .width(168.0)
         .on_change(|s: &mut App, _| {
@@ -74,6 +91,18 @@ fn toolbar(s: &App, p: Paint) -> El {
             s.list.selected = 0;
         })
         .build(p);
+    // Leave the magnifier and the key hint at their optical sizes.
+    for target in &mut search.children {
+        match target.key_ref() {
+            Some("search-input") => {
+                *target = std::mem::replace(target, el()).min_h(24.).align_y(rune::Align::Center).caret_blink(false);
+            }
+            Some("search-clear") => {
+                *target = std::mem::replace(target, el()).size(24., 24.).label("Clear search").focusable(true);
+            }
+            _ => {}
+        }
+    }
     row()
         .key("mail-toolbar")
         .w_full()
@@ -93,7 +122,7 @@ fn list_pane(s: &App, p: Paint) -> El {
     let peek = s.reader.open;
 
     // A tab owns its collection. Within it, surviving rows close the gap after an archive.
-    let mut rows = ornament::SelectionTrack::new(col().key("mail-rows").w_full().pt(4.0).pb(10.0).instant_changes())
+    let mut rows = ornament::SelectionTrack::new(col().key("mail-rows").w_full().pt(4.0).pb(2.0 * list::row_height(p)).instant_changes())
         .projection(s.split.key(), p);
     if visible.is_empty() {
         rows = rows.push(nothing(s, p));

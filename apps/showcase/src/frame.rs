@@ -3,7 +3,7 @@
 
 use rune::{Cx, El, Tx, col, el, icon, row, text};
 use rune_ui::{
-    ButtonTone,
+    Button, ButtonTone,
     AppShell, CommandPalette, NavItem, Paint, ToastOverlay, icons, nav_group, ornament, surface,
 };
 
@@ -123,24 +123,14 @@ pub fn swatch(p: Paint, size: f32) -> El {
 }
 
 fn compose(p: Paint) -> El {
-    use rune_ui::theme::SurfaceStyle;
-    let shell = row().key("compose").w_full().h(32.0).px(10.0).gap(8.0).center_y();
-    // The window's one leading action. In 1995 it is a raised push button, never a sunk field.
-    let field = if p.spec.surface_style == SurfaceStyle::BevelClassic {
-        rune_ui::button::dress(shell, p, ButtonTone::Neutral, 0.0, true).press_offset(1.0, 1.0)
-    } else if p.spec.idiom.header == rune_ui::theme::HeaderStyle::Striped {
-        rune_ui::button::dress(shell, p, ButtonTone::Neutral, p.spec.button_radius.unwrap_or(6.0), true)
-    } else if p.spec.surface_style == SurfaceStyle::AquaGloss || p.theme == rune_ui::DirectionTheme::BraunFunctionalism {
-        // Among gels an action is a raised, lit button; only fields are recessed.
-        rune_ui::button::dress(shell, p, ButtonTone::Neutral, p.m.radii.md, true)
-    } else {
-        surface::control_field(shell, p, p.m.radii.md, false)
-    };
-    let field = rune_ui::interact::focus_ring(field.role("button").label("New message").focusable(true), p, 0.0)
+    let field = Button::new("New message")
+        .key("compose")
+        .tone(ButtonTone::Neutral)
+        .icon(&icons::PENCIL)
+        .shortcut("c")
         .on_press(|s: &mut App, tx: &mut Tx| s.start_compose(tx))
-        .child(icon(&icons::PENCIL, 15.0).color(p.text()).a11y_hidden())
-        .child(text("New message").font(p.row_title()).color(p.text()).grow(1.0).truncate())
-        .child(surface::mini_caps(p, "compose-key", &["C"], 17.0));
+        .build(p)
+        .w_full();
     row().key("compose-slot").w_full().pt(8.0).pb(14.0).child(field)
 }
 
