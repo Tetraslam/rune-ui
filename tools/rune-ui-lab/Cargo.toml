@@ -12,6 +12,7 @@ rune-ui-showcase = { path = "../../apps/showcase" }
 kaleidoscope = { path = "../../apps/kaleidoscope" }
 telemetry = { path = "../../apps/telemetry" }
 rune-ui-folio = { path = "../../apps/folio" }
+meridian = { path = "../../apps/meridian" }
 
 [lints]
 workspace = true

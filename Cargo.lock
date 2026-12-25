@@ -812,6 +812,7 @@ name = "rune-ui-lab"
 version = "0.1.0"
 dependencies = [
  "kaleidoscope",
+ "meridian",
  "rune",
  "rune-ui",
  "rune-ui-folio",

@@ -159,19 +159,9 @@ fn timeline(s: &Library, p: Paint, w: f32) -> El {
             .child(text(stamp(t)).font(p.tabular(p.strong())).color(p.text()))
             .child(text(chapter).font(p.meta()).color(p.muted()))
     })
+    .thumb_key("thumb")
     .build(p)
     .a11y_value(stamp(s.position()))
-    // The transport shares a rounded thumb with the volume control. The SDK
-    // playhead underneath still handles the detent pulse and every input path.
-    .child(
-        el().key("thumb")
-            .absolute((w * s.position() / len - 2.).clamp(0., w - 4.), 6.)
-            .size(4., 16.)
-            .radius(p.round(2.))
-            .fill(p.text())
-            .inert()
-            .a11y_hidden(),
-    )
 }
 fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
     let mut rows = ReorderList::new("up-next-list", 56.);
