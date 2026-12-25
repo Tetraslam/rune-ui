@@ -3,37 +3,38 @@ use rune::{
     FramePixels,
     tooling::headless::{HeadlessStepper, HeadlessStepperConfig, PassTimings, RgbaFrame},
 };
-use rune_ui_showcase::{App, app};
+pub mod shader;
 use std::{fs, path::Path};
 mod pixels;
-type Stepper = HeadlessStepper<App>;
-fn config(fps: usize) -> HeadlessStepperConfig {
+type Stepper<S> = HeadlessStepper<S>;
+fn config(a: Appearance, c: Case, fps: usize) -> HeadlessStepperConfig {
     HeadlessStepperConfig::default()
-        .scene("view")
-        .size(SIZE.0, SIZE.1)
-        .scale(SCALE)
-        .dark(App::default().is_dark())
+        .scene(c.scene())
+        .size(a.size.0, a.size.1)
+        .scale(a.scale)
+        .dark(a.dark)
         .fps(fps as f64)
         .settle_passes(0)
 }
-fn step(s: &mut Stepper, c: Case, tick: usize, fps: usize) -> Result<PassTimings> {
+fn step<S: Demo>(s: &mut Stepper<S>, c: Case, tick: usize, fps: usize) -> Result<PassTimings> {
     for a in c.actions(tick, fps) {
         dispatch(s.runtime_mut(), a).map_err(|e| format!("{} @{tick}: {e}", c.name))?
     }
     s.step_frame()
 }
-fn sequence(
+fn sequence<S: Demo>(
+    a: Appearance,
     cases: &[Case],
     fps: usize,
     timing: bool,
-    mut run: impl FnMut(&mut Stepper, Case) -> Result,
+    mut run: impl FnMut(&mut Stepper<S>, Case) -> Result,
 ) -> Result {
     let mut gpu = None;
     for &c in cases {
-        let cfg = config(fps).gpu_timestamps(timing);
+        let cfg = config(a, c, fps).gpu_timestamps(timing);
         let mut s = match gpu.take() {
-            Some(g) => app().headless_stepper_with_gpu(g, cfg)?,
-            None => app().headless_stepper(cfg)?,
+            Some(g) => S::app(S::spec()).headless_stepper_with_gpu(g, cfg)?,
+            None => S::app(S::spec()).headless_stepper(cfg)?,
         };
         gpu = Some(s.gpu().clone());
         run(&mut s, c)?;
@@ -51,56 +52,10 @@ fn save(path: &Path, width: usize, bytes: Vec<u8>) -> Result {
     let png = frame.to_png().ok_or("invalid PNG dimensions")?;
     fs::write(path, png).map_err(|e| format!("{}: {e}", path.display()))
 }
-pub fn filmstrip(cases: &[Case], path: &Path, n: usize, fps: usize) -> Result {
-    // One fixed camera per case. Decimate the sheet, never the stimulus.
-    let (w, h) = (640, 400);
-    let cols = n.min(4);
-    let rows = n.div_ceil(cols);
-    let len = cols * w * rows * h * cases.len() * 4;
-    if len > 256 * 1024 * 1024 {
-        return Err("sheet exceeds 256 MiB, reduce --frames".into());
-    }
-    let mut sheet = vec![0; len];
-    let mut scene = 0;
-    sequence(cases, fps, false, |s, c| {
-        let end = (c.end() * fps).div_ceil(120);
-        if n < 2 || n > end + 1 {
-            return Err(format!("{}: choose 2..={} frames", c.name, end + 1));
-        }
-        let mut i = 0;
-        for t in 0..=end {
-            step(s, c, t, fps)?;
-            if t != i * end / (n - 1) {
-                continue;
-            }
-            let frame = s.read_rgba_buffer()?;
-            let left = i % cols * w;
-            let top = (scene * rows + i / cols) * h;
-            for y in 0..h {
-                for x in 0..w {
-                    let dst = ((top + y) * cols * w + left + x) * 4;
-                    let src = (y * frame.height as usize / h * frame.width as usize
-                        + x * frame.width as usize / w)
-                        * 4;
-                    sheet[dst..dst + 4].copy_from_slice(&frame.bytes[src..src + 4]);
-                }
-            }
-            println!(
-                "{} tile={i} frame={t} t={:.4}s",
-                c.name,
-                t as f64 / fps as f64
-            );
-            i += 1;
-        }
-        scene += 1;
-        Ok(())
-    })?;
-    save(path, cols * w, sheet)
-}
-fn report(name: &str, mut times: Vec<f64>) {
+fn report(name: &str, mut times: Vec<f64>) -> Option<f64> {
     if times.is_empty() {
         println!("{name}: unavailable");
-        return;
+        return None;
     }
     times.sort_by(f64::total_cmp);
     let n = times.len();
@@ -115,16 +70,19 @@ fn report(name: &str, mut times: Vec<f64>) {
         misses(120.),
         misses(60.)
     );
+    Some(at(99))
 }
-pub fn perf(runs: usize) -> Result {
+pub fn perf<S: Demo>(cases: &[Case], o: &crate::Options) -> Result {
+    let (mut rebuilds, mut relayouts, mut instances) = (0, 0, 0);
     let mut cold = vec![];
     let mut gpu = vec![];
     let mut cpu = vec![];
     let mut stages: [Vec<f64>; 4] = Default::default();
-    let cases = CASES.repeat(runs);
-    sequence(&cases, 120, true, |s, c| {
+    let cases = cases.repeat(o.runs);
+    sequence::<S>(o.a, &cases, 120, true, |s, c| {
         for t in 0..=c.end() {
             let p = step(s, c, t, 120)?;
+            instances = instances.max(p.instance_count);
             if t == 0 {
                 cold.push(p.total_cpu_ms());
                 continue;
@@ -139,68 +97,167 @@ pub fn perf(runs: usize) -> Result {
                 stage.push(ms)
             }
         }
+        rebuilds += s.runtime().stats.rebuilds;
+        relayouts += s.runtime().stats.relayouts;
         Ok(())
     })?;
     report("first-frame CPU", cold);
-    report("CPU", cpu);
-    report("GPU", gpu);
+    let count = cpu.len();
+    let cpu = report("CPU", cpu).ok_or("no CPU samples")?;
+    let gpu = report("GPU", gpu);
     for (name, times) in ["update", "layout", "paint", "encode"]
         .into_iter()
         .zip(stages)
     {
-        report(name, times)
+        report(name, times);
+    }
+    let gpu_json = gpu.map_or("null".into(), |x| x.to_string());
+    println!(
+        r#"LAB_JSON {{"frames":{count},"cpu_p99_ms":{cpu},"gpu_p99_ms":{gpu_json},"rebuilds":{rebuilds},"relayouts":{relayouts},"instances_peak":{instances}}}"#
+    );
+    if let Some(limit) = o.budget
+        && (cpu > limit || gpu.is_none_or(|v| v > limit))
+    {
+        return Err(format!(
+            "p99 budget {limit}ms exceeded or unproven (CPU={cpu}, GPU={gpu_json})"
+        ));
     }
     Ok(())
 }
-pub fn loupe(
-    c: Case,
-    out: &Path,
-    key: Option<&str>,
-    zoom: usize,
-    appearance: Appearance,
-) -> Result {
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let state = appearance.state();
-    let cfg = config(120).dark(state.is_dark());
-    let mut s = app().init(move || state).headless_stepper(cfg)?;
-    println!(
-        "{} theme={} dark={}",
-        c.name,
-        s.runtime().state.theme.id(),
-        s.runtime().state.is_dark()
-    );
-    let at = match c.name {
-        "button" => 23,
-        "hover" => 28,
-        "tab" => 36,
-        "list" => 52,
-        _ => 54,
-    };
-    // An explicit selector can refer to an outgoing element (e.g. reply-key).
-    let mut captured = None;
-    for t in 0..=at {
+pub fn capture<S: Demo>(c: Case, o: &crate::Options, many: bool) -> Result {
+    let mut path = o.out.clone().ok_or("missing --out")?;
+    let key = o.key.as_deref().unwrap_or(c.roi);
+    if o.cmd == "filmstrip" {
+        if many {
+            path = path.with_file_name(format!(
+                "{}-{}.png",
+                path.file_stem()
+                    .ok_or("missing filename")?
+                    .to_string_lossy(),
+                c.name
+            ))
+        }
+        return strip::<S>(c, o, key, &path);
+    }
+    if many {
+        path = path.join(c.name)
+    }
+    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    let mut s = S::app(S::spec()).headless_stepper(config(o.a, c, 120))?;
+    let mut count = 0;
+    let mut errors = vec![];
+    for t in 0..=c.end() {
         step(&mut s, c, t, 120)?;
-        if t != at && !(c.name == "reply" && t == 17 && key.is_some()) {
+        if ![c.tape[0].0 + 1, c.tape[0].0 + 10, 54, c.end()].contains(&t) {
             continue;
         }
-        let k = key.unwrap_or(c.roi);
-        if let Some(rect) = pixels::resolve(s.runtime(), k)? {
-            captured = Some((t, rect, s.read_rgba_buffer()?))
-        }
-    }
-    let (tick, rect, frame) =
-        captured.ok_or_else(|| format!("missing selector {}", key.unwrap_or(c.roi)))?;
-    let mut regions = vec![(key.unwrap_or(c.roi), rect)];
-    if key.is_none() {
-        for k in ["tab-people", "compose", "reply-key", "reader-foot"] {
-            if k != c.roi
-                && let Some(rect) = pixels::resolve(s.runtime(), k)?
-            {
-                regions.push((k, rect))
+        if let Some(rect) = pixels::resolve(s.runtime(), key)? {
+            let dir = path.join(format!("tick-{t}"));
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let frame = s.read_rgba_buffer()?;
+            let result = pixels::inspect(&s, c, t, &frame, &[(key, rect)], &dir, o);
+            save(&dir.join("context.png"), frame.width as usize, frame.bytes)?;
+            count += 1;
+            if let Err(e) = result {
+                errors.push(format!("@{t} {key}: {e}"))
             }
         }
     }
-    pixels::inspect(&s, c, tick, &frame, &regions, out, zoom)?;
     s.finish()?;
-    save(&out.join("context.png"), frame.width as usize, frame.bytes)
+    if count == 0 {
+        return Err(format!("missing selector {key}"));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+fn strip<S: Demo>(c: Case, o: &crate::Options, key: &str, path: &Path) -> Result {
+    let fps = o.fps;
+    let end = (c.end() * fps).div_ceil(120);
+    let n = o.frames;
+    if n < 2 || n > end + 1 {
+        return Err(format!("choose 2..={} frames", end + 1));
+    }
+    // Measure every presented frame (including unsampled peaks), then replay on
+    // the same GPU, retaining only the last tile for the signed difference.
+    let cfg = config(o.a, c, fps);
+    let mut s = S::app(S::spec()).headless_stepper(cfg.clone())?;
+    let mut roi = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for t in 0..=end {
+        step(&mut s, c, t, fps)?;
+        if let Some([x, y, w, h]) = pixels::resolve(s.runtime(), key)? {
+            roi = [
+                roi[0].min(x),
+                roi[1].min(y),
+                roi[2].max(x + w),
+                roi[3].max(y + h),
+            ]
+        }
+    }
+    let [x, y, r, b] = roi;
+    if !x.is_finite() {
+        return Err(format!("missing selector {key}"));
+    }
+    let bounds = pixels::crop(
+        [x, y, r - x, b - y],
+        &s.read_rgba_buffer()?,
+        o.pad as f32,
+        o.a.scale,
+    )?;
+    let gpu = s.gpu().clone();
+    s.finish()?;
+    let [l, top, r, b] = bounds;
+    let (w, h) = (r - l, b - top);
+    let cols = n.min(4);
+    let width = w * cols;
+    let height = h * n.div_ceil(cols) * (1 + usize::from(o.diff));
+    if width * height > 128 * 1024 * 1024 {
+        return Err("sheet exceeds 512 MiB; reduce --frames or --crop".into());
+    }
+    let mut sheet = vec![0; 4 * width * height];
+    let mut prev = vec![0; 4 * w * h];
+    let mut i = 0;
+    let mut stamps = String::from("tile,tick,seconds,x,y,width,height\n");
+    let mut s = S::app(S::spec()).headless_stepper_with_gpu(gpu, cfg)?;
+    for t in 0..=end {
+        step(&mut s, c, t, fps)?;
+        if t != i * end / (n - 1) {
+            continue;
+        }
+        let frame = s.read_rgba_buffer()?;
+        let seconds = t as f64 / fps as f64;
+        stamps.push_str(&format!("{i},{t},{seconds:.6},{l},{top},{w},{h}\n"));
+        println!("{} tile={i} tick={t} t={seconds:.6}s", c.name);
+        for y in 0..h {
+            let src = ((top + y) * frame.width as usize + l) * 4;
+            let dst = ((i / cols * h + y) * width + i % cols * w) * 4;
+            let row = &frame.bytes[src..src + w * 4];
+            sheet[dst..dst + w * 4].copy_from_slice(row);
+            if o.diff {
+                let d = dst + 2 * width * height;
+                for (j, &v) in row.iter().enumerate() {
+                    let last = &mut prev[y * w * 4 + j];
+                    sheet[d + j] = if j % 4 == 3 {
+                        255
+                    } else if i == 0 {
+                        128
+                    } else {
+                        (128 + i16::from(v) - i16::from(*last)).clamp(0, 255) as u8
+                    };
+                    *last = v;
+                }
+            }
+        }
+        i += 1;
+    }
+    s.finish()?;
+    save(path, width, sheet)?;
+    fs::write(path.with_extension("csv"), stamps).map_err(|e| e.to_string())
 }

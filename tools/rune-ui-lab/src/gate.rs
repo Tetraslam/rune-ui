@@ -5,35 +5,25 @@ use rune::{
 };
 use std::collections::HashSet;
 
-pub fn check(cases: &[Case], appearance: Appearance) -> Result {
-    let mut failed = 0;
-    for &c in cases {
-        match cell(c, appearance) {
-            Ok(0) => println!("{} clean", c.name),
-            result => {
-                failed += 1;
-                match result {
-                    Ok(n) => eprintln!("{}: {n} findings", c.name),
-                    Err(e) => eprintln!("{}: {e}", c.name),
-                }
-                let theme = appearance
-                    .theme
-                    .map_or(String::new(), |t| format!(" --theme {}", t.id()));
-                let dark = if appearance.dark { " --dark" } else { "" };
-                eprintln!(
-                    "repro: cargo run -p rune-ui-lab -- gate {}{theme}{dark}",
-                    c.name
-                );
-            }
+pub fn check<S: Demo>(c: Case, a: Appearance) -> Result {
+    let mut problems = Vec::new();
+    if c.scene() == "view" && c.name != "settings" {
+        match cell(c, a) {
+            Ok(0) => (),
+            Ok(n) => problems.push(format!("{n} structural findings")),
+            Err(e) => problems.push(e),
         }
     }
-    if failed == 0 {
+    if let Err(e) = crate::motion_oracle::paired::<S>(c, a) {
+        problems.push(e)
+    }
+    if problems.is_empty() {
         Ok(())
     } else {
-        Err(format!("{failed}/{} cases failed", cases.len()))
+        Err(problems.join("; "))
     }
 }
-fn idle<S: 'static>(rt: &Runtime<S>) -> Option<String> {
+pub fn idle<S: 'static>(rt: &Runtime<S>) -> Option<String> {
     let a = rt.animating();
     let l = rt.live_pending();
     let w = rt.next_wake();
@@ -41,8 +31,8 @@ fn idle<S: 'static>(rt: &Runtime<S>) -> Option<String> {
     (a || l || w.is_some() || d.is_some())
         .then(|| format!("animating={a} live_pending={l} next_wake={w:?} deadline={d:?}"))
 }
-fn gutter([x, _, w, _]: [f32; 4], [cx, _, cw, _]: [f32; 4]) -> f32 {
-    ((cx - x) - (x + w - cx - cw)) * SCALE
+fn gutter(scale: f32, [x, _, w, _]: [f32; 4], [cx, _, cw, _]: [f32; 4]) -> f32 {
+    ((cx - x) - (x + w - cx - cw)) * scale
 }
 fn ink<S: 'static>(r: &mut Run<S>, key: &str) {
     let count =
@@ -60,7 +50,7 @@ fn ink<S: 'static>(r: &mut Run<S>, key: &str) {
         format!("expected one visible glyph run, saw {count}"),
     );
 }
-fn audit(r: &mut Run<rune_ui_showcase::App>, seen: &mut HashSet<String>) {
+fn audit(scale: f32, r: &mut Run<rune_ui_showcase::App>, seen: &mut HashSet<String>) {
     let elements = r.rt.elements();
     if let Some(thread) = r.rt.state.open_thread() {
         let expected = format!("thread-{}", thread.id);
@@ -97,7 +87,7 @@ fn audit(r: &mut Run<rune_ui_showcase::App>, seen: &mut HashSet<String>) {
             .find(|e| !e.exiting && e.key.as_deref() == Some(k))
     };
     if let (Some(p), Some(child)) = (get("reader-foot"), get("reply-slot")) {
-        let delta = gutter(p.target, child.target);
+        let delta = gutter(scale, p.target, child.target);
         if delta.abs() > 0.25 {
             r.assert_invariant(
                 &child.path,
@@ -158,12 +148,6 @@ impl Content {
 }
 fn cell(c: Case, appearance: Appearance) -> Result<usize> {
     let mut r = Run::new(appearance.runtime(), 120.);
-    println!(
-        "{} theme={} dark={} 1280x800 @2x 120Hz",
-        c.name,
-        r.rt.state.theme.id(),
-        r.rt.state.is_dark()
-    );
     r.watch_viewport(ViewportWitness::new("mail-scroll"))
         .watch_anchor_group(None, &[("toolbar", "mail-toolbar")])
         .declare_exclusive_ink(ExclusiveInkSpec::new("direction", ["direction-name"]).continuous());
@@ -216,7 +200,7 @@ fn cell(c: Case, appearance: Appearance) -> Result<usize> {
         if let Some(reason) = c.checkpoint(&r.rt, tick) {
             r.assert_invariant(c.roi, false, reason)
         }
-        audit(&mut r, &mut seen);
+        audit(appearance.scale, &mut r, &mut seen);
         ink(&mut r, "direction-name");
         if tick == c.end() + 120 {
             settled_commits = r.rt.stats.commits;
@@ -306,7 +290,7 @@ mod tests {
     }
     #[test]
     fn single_device_pixel() {
-        assert_eq!(gutter([0., 0., 40., 10.], [2., 0., 35.5, 10.]), -1.);
+        assert_eq!(gutter(2., [0., 0., 40., 10.], [2., 0., 35.5, 10.]), -1.);
     }
     #[test]
     fn stale_wake() {

@@ -802,9 +802,12 @@ dependencies = [
 name = "rune-ui-lab"
 version = "0.1.0"
 dependencies = [
+ "kaleidoscope",
  "rune",
  "rune-ui",
+ "rune-ui-folio",
  "rune-ui-showcase",
+ "telemetry",
 ]
 
 [[package]]

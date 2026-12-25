@@ -25,8 +25,8 @@ const EVENTS: &[Event] = &[
 ];
 // Always cover short, high-risk transitions before the random walk.
 const PREFIX: &[Event] = &[
-    Reply, Palette, Esc, Esc, Compose, Esc, Compose, Outside, DragOut, Blur, Pick, Filter, Esc,
-    Esc, Esc, Next, Prev, Next, Filter, Hover,
+    Reply, Palette, Esc, Esc, Wait, Compose, Esc, Compose, Outside, DragOut, Blur, Pick, Filter,
+    Esc, Esc, Esc, Next, Prev, Next, Filter, Hover,
 ];
 fn generate(mut seed: u64, n: usize) -> Vec<Event> {
     (0..n)
@@ -87,9 +87,9 @@ struct Fault {
     rule: &'static str,
     detail: String,
 }
-fn replay(trace: &[Event]) -> Vec<Fault> {
+fn replay(a: Appearance, trace: &[Event]) -> Vec<Fault> {
     let mut faults = Vec::new();
-    let mut rt = runtime();
+    let mut rt = a.runtime();
     rt.frame(0.);
     for (index, &e) in trace.iter().enumerate() {
         let before = Layers::read(&rt);
@@ -162,8 +162,15 @@ fn replay(trace: &[Event]) -> Vec<Fault> {
             Hover => dispatch(&mut rt, Action::Move("mail-toolbar")),
             Wait => Ok(()),
         };
-        for _ in 0..if e == Wait { 36 } else { 1 } {
+        for _ in 0..if e == Wait { 240 } else { 1 } {
             rt.frame(1. / 120.);
+        }
+        for (rule, detail) in audit(&rt, e == Wait) {
+            faults.push(Fault {
+                index,
+                rule,
+                detail,
+            })
         }
         let after = Layers::read(&rt);
         let s = &rt.state;
@@ -238,15 +245,22 @@ fn minimize<T: Copy>(mut trace: Vec<T>, fails: impl Fn(&[T]) -> bool) -> Vec<T> 
     }
     trace
 }
-fn diagnose(trace: &[Event]) -> Result {
-    let faults = replay(trace);
+fn diagnose(a: Appearance, trace: &[Event]) -> Result {
+    let faults = replay(a, trace);
     let mut rules = std::collections::HashSet::new();
     for f in &faults {
-        if !rules.insert(f.rule) {
+        let signature = |fault: &Fault| {
+            if fault.rule == "a11y" {
+                fault.detail.clone()
+            } else {
+                fault.rule.to_string()
+            }
+        };
+        if !rules.insert(signature(f)) {
             continue;
         }
         let small = minimize(trace[..=f.index].to_vec(), |t| {
-            replay(t).iter().any(|x| x.rule == f.rule)
+            replay(a, t).iter().any(|x| signature(x) == signature(f))
         });
         let tape = small
             .iter()
@@ -269,7 +283,7 @@ fn diagnose(trace: &[Event]) -> Result {
         ))
     }
 }
-pub fn trace(raw: &str) -> Result {
+fn trace(a: Appearance, raw: &str) -> Result {
     let events = raw
         .split(',')
         .map(|name| {
@@ -280,11 +294,78 @@ pub fn trace(raw: &str) -> Result {
                 .ok_or_else(|| format!("unknown event {name}"))
         })
         .collect::<Result<Vec<_>>>()?;
-    diagnose(&events)
+    diagnose(a, &events)
 }
-pub fn check(seed: u64, steps: usize) -> Result {
-    println!("seed={seed} steps={steps}");
-    diagnose(&generate(seed, steps))
+fn audit<S: 'static>(rt: &rune::Runtime<S>, wait: bool) -> Vec<(&'static str, String)> {
+    let mut faults = rt
+        .a11y_audit_with(&rune::A11yAuditOptions::all())
+        .into_iter()
+        .map(|x| ("a11y", format!("{:?} {:?} {}", x.key, x.rule, x.detail)))
+        .collect::<Vec<_>>();
+    if wait && let Some(e) = crate::gate::idle(rt) {
+        faults.push(("idle", e))
+    }
+    faults
+}
+pub fn check<S: Demo>(o: &crate::Options, cases: &[Case]) -> Result {
+    if cases[0].scene() == "view" && o.name.is_none() {
+        return match &o.trace {
+            Some(t) => trace(o.a, t),
+            None => diagnose(o.a, &generate(o.seed, o.steps)),
+        };
+    }
+    if o.trace.is_some() {
+        return Err("--trace is for showcase layer events".into());
+    }
+    println!("seed={} steps={}", o.seed, o.steps);
+    let mut seed = o.seed;
+    let mut faults = std::collections::BTreeSet::new();
+    for (i, c) in cases.iter().cycle().take(o.steps).enumerate() {
+        // A fresh scene gives the random walk reachable targets even after navigation.
+        let mut rt = o.a.mount::<S>(*c, false);
+        rt.frame(0.);
+        let mut interrupted = false;
+        for &(tick, action) in c.tape {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            if let Err(e) = dispatch(&mut rt, action) {
+                // A random Escape or Tab can legitimately remove the next
+                // target; the deterministic gate checks the full path.
+                if !interrupted {
+                    faults.insert(format!("{} step={i} @{tick}: {e}", c.name));
+                }
+                break;
+            }
+            for _ in 0..1 + (seed >> 32) % 20 {
+                rt.frame(1. / 120.);
+            }
+            for (_, e) in audit(&rt, false) {
+                faults.insert(format!("{}: {e}", c.name));
+            }
+            match seed % 7 {
+                0 => rt.cancel_pointer(),
+                1 => key(&mut rt, Key::Tab),
+                2 => rt.pointer_leave(),
+                3 => key(&mut rt, Key::Escape),
+                _ => continue,
+            }
+            interrupted = true;
+            rt.frame(1. / 120.);
+            for (_, e) in audit(&rt, false) {
+                faults.insert(format!("{}: {e}", c.name));
+            }
+        }
+        for _ in 0..240 {
+            rt.frame(1. / 120.);
+        }
+        for (rule, e) in audit(&rt, true) {
+            faults.insert(format!("{} {rule}: {e}", c.name));
+        }
+    }
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(faults.into_iter().collect::<Vec<_>>().join("\n"))
+    }
 }
 #[cfg(test)]
 mod tests {
