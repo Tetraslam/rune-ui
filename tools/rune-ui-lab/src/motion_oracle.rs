@@ -251,7 +251,7 @@ impl Travel {
             .then(|| format!("{path} {start:?} → {presented:?} target={target:?}"))
     }
 }
-pub fn paired<S: Demo>(c: Case, a: Appearance) -> Result {
+pub fn paired<S: Demo>(c: Case, a: Appearance, theme: rune_ui::DirectionTheme) -> Result {
     let mut normal = a.mount::<S>(c, false);
     let mut reduced = a.mount::<S>(c, true);
     normal.frame(0.);
@@ -263,12 +263,44 @@ pub fn paired<S: Demo>(c: Case, a: Appearance) -> Result {
     if !reduced.reduced_motion() || normal.reduced_motion() {
         return Err("motion preference overridden".into());
     }
+    let mut commits = [0; 2];
+    let mut wake_reported = [false; 2];
     for t in 0..=c.end() + 132 {
         for (reduced_mode, rt) in [(false, &mut normal), (true, &mut reduced)] {
+            let before = (rt.stats.rebuilds, rt.stats.relayouts);
+            let mut hover = None;
             for action in c.actions(t, 120) {
+                if let Action::HoverOnly(k, ..) = action {
+                    hover = Some(k);
+                }
                 dispatch(rt, action).map_err(|e| format!("@{t} reduced={reduced_mode} {e}"))?
             }
             rt.frame(if t == 0 { 0. } else { 1. / 120. });
+            if let Some(key) = hover {
+                let after = (rt.stats.rebuilds, rt.stats.relayouts);
+                if before != after {
+                    errors.insert(format!("[HOVER_REBUILD_LEAK] {key} @{t} reduced={reduced_mode}: (rebuilds, layouts) {before:?} -> {after:?}"));
+                }
+            }
+            if !reduced_mode && (t == 4 || t == c.end() + 120) {
+                errors.extend(crate::gate::inspect(rt, theme, t == 4));
+            }
+            if t >= c.end() + 120 {
+                let mode = usize::from(reduced_mode);
+                if t == c.end() + 120 {
+                    commits[mode] = rt.stats.commits;
+                } else if commits[mode] != rt.stats.commits {
+                    errors.insert(format!("[IDLE_WAKE_LEAK] reduced={reduced_mode}: commits after settlement (baseline={})",commits[mode]));
+                }
+                if !wake_reported[mode]
+                    && let Some(reason) = crate::gate::idle(rt)
+                {
+                    wake_reported[mode] = true;
+                    errors.insert(format!(
+                        "[IDLE_WAKE_LEAK] @{t} reduced={reduced_mode}: {reason}"
+                    ));
+                }
+            }
             if let Some(e) = S::verify(rt, c, t) {
                 errors.insert(format!("@{t} reduced={reduced_mode}: {e}"));
             }
@@ -329,11 +361,38 @@ pub fn paired<S: Demo>(c: Case, a: Appearance) -> Result {
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(errors.into_iter().collect::<Vec<_>>().join("; "))
+        Err(errors.into_iter().collect::<Vec<_>>().join("\n"))
     }
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pure_hover_detects_a_rebuilt_tree() {
+        use super::*;
+        #[derive(Default)]
+        struct Hover(bool);
+        impl Demo for Hover {
+            const CASES: &'static [Case] = &[Case {
+                name: "hover",
+                roi: "pad",
+                tape: &[(6, Action::HoverOnly("pad", 1., 1.))],
+            }];
+            fn spec() -> rune::AppSpec<Self> {
+                rune::AppSpec::new("Hover", (240., 100.), Self::default, |s, _| {
+                    el().key("pad")
+                        .fill(if s.0 {
+                            rune::Color::WHITE
+                        } else {
+                            rune::Color::BLACK
+                        })
+                        .on_hover_change(|s: &mut Hover, on, _| s.0 = on)
+                })
+            }
+        }
+        let error = paired::<Hover>(Hover::CASES[0], Appearance::default(), Default::default())
+            .unwrap_err();
+        assert!(error.contains("[HOVER_REBUILD_LEAK]"), "{error}");
+    }
     #[test]
     fn static_inset_is_not_travel() {
         let mut track = super::Travel::default();

@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+mod audit_clip;
+mod audit_layout;
+mod audit_text;
+mod audit_theme;
 mod fuzz;
 mod gate;
 mod gpu;
@@ -12,13 +16,13 @@ use std::{
 use tape::*;
 type Result<T = ()> = std::result::Result<T, String>;
 const HELP: &str = "rune-ui-lab gate|loupe|filmstrip|perf|bench|gallery|fuzz [CASE|--all]
-  --app showcase|kaleidoscope|telemetry|folio|all --theme ID|vanguard|all
-  --appearance light|dark|both --scale 1|1.25|1.5|2 --size WxH
+  --app showcase|kaleidoscope|telemetry|folio|meridian|all --theme ID|vanguard|all
+  --appearance light|dark|both --scale 1|1.25|1.5|2 --size WxH [--jobs N]
   loupe --out DIR [--strict] [--key SELECTOR] [--zoom 4|8] [--pad PX]
   filmstrip --out FILE.png [--crop SELECTOR] [--frames N] [--fps N] [--diff]
   perf [--runs N] [--json FILE] [--budget-p99-ms MS]
   bench [--scale 1.25|1.5] [--runs 3] [--budget 8.33] [--json FILE] (release only)
-  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio] [--contact-sheet]
+  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio|meridian] [--contact-sheet]
   fuzz [--seed N] [--steps N] [--trace Compose,Esc,Wait]
   shader-proof [--scale N]
 
@@ -27,27 +31,14 @@ appearance, 1280x800 at 2x. Loupe is strict by default. Use --key seven-seg for
 telemetry uptime. Filmstrip writes native pixels and a timestamp CSV; --diff
 adds signed RGB below the strip (neutral 128). Perf budgets both warm CPU and
 GPU p99, failing on missing timing. Fuzz --trace replays showcase layer events.";
-const APPS: [(&str, DirectionTheme, bool); 4] = [
+const APPS: [(&str, DirectionTheme, bool); 5] = [
     ("showcase", BraunFunctionalism, false),
     ("kaleidoscope", Lens, true),
     ("telemetry", EvangelionNerv, true),
     ("folio", EditorialGrandeur, false),
+    ("meridian", HardwareSpecimen, true),
 ];
-const VANGUARD: [DirectionTheme; 13] = [
-    BraunFunctionalism,
-    WarmPaper,
-    HardwareSpecimen,
-    EvangelionNerv,
-    TufteDataInk,
-    SwissTypographic,
-    RawText,
-    LiveDither,
-    Lens,
-    Painterly,
-    UkiyoeWoodblock,
-    FrutigerAero,
-    RetroWin95,
-];
+const VANGUARD: &[DirectionTheme] = DirectionTheme::VANGUARD;
 fn main() -> ExitCode {
     match cli() {
         Ok(()) => ExitCode::SUCCESS,
@@ -85,6 +76,7 @@ fn cli() -> Result {
             kaleidoscope::Library::CASES,
             telemetry::App::CASES,
             rune_ui_folio::Folio::CASES,
+            meridian::Meridian::CASES,
         ]) {
             println!(
                 "{app}: {}",
@@ -122,6 +114,8 @@ fn cli() -> Result {
         o.runs = 3;
         o.budget = Some(8.33);
     }
+    let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut jobs = if o.cmd == "gate" { cpus } else { cpus.min(4) };
     let mut explicit_scale = false;
 
     let mut theme = None;
@@ -166,6 +160,7 @@ fn cli() -> Result {
         };
         match flag.as_str() {
             "--app" => app = v,
+            "--jobs" => jobs = n(usize::MAX)?,
             "--theme" => theme = Some(v),
             "--appearance" => {
                 modes = Some(match v.as_str() {
@@ -285,11 +280,14 @@ fn cli() -> Result {
                 path.join(label)
             }
         }
+        let theme = DirectionTheme::from_id(t).ok_or(HELP)?;
         return match id {
-            "showcase" => run::<rune_ui_showcase::App>(&o),
-            "kaleidoscope" => run::<kaleidoscope::Library>(&o),
-            "telemetry" => run::<telemetry::App>(&o),
-            _ => run::<rune_ui_folio::Folio>(&o),
+            "showcase" => run::<rune_ui_showcase::App>(&o, theme),
+            "kaleidoscope" => run::<kaleidoscope::Library>(&o, theme),
+            "telemetry" => run::<telemetry::App>(&o, theme),
+            "folio" => run::<rune_ui_folio::Folio>(&o, theme),
+            "meridian" => run::<meridian::Meridian>(&o, theme),
+            _ => Err(HELP.into()),
         };
     }
     if bench {
@@ -303,22 +301,43 @@ fn cli() -> Result {
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut failures = 0;
     let mut reports = vec![];
-    for (i, (id, t, d, scale)) in cells.iter().enumerate() {
-        let mut child = Command::new(&executable);
-        child
-            .args(std::env::args_os().skip(1))
-            .env("RUNE_LAB_CELL", i.to_string())
-            .env("RUNE_THEME", t)
-            .env("RUNE_DARK", if *d { "1" } else { "0" })
-            .env("RUNE_VIEW", "inbox")
-            .env_remove("DISPLAY")
-            .env_remove("WAYLAND_DISPLAY")
-            .env_remove("WAYLAND_SOCKET");
-        let status = if json.is_some() {
-            let output = child
-                .stderr(std::process::Stdio::inherit())
-                .output()
-                .map_err(|e| e.to_string())?;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let outputs: Vec<_> = cells.iter().map(|_| std::sync::OnceLock::new()).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.min(cells.len()) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(.., t, d, _)) = cells.get(i) else {
+                        break;
+                    };
+                    let _output = outputs[i].get_or_init(|| {
+                        Command::new(&executable)
+                            .args(std::env::args_os().skip(1))
+                            .env("RUNE_LAB_CELL", i.to_string())
+                            .env("RUNE_THEME", t)
+                            .env("RUNE_DARK", if d { "1" } else { "0" })
+                            .env("RUNE_VIEW", "inbox")
+                            .env_remove("DISPLAY")
+                            .env_remove("WAYLAND_DISPLAY")
+                            .env_remove("WAYLAND_SOCKET")
+                            .output()
+                    });
+                }
+            });
+        }
+    });
+    for ((id, t, d, scale), slot) in cells.iter().zip(outputs) {
+        let output = match slot.into_inner().ok_or("missing cell")? {
+            Ok(output) => output,
+            Err(e) => {
+                failures += 1;
+                eprintln!("{id} {t} dark={d}: {e}");
+                continue;
+            }
+        };
+        if json.is_some() {
             for line in String::from_utf8_lossy(&output.stdout).lines() {
                 if let Some(data) = line.strip_prefix("LAB_JSON ") {
                     reports.push(format!(r#"{{"app":"{id}","theme":"{t}","dark":{d},"scale":{scale},"width":{},"height":{},"metrics":{data}}}"#,o.a.size.0,o.a.size.1))
@@ -326,10 +345,23 @@ fn cli() -> Result {
                     println!("{line}")
                 }
             }
-            output.status
         } else {
-            child.status().map_err(|e| e.to_string())?
-        };
+            print!("{}", String::from_utf8_lossy(&output.stdout));
+        }
+        for line in String::from_utf8_lossy(&output.stderr).lines() {
+            if o.cmd == "gate"
+                && let Some((scene, finding)) = line.split_once(": [")
+                && let Some((code, detail)) = finding.split_once("] ")
+            {
+                eprintln!(
+                    "[{code}] {id} {t} {} {scene} {detail}",
+                    if *d { "dark" } else { "light" }
+                );
+                continue;
+            }
+            eprintln!("{line}");
+        }
+        let status = output.status;
         if !status.success() {
             failures += 1;
             eprintln!("{id} {t} dark={d}: {status}")
@@ -349,7 +381,7 @@ fn cli() -> Result {
     }
     Ok(())
 }
-fn run<S: Demo>(o: &Options) -> Result {
+fn run<S: Demo>(o: &Options, theme: DirectionTheme) -> Result {
     let cases = S::CASES
         .iter()
         .copied()
@@ -371,19 +403,23 @@ fn run<S: Demo>(o: &Options) -> Result {
         return fuzz::check::<S>(o, &cases);
     }
     let mut errors = vec![];
-    if o.cmd == "gate"
-        && let Err(e) = motion_oracle::curves(o.a.scale)
-    {
-        errors.push(e)
+    if o.cmd == "gate" {
+        if let Err(e) = motion_oracle::curves(o.a.scale) {
+            errors.push(e);
+        }
+        audit_theme::check(theme, o.a, &mut errors);
+        if o.name.is_none() {
+            gate::scenes::<S>(o.a, theme, &mut errors);
+        }
     }
     for &c in &cases {
         let result = match o.cmd.as_str() {
-            "gate" => gate::check::<S>(c, o.a),
+            "gate" => gate::check::<S>(c, o.a, theme),
             "filmstrip" | "loupe" => gpu::capture::<S>(c, o, cases.len() > 1),
             _ => return Err(HELP.into()),
         };
         match result {
-            Err(e) => errors.push(format!("{}: {e}", c.name)),
+            Err(e) => errors.extend(e.lines().map(|line| format!("{}: {line}", c.name))),
             Ok(()) => println!("{} clean", c.name),
         }
     }
