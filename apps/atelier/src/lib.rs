@@ -122,6 +122,7 @@ pub struct Atelier {
     coords: LiveText,
     gesture: viewport::Gesture,
     pub hitstop: Hitstop,
+    hovered_node: Option<String>,
     resize: f32,
 }
 impl Default for Atelier {
@@ -167,6 +168,7 @@ impl Default for Atelier {
             coords: LiveText::new("X +0.00  Y +0.00  Z +0.00 mm"),
             gesture: Default::default(),
             hitstop: Default::default(),
+            hovered_node: None,
             resize: 236.,
         };
         s.refresh();
@@ -232,6 +234,11 @@ impl Atelier {
             tree.set_expanded(g, !self.tree.contains(g) || self.tree.is_expanded(g));
         }
         self.tree = tree;
+    }
+    fn outliner_menu(&mut self, id: &str, mut pt: rune::PointerPress) {
+        self.select(id);
+        pt.x = pt.x.clamp(6., (self.ws.sidebar.width - 182.).max(6.));
+        self.menu.open_for(id, pt);
     }
     fn activate(&mut self, t: Tool) {
         if t == self.tool {
@@ -412,7 +419,7 @@ fn view(s: &Atelier, cx: &mut Cx<Atelier>) -> El {
     let size = [w - sidebar, h];
     let mut root = row().size(w, h).fill(p.spec.bg_panel);
     if sidebar > 0. {
-        root = root.child(inspector::sidebar(s, p, h, &mut layers));
+        root = root.child(inspector::sidebar(s, p, h, cx, &mut layers));
     }
     let stage = viewport::build(s, p, size).children(hud::overlays(s, p, size, &mut layers));
     root = root.child(stage);
@@ -420,11 +427,18 @@ fn view(s: &Atelier, cx: &mut Cx<Atelier>) -> El {
     if s.ws.palette.is_open() {
         let mut items: Vec<_> = TOOLS
             .into_iter()
-            .map(|(_, id, label, key, glyph)| {
+            .map(|(tool, id, label, key, glyph)| {
                 PaletteItem::new(id, label, "Modelling")
                     .keys(&[key])
                     .icon(glyph)
-                    .subtitle("BRKT-04  /  Optical gimbal mount")
+                    .subtitle(match tool {
+                        Tool::Select => "Pick bodies or drag a selection box",
+                        Tool::Sketch => "Draw a constrained 2D profile",
+                        Tool::Fillet => "Round selected solid edges",
+                        Tool::Chamfer => "Bevel edges at a set angle",
+                        Tool::Array => "Repeat features around an axis",
+                        Tool::Measure => "Inspect dimensions and distances",
+                    })
             })
             .collect();
         items.extend(s.ws.appearance_items());
@@ -535,9 +549,7 @@ pub fn spec() -> AppSpec<Atelier> {
                     n.locked = n.kind == "clevis-rib";
                     n.visible = n.kind != "bolt-circle";
                 }
-                s.select("boss-collar");
-                s.menu
-                    .open_for("boss-collar", rune::PointerPress { x: 238., y: 248. });
+                s.outliner_menu("boss-collar", rune::PointerPress { x: 238., y: 248. });
             }),
             ("palette", |s| {
                 s.ws.palette.open();
@@ -549,4 +561,43 @@ pub fn spec() -> AppSpec<Atelier> {
 }
 pub fn app() -> rune::App<Atelier> {
     rune::App::new(spec()).prewarm_shaders(rune_ui::reactive_field::shaders())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hover_follows_the_row_across_its_trailing_controls() {
+        let mut rt = app().headless_runtime((1280., 800.), rune::Env::new(true, 2.));
+        rt.frame(0.);
+        for key in ["boss-collar", "lock-boss-collar", "vis-boss-collar"] {
+            let [x, y, w, h] = rt.presented(key).unwrap().0;
+            rt.pointer_move(x + w / 2., y + h / 2.);
+            rt.frame(0.02);
+            assert_eq!(
+                rt.state.hovered_node.as_deref(),
+                Some("boss-collar"),
+                "{key}"
+            );
+        }
+        rt.pointer_move(620., 400.);
+        rt.frame(0.02);
+        assert!(rt.state.hovered_node.is_none());
+    }
+
+    #[test]
+    fn edge_menu_stays_inside_the_narrowest_sidebar() {
+        for &theme in DirectionTheme::VANGUARD {
+            let mut s = Atelier::default();
+            s.ws.set_theme(theme);
+            s.ws.sidebar.width = 200.;
+            s.outliner_menu(BASE, rune::PointerPress { x: 199., y: 220. });
+            let mut rt = rune::Runtime::new(s, view, (1280., 800.), rune::Env::new(true, 2.));
+            rt.frame(0.);
+            rt.frame(1.);
+            let [x, _, w, _] = rt.presented("delete").unwrap().0;
+            assert!(x + w <= 200., "{theme:?} Delete ends at {}", x + w);
+        }
+    }
 }

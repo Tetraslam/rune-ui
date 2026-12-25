@@ -9,6 +9,7 @@ use rune_ui::{
 };
 
 fn tree(s: &Atelier, p: Paint) -> El {
+    let hovered = s.hovered_node.clone();
     let nodes = s.nodes.clone();
     TreeView::from_model(lens!(Atelier=>tree), String::as_str)
         .row(move |_, r| {
@@ -28,14 +29,15 @@ fn tree(s: &Atelier, p: Paint) -> El {
                 } else {
                     ("vis", "Show", &icons::EYE_OFF)
                 };
+                let exceptional = if lock { n.locked } else { !n.visible };
                 let color = if r.selected {
                     rune_ui::ornament::selected_inks(p).0
-                } else if lock && n.locked {
+                } else if exceptional {
                     viewport::accent(p)
-                } else if !lock && n.visible {
+                } else if hovered.as_deref() == Some(r.id) {
                     p.text()
                 } else {
-                    p.muted()
+                    p.muted().alpha(0.38)
                 };
                 el().key(format!("{key}-{id}"))
                     .size(24., 24.)
@@ -72,12 +74,23 @@ fn tree(s: &Atelier, p: Paint) -> El {
         .configure(|t| {
             t.on_menu(|s, id, pt, _| {
                 if !GROUPS.contains(&id) {
-                    s.select(id);
-                    s.menu.open_for(id, pt)
+                    s.outliner_menu(id, pt)
                 }
             })
         })
         .build(p, s)
+        .on_pointer_move_local(|s: &mut Atelier, _, tx| {
+            s.hovered_node = s
+                .nodes
+                .iter()
+                .find(|n| tx.is_hovered(&n.id))
+                .map(|n| n.id.clone());
+        })
+        .on_hover_change(|s: &mut Atelier, inside, _| {
+            if !inside {
+                s.hovered_node = None;
+            }
+        })
 }
 fn context(s: &Atelier, p: Paint, layers: &mut Vec<El>) {
     if !s.menu.is_open() {
@@ -97,12 +110,15 @@ fn context(s: &Atelier, p: Paint, layers: &mut Vec<El>) {
         if id.is_empty() {
             ContextEntry::Separator
         } else {
-            ContextEntry::item(
-                ContextItem::new(title)
-                    .key(id)
-                    .shortcut(k)
-                    .on_select_tx(move |s: &mut Atelier, _| s.action(id)),
-            )
+            let item = ContextItem::new(title)
+                .key(id)
+                .danger(id == "delete")
+                .on_select_tx(move |s: &mut Atelier, _| s.action(id));
+            ContextEntry::item(if k.is_empty() {
+                item
+            } else {
+                item.shortcut_keybind(rune_kit::Keybind::new(&[k]))
+            })
         }
     });
     s.menu.mount(
@@ -113,7 +129,7 @@ fn context(s: &Atelier, p: Paint, layers: &mut Vec<El>) {
         layers,
     );
 }
-pub fn sidebar(s: &Atelier, p: Paint, h: f32, layers: &mut Vec<El>) -> El {
+pub fn sidebar(s: &Atelier, p: Paint, h: f32, cx: &Cx<Atelier>, layers: &mut Vec<El>) -> El {
     context(s, p, layers);
     let w = s.ws.sidebar.width;
     let head = col()
@@ -175,31 +191,60 @@ pub fn sidebar(s: &Atelier, p: Paint, h: f32, layers: &mut Vec<El>) -> El {
         })
         .sum::<usize>();
     let count = n.instances as usize;
+    // Keep the constraint key distinct when the theme uses its accent for info.
+    let arc_ink = if p.theme == DirectionTheme::SwissTypographic {
+        p.accent()
+    } else {
+        viewport::accent(p)
+    };
+    let info = p.spec.status.info.signal;
+    let constraint_ink = if info == arc_ink || info == p.text() {
+        rune_ui::color::srgb(if p.dark() { 0x81b4de } else { 0x426999 })
+    } else {
+        info
+    };
+    let mut track = SegmentedTrack::new("geom-budget").height(6.);
+    let mut legend = row().center_y().gap(9.);
+    for (label, value, unit, color) in [
+        ("Faces", faces, "F", p.text()),
+        ("Fillet arcs", arcs, "R", arc_ink),
+        ("Constraints", constraints, "C", constraint_ink),
+        ("Array instances", count, "×", p.spec.status.success.signal),
+    ] {
+        track = track.segment(label, value as f32, color);
+        legend = legend.child(
+            row()
+                .center_y()
+                .gap(4.)
+                .child(el().size(5., 5.).radius(2.5).fill(color).a11y_hidden())
+                .child(
+                    text(format!("{value}{unit}"))
+                        .font(p.tabular(p.meta()))
+                        .color(p.muted()),
+                ),
+        );
+    }
     let budget = col()
         .gap(9.)
         .px(14.)
         .py(12.)
         .child(p.section_label("Geometry budget"))
-        .child(
-            SegmentedTrack::new("geom-budget")
-                .height(6.)
-                .segment("Faces", faces as f32, p.text())
-                .segment("Fillet arcs", arcs as f32, viewport::accent(p))
-                .segment("Constraints", constraints as f32, p.spec.status.info.signal)
-                .segment(
-                    "Array instances",
-                    (count * 4) as f32,
-                    p.spec.status.success.signal,
-                )
-                .build(p),
-        )
-        .child(
-            text(format!(
-                "{faces}F  ·  {arcs}R  ·  {constraints}C  ·  {count}×"
-            ))
-            .font(p.tabular(p.meta()))
-            .color(p.muted()),
-        );
+        .child(track.build(p))
+        .child(legend);
+    // Snap the scrollport, not the rows: never leave half a label above the rule.
+    let stride = match p.density {
+        rune_ui::Density::Compact => 25.,
+        rune_ui::Density::Standard => 31.,
+        rune_ui::Density::Roomy => 39.,
+    };
+    let frame = if p.spec.bg_well.is_some() {
+        2. * rune_ui::surface::WELL_INSET + 4.
+    } else {
+        0.
+    };
+    let trim = cx
+        .layout_with("outliner-slot", move |r| (r[3] - frame).max(0.) % stride)
+        .unwrap_or_default();
     let (glyph, label) = if p.dark() {
         (&rune_ui::icons::SUN, "Light mode")
     } else {
@@ -244,11 +289,19 @@ pub fn sidebar(s: &Atelier, p: Paint, h: f32, layers: &mut Vec<El>) -> El {
             col()
                 .px(8.)
                 .pt(12.)
+                .pb(8.)
                 .gap(8.)
                 .grow(1.)
                 .min_h(0.)
                 .child(p.section_label("Assembly"))
-                .child(col().grow(1.).min_h(0.).child(tree(s, p))),
+                .child(
+                    col()
+                        .key("outliner-slot")
+                        .grow(1.)
+                        .min_h(0.)
+                        .pb(trim)
+                        .child(tree(s, p)),
+                ),
         )
         .child(p.divider().key("budget-rule"))
         .child(budget)
@@ -272,7 +325,7 @@ pub fn sidebar(s: &Atelier, p: Paint, h: f32, layers: &mut Vec<El>) -> El {
 }
 pub fn parameter<const I: usize>(s: &Atelier, p: Paint, key: &str) -> El {
     let label = ["Fillet radius", "Bevel angle", "Extrude depth", "Instances"][I];
-    let field = ParamRow::new(key, label, &s.controls[I], |s: &mut Atelier| {
+    let mut field = ParamRow::new(key, label, &s.controls[I], |s: &mut Atelier| {
         &mut s.controls[I]
     })
     .on_commit(move |s, op, _| {
@@ -289,6 +342,18 @@ pub fn parameter<const I: usize>(s: &Atelier, p: Paint, key: &str) -> El {
         s.record(old, label);
     })
     .build(p);
+    // ParamRow exposes its native slider as a direct keyed child. Keep the
+    // hit box taller than 24pt through the command card's scale transition.
+    if key.starts_with("cmd-") {
+        let slider_key = format!("{key}-slider");
+        if let Some(slider) = field
+            .children
+            .iter_mut()
+            .find(|c| c.key_ref() == Some(&slider_key))
+        {
+            *slider = std::mem::replace(slider, el()).min_h(28.);
+        }
+    }
     if s.locked(BASE) || s.locked(["fillet", "fillet", "extrude", "polar-array"][I]) {
         field.opacity(0.5).inert()
     } else {
@@ -296,24 +361,27 @@ pub fn parameter<const I: usize>(s: &Atelier, p: Paint, key: &str) -> El {
     }
 }
 fn dag(s: &Atelier, p: Paint) -> El {
-    let selected = DAG
-        .iter()
-        .position(|id| s.tree.is_selected(id))
-        .unwrap_or(1);
+    let selected = match s.tool {
+        Tool::Fillet => 2,
+        Tool::Array => 3,
+        Tool::Sketch => 0,
+        _ => DAG
+            .iter()
+            .position(|id| s.tree.is_selected(id))
+            .unwrap_or(1),
+    };
     let mut wires = Shape::new();
     let mut nodes = row().key("feature-dag").size(244., 58.).center_y().gap(12.);
     for i in 0..3 {
-        let x = 51. + 64. * i as f32;
+        let x = 52. + 64. * i as f32;
         let ink = if i < selected {
             viewport::accent(p)
         } else {
-            p.spec.border_strong
+            p.muted()
         };
-        wires = wires.stroke([[x, 29.], [x + 12., 29.]], 1., ink).stroke(
-            [[x + 6., 26.], [x + 10., 29.], [x + 6., 32.]],
-            1.,
-            ink,
-        );
+        wires = wires
+            .stroke([[x + 2., 29.], [x + 10., 29.]], 1., ink)
+            .stroke([[x + 6., 26.], [x + 10., 29.], [x + 6., 32.]], 1., ink);
     }
     nodes = nodes.child(
         canvas(wires.view_box(244., 58.))
@@ -364,9 +432,14 @@ pub fn panel(s: &Atelier, p: Paint) -> El {
     } else {
         14
     };
+    let signal = if solved == 14 {
+        p.spec.status.success.signal
+    } else {
+        p.spec.status.warning.signal
+    };
     let panel = col()
         .key("inspector")
-        .w(272.)
+        .w(hud::PANEL_WIDTH)
         .padding(14.)
         .child(p.section_label("Feature graph"))
         .child(dag(s, p))
@@ -387,11 +460,21 @@ pub fn panel(s: &Atelier, p: Paint) -> El {
                 .gap(6.)
                 .center_y()
                 .child(
-                    ProgressRing::new("dof-ring", solved as f32 / 14.)
-                        .size(30.)
-                        .accent(viewport::accent(p))
-                        .label("Constraints solved")
-                        .build(p),
+                    el().size(30., 30.)
+                        .center()
+                        .child(
+                            ProgressRing::new("dof-ring", solved as f32 / 14.)
+                                .size(30.)
+                                .accent(signal)
+                                .label("Constraints solved")
+                                .build(p),
+                        )
+                        .children((solved == 14).then(|| {
+                            icon(&rune_ui::icons::CHECK, 16.)
+                                .absolute(7., 7.)
+                                .color(signal)
+                                .a11y_hidden()
+                        })),
                 )
                 .child(
                     text(format!(

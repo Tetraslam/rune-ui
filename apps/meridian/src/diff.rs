@@ -111,7 +111,7 @@ fn code(p: Paint, src: &str, peer: Option<&str>, tint: Color, bg: Color, split: 
                         .any(|t| t == name)
             })
         {
-            span = span.bg(highlight, 0.);
+            span = span.bg(highlight, 2.5);
         }
         if color != p.text() || span.bg.is_some() {
             let ground = if span.bg.is_some() { highlight } else { bg };
@@ -152,7 +152,7 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
     };
     let number = |n| {
         row()
-            .w(if split { 33. } else { 40. })
+            .w(if split { 29. } else { 40. })
             .h(LINE_HEIGHT)
             .center_y()
             .justify_end()
@@ -170,7 +170,10 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
                 .color(ink(mix_srgb(p.muted(), p.text(), 0.32), bg)),
             )
     };
-    let mut r = row().grow(1.).min_w(0.).min_h(LINE_HEIGHT).pr(10.);
+    let mut r = row()
+        .min_w(0.)
+        .min_h(LINE_HEIGHT)
+        .pr(if split { 5. } else { 10. });
     if mark != " " {
         r = r.fill(bg);
     }
@@ -180,19 +183,28 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
     r.child(number(if split { l.old.max(l.new) } else { l.new }))
         .child(
             row()
-                .w(if split { 22. } else { 30. })
+                .w(if split { 18. } else { 30. })
                 .h(LINE_HEIGHT)
                 .center()
                 .child(text(mark).font(p.mono()).color(ink(tint, bg))),
         )
+        .child(el().w(p.hair).mr(6.).fill(p.muted().alpha(0.26)))
         .child(code(p, l.src, l.peer, tint, bg, split))
 }
 fn pair(p: Paint, left: Line<'_>, right: Line<'_>) -> El {
+    // Stretch the pane, not its wash, when the opposite line wraps.
+    let pane = |l| {
+        col()
+            .w(0.)
+            .grow(1.)
+            .min_w(0.)
+            .child(line(p, l, true).w_full())
+    };
     row()
         .w_full()
-        .child(line(p, left, true))
+        .child(pane(left))
         .child(el().w(p.hair).fill(p.spec.border))
-        .child(line(p, right, true))
+        .child(pane(right))
 }
 fn post(s: &mut Meridian, h: usize, tx: &mut Tx) {
     let t = &mut s.files[s.file].threads[h];
@@ -214,14 +226,37 @@ fn thread(s: &Meridian, p: Paint, h: usize, n: usize) -> El {
     let mut body = col()
         .key(format!("thread-{h}"))
         .w_full()
-        .px(24.)
+        .px(16.)
         .py(10.)
+        .radius(p.round(p.m.radii.md))
+        .border(p.hair, p.spec.border)
+        .child(
+            el().pin(Some(0.), Some(8.), None, Some(8.))
+                .w(2.)
+                .radius(1.)
+                .fill(if t.resolved { p.muted() } else { p.accent() })
+                .a11y_hidden(),
+        )
         .gap(6.)
         .fill(p.spec.bg_card);
     let mut head = row()
         .w_full()
-        .gap(12.)
+        .gap(8.)
         .center_y()
+        .child(
+            row()
+                .size(22., 22.)
+                .center()
+                .radius(11.)
+                .fill(p.spec.bg_control)
+                .border(p.hair, p.spec.border)
+                .child(
+                    text(if seeded { "M" } else { "Y" })
+                        .font(p.meta())
+                        .color(p.text())
+                        .a11y_hidden(),
+                ),
+        )
         .child(
             text(if seeded { "mira" } else { "You" })
                 .font(p.strong())
@@ -280,32 +315,39 @@ fn thread(s: &Meridian, p: Paint, h: usize, n: usize) -> El {
     }
     if let Some(draft) = &t.draft {
         let file = s.file;
-        let input = text_input(draft, p.row_title())
-            .key(format!("reply-{h}"))
-            .label("Reply to review")
-            .h(28.)
-            .placeholder("Write a reply…", p.muted())
-            .single_line()
-            .color(p.text())
-            .grow(1.)
-            .min_w(0.)
-            .on_edit(move |s: &mut Meridian| {
-                s.files[file].threads[h]
-                    .draft
-                    .as_mut()
-                    .unwrap_or_else(|| unreachable!())
-            })
-            .on_input_key(move |s: &mut Meridian, e, tx| match e.key {
-                Key::Enter => {
-                    post(s, h, tx);
-                    true
-                }
-                Key::Escape => {
-                    s.files[file].threads[h].draft = None;
-                    true
-                }
-                _ => false,
-            });
+        let empty = draft.text.trim().is_empty();
+        let input = text_input(
+            draft,
+            TextStyle {
+                line_height: 24.,
+                ..p.row_title()
+            },
+        )
+        .key(format!("reply-{h}"))
+        .label("Reply to review")
+        .h(24.)
+        .placeholder("Write a reply…", p.muted())
+        .single_line()
+        .color(p.text())
+        .grow(1.)
+        .min_w(0.)
+        .on_edit(move |s: &mut Meridian| {
+            s.files[file].threads[h]
+                .draft
+                .as_mut()
+                .unwrap_or_else(|| unreachable!())
+        })
+        .on_input_key(move |s: &mut Meridian, e, tx| match e.key {
+            Key::Enter => {
+                post(s, h, tx);
+                true
+            }
+            Key::Escape => {
+                s.files[file].threads[h].draft = None;
+                true
+            }
+            _ => false,
+        });
         body = body.child(
             row()
                 .w_full()
@@ -325,13 +367,19 @@ fn thread(s: &Meridian, p: Paint, h: usize, n: usize) -> El {
                 .child(
                     Button::new("Post reply")
                         .key(format!("post-{h}"))
-                        .disabled(draft.text.trim().is_empty())
+                        .tone(if empty {
+                            ButtonTone::Ghost
+                        } else {
+                            ButtonTone::Primary
+                        })
                         .on_press_tx(move |s: &mut Meridian, tx| post(s, h, tx))
-                        .build(p),
+                        .build(p)
+                        .disabled(empty)
+                        .layer_opacity(if empty { 0.72 } else { 1. }),
                 ),
         );
     }
-    col().w_full().child(rule(p)).child(body).child(rule(p))
+    col().w_full().px(16.).py(8.).child(body)
 }
 pub(super) fn view(s: &Meridian, p: Paint, cx: &Cx<Meridian>) -> El {
     let file = &s.files[s.file];
@@ -391,8 +439,8 @@ pub(super) fn view(s: &Meridian, p: Paint, cx: &Cx<Meridian>) -> El {
             let active = s.hunk == h;
             let bg = mix_srgb(
                 p.spec.bg_panel,
-                p.accent(),
-                if active { 0.09 } else { 0.035 },
+                p.spec.bg_control,
+                if active { 1. } else { 0.55 },
             );
             list = list.child(
                 row()
@@ -401,10 +449,11 @@ pub(super) fn view(s: &Meridian, p: Paint, cx: &Cx<Meridian>) -> El {
                     .center_y()
                     .key(format!("hunk-{h}"))
                     .fill(bg)
+                    .border_sides([0., 0., p.hair, 0.], p.spec.border)
                     .child(
                         el().h_full()
                             .w(3.)
-                            .fill(p.accent().alpha(if active { 1. } else { 0. })),
+                            .fill(p.muted().alpha(if active { 0.8 } else { 0. })),
                     )
                     .child(
                         text(format!("@@ -{first_old},{before} +{first_new},{after} @@"))
@@ -520,7 +569,7 @@ pub(super) fn view(s: &Meridian, p: Paint, cx: &Cx<Meridian>) -> El {
                         .font(p.strong())
                         .color(p.text()),
                 )
-                .child(stats(p, file.plus, file.minus, None))
+                .child(stats(p, file.plus, file.minus, false))
                 .child(space())
                 .child(meta(
                     p,

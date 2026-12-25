@@ -355,9 +355,6 @@ impl Draft {
                         self.stroke(wall[17..].to_vec(), 0.8, p.muted());
                     }
                     self.stroke(closed(opening), 1.35, p.text());
-                    if self.cam.proj == Projection::Iso {
-                        self.dash(&closed(base), p.muted().alpha(0.42));
-                    }
                 }
             }
             _ => (),
@@ -556,7 +553,7 @@ impl Draft {
             );
         }
         let [x, y] = handle;
-        self.stroke([handle, [x + 27., y + 32.], [x + 92., y + 32.]], 1., ink);
+        self.stroke([handle, [x + 27., y + 32.], [x + 73., y + 32.]], 1., ink);
         self.tag([x + 30., y + 13.], format!("R {:.1}", a.r), ink);
         if m || s.tool.command() || s.tool == Tool::Array {
             let [x, y] = self.point([0., -48., h]);

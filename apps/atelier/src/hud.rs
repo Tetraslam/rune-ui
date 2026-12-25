@@ -23,7 +23,9 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
             .active(active)
             .on_press(move |s: &mut Atelier| s.activate(t))
             .build(p)
-            .size(36., 36.)
+            .size(38., 38.)
+            .pr(3.)
+            .pb(3.)
             .child(
                 text(k)
                     .font(rune::TextStyle {
@@ -36,7 +38,7 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
                     } else {
                         p.muted()
                     })
-                    .absolute(27., 23.)
+                    .pin(None, None, Some(4.), Some(3.))
                     .inert()
                     .a11y_hidden(),
             );
@@ -56,6 +58,7 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
             ),
         );
     }
+    let view_height = p.m.row_h_compact;
     let views = Segmented::new(
         "projection",
         &["ISO", "TOP", "FRONT", "RIGHT"],
@@ -103,7 +106,7 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
     let mut out = vec![
         bay(rail, p).absolute(14., h / 2. - 120.),
         bay(row().padding(4.).child(views), p).absolute(14., 14.),
-        sheet.absolute(w - 180., 16.).w(166.),
+        bay(row().padding(4.).child(sheet.w(166.).h(view_height)), p).absolute(w - 188., 14.),
         if p.theme == DirectionTheme::RetroWin95 {
             surface::bevel(coords.fill(p.spec.bg_panel), p, false)
         } else {
@@ -111,13 +114,14 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
         }
         .absolute(14., h - 48.),
     ];
+    let right = w - 14. - PANEL_WIDTH;
     if s.inspector_open {
-        out.push(inspector::panel(s, p).absolute(w - 286., 80.));
+        out.push(inspector::panel(s, p).absolute(right, 80.));
     }
     if s.tool.command() {
         out.push(
             card(s, p)
-                .absolute(w - 282., h - 207.)
+                .absolute(right, h - 217.)
                 .transition(motion::modal_panel(p)),
         );
     } else if let Some(first) = s.selected().next() {
@@ -178,7 +182,9 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
     }
     out
 }
-fn card(s: &Atelier, p: Paint) -> El {
+pub const PANEL_WIDTH: f32 = 272.;
+fn card(s: &Atelier, mut p: Paint) -> El {
+    p.m.row_h_compact = p.m.row_h_compact.max(32.);
     let fillet = s.tool == Tool::Fillet;
     let title = row()
         .center_y()
@@ -225,6 +231,7 @@ fn card(s: &Atelier, p: Paint) -> El {
                 .tone(ButtonTone::Ghost)
                 .on_press(|s: &mut Atelier| s.finish(false))
                 .build(p)
+                .min_h(28.)
                 .grow(1.),
         )
         .child(
@@ -235,13 +242,15 @@ fn card(s: &Atelier, p: Paint) -> El {
                 .tone(ButtonTone::Primary)
                 .on_press(|s: &mut Atelier| s.finish(true))
                 .build(p)
+                .min_h(28.)
                 .grow(1.),
         );
     bay(
         col()
             .key("command-card")
-            .w(268.)
-            .padding(12.)
+            .w(PANEL_WIDTH)
+            .px(14.)
+            .py(12.)
             .gap(8.)
             .child(title)
             .child(cont)

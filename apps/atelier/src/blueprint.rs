@@ -23,7 +23,7 @@ pub fn mount(s: &Atelier, p: Paint, layers: &mut Vec<El>) {
     let i = s.blueprint_sheet;
     let q = s.params();
     let line = p.spec.border_strong;
-    let mut rules = Shape::new()
+    let rules = Shape::new()
         .stroke(
             [[8., 8.], [952., 8.], [952., 572.], [8., 572.], [8., 8.]],
             1.25,
@@ -33,10 +33,9 @@ pub fn mount(s: &Atelier, p: Paint, layers: &mut Vec<El>) {
         .stroke([[330., 488.], [330., 572.]], 1., line)
         .stroke([[330., 516.], [952., 516.]], 1., line)
         .stroke([[330., 544.], [952., 544.]], 1., line)
-        .stroke([[784., 488.], [784., 572.]], 1., line);
-    for x in [482., 628.] {
-        rules = rules.stroke([[x, 516.], [x, 544.]], 1., line)
-    }
+        .stroke([[784., 488.], [784., 572.]], 1., line)
+        .stroke([[482., 516.], [482., 572.]], 1., line)
+        .stroke([[628., 516.], [628., 544.]], 1., line);
     let title = el()
         .key("blueprint-title-block")
         .size(960., 580.)
@@ -125,6 +124,7 @@ fn assembly(s: &Atelier, p: Paint) -> El {
     }
     sheet
         .child(note(p, 340., 17., format!("{:.0}× Ø6.0", q.instances)))
+        .child(note(p, 812., 17., "96.0 × 96.0 mm"))
         .child(note(p, 348., 277., format!("{:.1} mm", q.extrude)))
         .child(note(p, 842., 277., format!("{:.1}°", q.bevel)))
 }
