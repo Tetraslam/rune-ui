@@ -178,6 +178,11 @@ pub struct ContextMenu {
     state: rune_kit::MenuState,
 }
 impl ContextMenu {
+    /// Let global shortcuts defer to menu navigation while open.
+    pub fn is_open(&self) -> bool {
+        self.state.is_open()
+    }
+
     pub fn open(&mut self, point: PointerPress) {
         self.point = Some(point);
         self.state.close();
@@ -199,6 +204,28 @@ impl ContextMenu {
         let trigger = trigger
             .focusable(true)
             .on_secondary_press(move |s: &mut S, point, _: &mut Tx| access(s).open(point));
+        self.menu(p, key, trigger, items, access).build(p.k, layer)
+    }
+    /// Mount one point menu for many virtualized triggers. Each cell calls
+    /// `open` itself so selection and anchoring change in the same event.
+    pub fn mount<S: 'static>(
+        &self,
+        p: Paint,
+        key: &str,
+        items: Vec<ContextItem>,
+        access: fn(&mut S) -> &mut Self,
+        layer: &mut Vec<El>,
+    ) {
+        self.menu(p, key, rune::el(), items, access).build_overlay(p.k, layer);
+    }
+    fn menu<S: 'static>(
+        &self,
+        p: Paint,
+        key: &str,
+        trigger: El,
+        items: Vec<ContextItem>,
+        access: fn(&mut S) -> &mut Self,
+    ) -> rune_kit::Menu {
         let mut menu = rune_kit::context_menu(key, trigger, self.point)
             .open_state(&self.state, move |s: &mut S| &mut access(s).state)
             .surface_fill(p.spec.bg_card)
@@ -207,7 +234,7 @@ impl ContextMenu {
         for item in items {
             menu = menu.item(item);
         }
-        menu.build(p.k, layer)
+        menu
     }
 }
 #[cfg(test)]
