@@ -15,7 +15,7 @@ pub fn inspect<S: 'static>(
     crate::audit_layout::check(&nodes, &mut out);
     crate::audit_text::check(&nodes, theme, &mut out);
     if rest {
-        crate::audit_clip::check(&nodes, &mut out);
+        crate::audit_clip::check(rt, &nodes, &mut out);
     }
     out
 }

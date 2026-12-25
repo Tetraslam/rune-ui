@@ -98,9 +98,6 @@ fn check_instances(peak: u32) -> Result {
     Ok(())
 }
 
-pub fn perf<S: Demo>(cases: &[Case], o: &crate::Options) -> Result {
-    perf_with_cold_budget::<S>(cases, o, (o.cmd == "bench").then_some(25.))
-}
 pub fn perf_with_cold_budget<S: Demo>(
     cases: &[Case],
     o: &crate::Options,
@@ -207,7 +204,7 @@ pub fn perf_with_cold_budget<S: Demo>(
             && (times.len() != count || values.is_none_or(|v| v[2] >= limit))
         {
             failed = true;
-            eprintln!("{name} p99 >= {limit}ms or timing incomplete");
+            eprintln!("[WARM_P99_BUDGET] {name} p99 >= {limit}ms or timing incomplete");
         }
     }
     println!("LAB_JSON {{{}}}", fields.join(","));
@@ -244,7 +241,10 @@ pub fn capture<S: Demo>(c: Case, o: &crate::Options, many: bool) -> Result {
     let mut errors = vec![];
     for t in 0..=c.end() {
         step(&mut s, c, t, 120)?;
-        if ![c.tape[0].0 + 1, c.tape[0].0 + 10, 54, c.end()].contains(&t) {
+        // Enter can immediately unmount the palette; sample it before dispatch.
+        if !(t == 4 && matches!(c.tape[0].1, Action::Enter))
+            && ![c.tape[0].0 + 1, c.tape[0].0 + 10, 54, c.end()].contains(&t)
+        {
             continue;
         }
         if let Some(rect) = pixels::resolve(s.runtime(), key)? {

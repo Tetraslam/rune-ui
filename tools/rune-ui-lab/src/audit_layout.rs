@@ -9,6 +9,18 @@ pub fn visible(e: &ElementInfo) -> bool {
 pub fn ancestors(nodes: &[ElementInfo], i: usize) -> impl Iterator<Item = usize> + '_ {
     std::iter::successors(nodes[i].parent, |&j| nodes[j].parent)
 }
+// Unwrapped fixtures have no layer boundary. Never treat arbitrary siblings as layers.
+fn layer(path: &str) -> Option<&str> {
+    path.strip_prefix("kit-root/")?.split('/').next()
+}
+fn tab_indicator(nodes: &[ElementInfo], control: usize, rule: usize) -> bool {
+    let tab = &nodes[control];
+    let line = &nodes[rule];
+    tab.role == "tab"
+        && line.key.as_deref() == Some("tab-underlay")
+        && tab.parent == line.parent
+        && tab.parent.is_some_and(|p| nodes[p].role == "tablist")
+}
 fn collision([x, y, w, h]: [f32; 4], [rx, ry, rw, rh]: [f32; 4]) -> Option<f32> {
     let overlap = (x + w).min(rx + rw) - x.max(rx);
     let gap = (ry - y - h).max(y - ry - rh);
@@ -60,6 +72,8 @@ pub fn check(nodes: &[ElementInfo], out: &mut Vec<String>) {
         {
             for &(j, r) in &rules {
                 if let Some(gap) = collision(e.visible, r.visible)
+                    && layer(&e.path) == layer(&r.path)
+                    && !tab_indicator(nodes, i, j)
                     && !ancestors(nodes, i).any(|a| a == j)
                     && !ancestors(nodes, j).any(|a| a == i)
                 {
@@ -75,6 +89,39 @@ pub fn check(nodes: &[ElementInfo], out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_ignore_own_tab_indicator_and_other_layers() {
+        let mut rt = rune::Runtime::new(
+            (),
+            |_, _| {
+                rune::col().key("kit-root").child(
+                    rune::col()
+                        .key("window")
+                        .role("tablist")
+                        .child(rune::el().role("tab").size(100., 24.))
+                        .child(rune::el().key("tab-underlay").size(100., 1.)),
+                )
+            },
+            (200., 200.),
+            rune::Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        let mut nodes = rt.elements();
+        let mut out = vec![];
+        check(&nodes, &mut out);
+        assert!(out.is_empty(), "{out:?}");
+        let i = nodes
+            .iter()
+            .position(|n| n.key.as_deref() == Some("tab-underlay"))
+            .unwrap();
+        nodes[i].key = Some("rule".into());
+        nodes[i].path = "kit-root/dialog-layer/rule".into();
+        check(&nodes, &mut out);
+        assert!(out.is_empty(), "{out:?}");
+        nodes[i].path = "kit-root/window/rule".into();
+        check(&nodes, &mut out);
+        assert_eq!(out.len(), 1);
+    }
     #[test]
     fn slit_and_rule() {
         let mut rt = rune::Runtime::new(

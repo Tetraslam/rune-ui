@@ -44,6 +44,12 @@ fn inspect(s: &str, allow_float: bool, status: bool, mut report: impl FnMut(&str
         report("MARKDOWN_STATUS_LEAK");
     }
 }
+fn diverged_run(path: &str, value: &str) -> bool {
+    value == "NaN"
+        && path.starts_with("kit-root/window/panel/body/runs-split/")
+        && (path.ends_with("/runs-scroll/viewport/content/rows/tues-resume/rmse/#0")
+            || path.ends_with("/report-scroll/figures/f-state/#0/#0"))
+}
 pub fn check(nodes: &[ElementInfo], theme: DirectionTheme, out: &mut Vec<String>) {
     for e in nodes.iter().filter(|e| crate::audit_layout::active(e)) {
         let key = e.key.as_deref().unwrap_or_default();
@@ -66,9 +72,12 @@ pub fn check(nodes: &[ElementInfo], theme: DirectionTheme, out: &mut Vec<String>
             // The telemetry hero is unkeyed in the current demo.
             let hero = theme == DirectionTheme::RawText
                 && matches!(s.as_str(), "# Nominal" | "# Degraded" | "# Halted");
-            inspect(s, key.starts_with("raw-float-"), status || hero, |code| {
-                out.push(format!("[{code}] {}: {s:?}", e.path))
-            });
+            inspect(
+                s,
+                key.starts_with("raw-float-") || diverged_run(&e.path, s),
+                status || hero,
+                |code| out.push(format!("[{code}] {}: {s:?}", e.path)),
+            );
         }
     }
 }
@@ -104,6 +113,15 @@ mod tests {
         ] {
             assert!(out.iter().any(|s| s.contains(id)), "{out:?}");
         }
+    }
+    #[test]
+    fn only_the_divergence_marker_is_intentional() {
+        let path = "kit-root/window/panel/body/runs-split/split-detail/report/report-scroll/figures/f-state/#0/#0";
+        assert!(diverged_run(path, "NaN"));
+        for s in ["Inf", "-0.0", "1.2345", "NaN Inf"] {
+            assert!(!diverged_run(path, s));
+        }
+        assert!(!diverged_run(&path.replace("f-state", "f-loss"), "NaN"));
     }
     #[test]
     fn readouts() {

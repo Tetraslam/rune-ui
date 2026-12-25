@@ -8,6 +8,9 @@ pub(super) fn resolve<S: Demo>(rt: &rune::Runtime<S>, k: &str) -> Result<Option<
         if e.exiting
             || !(e.path == k
                 || e.key.as_deref() == Some(k)
+                || k == "palette-panel"
+                    && e.key.as_deref() == Some("palette")
+                    && e.role == "dialog"
                 || k == "seven-seg"
                     && e.label.as_deref().or(e.text.as_deref()).is_some_and(|v| {
                         v.len() == 8
@@ -582,9 +585,8 @@ fn fade(top: Option<f64>, bottom: Option<f64>) -> Result {
 
 /// One resting frame and six shared probes per distinct scene. The app host
 /// must set RUNE_THEME before mount, just as for the gallery cells.
-#[allow(dead_code)] // Called by the audit-gpu command at integration.
 pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: DirectionTheme) -> Result {
-    let app = S::spec().title;
+    let app = S::ID;
     let mode = if a.dark { "dark" } else { "light" };
     let mut seen = std::collections::HashSet::new();
     let scenes: Vec<_> = cases

@@ -36,6 +36,7 @@ impl Appearance {
     }
 }
 pub trait Demo: Sized + 'static {
+    const ID: &'static str = "fixture";
     const CASES: &'static [Case];
     fn spec() -> rune::AppSpec<Self>;
     fn app(spec: rune::AppSpec<Self>) -> rune::App<Self> {
@@ -50,6 +51,7 @@ pub trait Demo: Sized + 'static {
     }
 }
 impl Demo for App {
+    const ID: &'static str = "showcase";
     const CASES: &'static [Case] = &CASES;
     fn spec() -> rune::AppSpec<Self> {
         rune_ui_showcase::spec()
@@ -78,6 +80,7 @@ impl Demo for App {
     }
 }
 impl Demo for kaleidoscope::Library {
+    const ID: &'static str = "kaleidoscope";
     const CASES: &'static [Case] = MEDIA;
     fn spec() -> rune::AppSpec<Self> {
         kaleidoscope::spec()
@@ -108,6 +111,7 @@ impl Demo for kaleidoscope::Library {
     }
 }
 impl Demo for telemetry::App {
+    const ID: &'static str = "telemetry";
     const CASES: &'static [Case] = OPS;
     fn spec() -> rune::AppSpec<Self> {
         telemetry::spec()
@@ -135,6 +139,7 @@ impl Demo for telemetry::App {
     }
 }
 impl Demo for rune_ui_folio::Folio {
+    const ID: &'static str = "folio";
     const CASES: &'static [Case] = DESK;
     fn spec() -> rune::AppSpec<Self> {
         rune_ui_folio::spec()
@@ -177,7 +182,143 @@ impl Demo for rune_ui_folio::Folio {
         }
     }
 }
+const ATELIER: &[Case] = &[
+    Case {
+        name: "viewport-marquee-snap",
+        roi: "viewport-canvas",
+        tape: &[
+            (6, Move("viewport-canvas")),
+            (12, HoverOnly("viewport-canvas", 32., -15.)),
+            (18, Down("gizmo-fillet")),
+            (20, DragBy(2., 0., false)),
+            // 17pt past the deadband: 4.5 + 17 * 0.08 = 5.86, captured by the 6mm detent.
+            (26, DragBy(18., 0., true)),
+        ],
+    },
+    Case {
+        name: "fillet-scrub-undo",
+        roi: "command-card",
+        tape: &[
+            (6, Down("cmd-radius-value")),
+            (14, DragBy(24., 0., true)),
+            (30, Tap("undo")),
+            (46, Tap("redo")),
+            (62, Escape),
+        ],
+    },
+    Case {
+        name: "blueprint-quicklook",
+        roi: "blueprint-look-panel",
+        tape: &[
+            (6, Char(" ")),
+            (38, Right),
+            (70, Right),
+            (102, Left),
+            (134, Escape),
+        ],
+    },
+    Case {
+        name: "outliner-toggle-context",
+        roi: "outliner",
+        tape: &[
+            (6, Escape),
+            (38, Tap("vis-base-flange")),
+            (54, Tap("lock-boss-collar")),
+        ],
+    },
+    Case {
+        name: "palette-command",
+        roi: "palette-panel",
+        tape: &[(6, Enter)],
+    },
+];
+impl Demo for atelier::Atelier {
+    const ID: &'static str = "atelier";
+    const CASES: &'static [Case] = ATELIER;
+    fn spec() -> rune::AppSpec<Self> {
+        atelier::spec()
+    }
+    fn app(spec: rune::AppSpec<Self>) -> rune::App<Self> {
+        rune::App::new(spec).prewarm_shaders(rune_ui::reactive_field::shaders())
+    }
+    fn state(&self) -> String {
+        format!(
+            "{:?} {} {} {} {} {} {}",
+            self.tool,
+            self.params().fillet,
+            self.history.len(),
+            self.blueprint_open,
+            self.blueprint_sheet,
+            self.visible("base-flange"),
+            self.locked("boss-collar")
+        )
+    }
+    fn verify(r: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        let s = &r.state;
+        let radius = s.params().fillet;
+        match (c.name, t) {
+            ("viewport-marquee-snap", 12) => {
+                let Some(([_, _, w, h], ..)) = r.presented("viewport-canvas") else {
+                    return Some("missing viewport canvas");
+                };
+                let [x, y] = s.cursor_screen.get();
+                ((x - (w / 2. + 32.)).abs() > 0.5 || (y - (h / 2. - 15.)).abs() > 0.5)
+                    .then_some("pure hover did not move the live crosshair")
+            }
+            ("viewport-marquee-snap", 26) if (s.hitstop.pulse > 0.) == r.reduced_motion() => {
+                Some("snap pulse did not respect motion preference")
+            }
+            ("viewport-marquee-snap", 22) if radius != 4.5 || !s.history.is_empty() => {
+                Some("gizmo moved inside deadband")
+            }
+            ("viewport-marquee-snap", 36) if radius != 6. || s.history.len() != 1 => {
+                Some("expected one 6mm snap edit")
+            }
+            ("fillet-scrub-undo", 20 | 52) if radius != 7.5 => {
+                Some("scrub/redo did not reach 7.5mm")
+            }
+            ("fillet-scrub-undo", 36) if radius != 4.5 => Some("undo did not restore radius"),
+            ("fillet-scrub-undo", 106)
+                if radius != 4.5 || r.presented("command-card").is_some() =>
+            {
+                Some("fillet preview not cancelled")
+            }
+            ("blueprint-quicklook", 30 | 62 | 94 | 126) => {
+                let sheet = match t {
+                    30 => 0,
+                    94 => 2,
+                    _ => 1,
+                };
+                (!s.blueprint_open
+                    || s.blueprint_sheet != sheet
+                    || r.presented(&format!("blueprint-sheet-{sheet}")).is_none())
+                .then_some("wrong blueprint sheet")
+            }
+            ("blueprint-quicklook", 178)
+                if s.blueprint_open || r.presented_focus_key() != Some("open-blueprint") =>
+            {
+                Some("blueprint did not return focus")
+            }
+            ("outliner-toggle-context", 4 | 32) if s.menu.is_open() != (t == 4) => {
+                Some("wrong context menu state")
+            }
+            ("outliner-toggle-context", 44 | 60) if s.visible("base-flange") => {
+                Some("flange not hidden")
+            }
+            ("outliner-toggle-context", 60) if !s.locked("boss-collar") => {
+                Some("collar not locked")
+            }
+            ("palette-command", 36)
+                if s.tool != atelier::Tool::Fillet || r.presented("command-card").is_none() =>
+            {
+                Some("Fillet Edges did not open command card")
+            }
+            _ => None,
+        }
+    }
+}
 impl Demo for meridian::Meridian {
+    const ID: &'static str = "meridian";
     const CASES: &'static [Case] = &[
         Case {
             name: "unified-hunk-nav",
@@ -275,6 +416,8 @@ pub enum Action {
     Left,
     Right,
     Drag(&'static str, f32, f32, bool),
+    // Relative to the last pointer sample, independent of a moving handle or pressed bevel.
+    DragBy(f32, f32, bool),
 }
 use Action::*;
 #[derive(Clone, Copy)]
@@ -499,6 +642,10 @@ const DESK: &[Case] = &[
 impl Case {
     pub fn scene(self) -> &'static str {
         match self.name {
+            "viewport-marquee-snap" | "blueprint-quicklook" => "viewport",
+            "fillet-scrub-undo" => "fillet-active",
+            "outliner-toggle-context" => "outliner-context",
+            "palette-command" => "palette",
             "optical-hover" => "optical",
             "merge-hold-guard" => "merge-guard",
             "inline-comment-reply" => "split",
@@ -590,8 +737,12 @@ pub fn dispatch<S: Demo>(rt: &mut Runtime<S>, a: Action) -> Result {
             rt.pointer_move(x, y);
             rt.wheel(x, y, d)
         }
-        Drag(k, dx, dy, release) => {
-            let (x, y) = center(rt, k)?;
+        Drag(_, dx, dy, release) | DragBy(dx, dy, release) => {
+            let (x, y) = if let Drag(k, ..) = a {
+                center(rt, k)?
+            } else {
+                rt.pointer().ok_or("relative drag without a pointer")?
+            };
             rt.pointer_move(x + dx, y + dy);
             if release {
                 rt.pointer_up(x + dx, y + dy)
@@ -632,6 +783,7 @@ mod tests {
     use super::*;
     #[test]
     fn tapes_reach_their_targets() {
+        exercise::<atelier::Atelier>();
         exercise::<meridian::Meridian>();
         exercise::<App>();
         exercise::<kaleidoscope::Library>();
