@@ -33,12 +33,12 @@ impl Prose {
     pub fn build(self, p: Paint) -> El {
         let font = p.reading();
         let para = |key: String, copy: String| text(copy).key(key).font(font).color(p.text()).wrap().w_full().selectable(self.selectable);
-        let mut body = col().key(self.key).w_full().gap((font.line_height * 0.55).round());
+        let mut body = col().key(self.key.clone()).w_full().gap((font.line_height * 0.55).round());
         let mut paragraphs = self.copy.split("\n\n").map(str::trim).filter(|para| !para.is_empty());
         let style = if self.lead { p.spec.idiom.lead } else { Lead::Plain };
         if let (Some(first), true) = (paragraphs.clone().next(), style != Lead::Plain) {
             paragraphs.next();
-            body = body.child(opening(p, style, first, para));
+            body = body.child(opening(p, style, &self.key, first, para));
         }
         for (i, copy) in paragraphs.enumerate() {
             body = body.child(para(format!("p-{}", i + 1), copy.to_owned()));
@@ -52,7 +52,7 @@ const INITIAL_LINES: f32 = 2.0;
 
 /// An illuminated initial occupies a three-line square beside the opening
 /// paragraph. A plain raised initial hangs from the first baseline only.
-fn opening(p: Paint, style: Lead, first: &str, para: impl Fn(String, String) -> El) -> El {
+fn opening(p: Paint, style: Lead, key: &str, first: &str, para: impl Fn(String, String) -> El) -> El {
     let mut chars = first.chars();
     let Some(initial) = chars.next().filter(|c| c.is_alphanumeric()) else {
         return para("p-0".to_owned(), first.to_owned());
@@ -68,6 +68,7 @@ fn opening(p: Paint, style: Lead, first: &str, para: impl Fn(String, String) -> 
         let mut cell = row()
             .key("initial-cell")
             .size(side, side)
+            .offset(0., 3.)
             .min_w(side)
             .center()
             .a11y_hidden()
@@ -82,8 +83,22 @@ fn opening(p: Paint, style: Lead, first: &str, para: impl Fn(String, String) -> 
                 });
             });
         }
-        return row().key("opening").w_full().gap(10.).label(first.to_owned()).child(cell)
-            .child(para("p-0".to_owned(), rest).grow(1.).shrink().min_w(0.).a11y_hidden());
+        // Shape at the actual column measure. The fourth line's byte offset is
+        // a cluster boundary even when the paragraph has no space delimiters.
+        let gap = 4.;
+        let width = rune::memo::layout_with(&format!("{key}/opening"), |r| r[2].floor());
+        if width.is_some_and(|w| w < side + gap + p.reading().size * 3.) {
+            return col().key("opening").w_full().child(para("p-0".to_owned(), first.to_owned()));
+        }
+        let split = width.and_then(|w| {
+            let measure = (w - side - gap).max(1.);
+            rune::text::measure_lines(&rest, p.reading(), Some(measure)).get(3).map(|(range, _)| range.start)
+        }).unwrap_or(rest.len());
+        let (beside, below) = rest.split_at(split);
+        let lines = row().key("illuminated-lines").w_full().gap(gap).child(cell)
+            .child(para("p-0".to_owned(), beside.trim_end().to_owned()).grow(1.).shrink().min_w(0.).a11y_hidden());
+        return col().key("opening").w_full().label(first.to_owned()).child(lines)
+            .children((!below.is_empty()).then(|| para("continuation".to_owned(), below.to_owned()).a11y_hidden()));
     }
     let size = (INITIAL_LINES * p.reading().line_height * 0.9).round();
     let face = rune::TextStyle::new(size, s.type_voice.display_weight).family(s.type_voice.display_family).lh(size);
@@ -279,6 +294,24 @@ mod tests {
         for theme in DirectionTheme::ALL {
             let p = Paint::themed(theme, false, Density::Standard, 2.0);
             let _ = Headline::new("h", "A title of several words to set").kicker("3 messages").measure(420.0).build(p);
+        }
+    }
+
+    #[test]
+    fn illuminated_initial_releases_the_fourth_line() {
+        for width in [280., 480.] {
+            let p = Paint::themed(DirectionTheme::IlluminatedManuscript, false, Density::Standard, 2.);
+            let mut rt = rune::Runtime::new(p, |p, _| {
+                Prose::new("essay", "The river widened below the bridge. ".repeat(12)).lead(true).build(*p)
+            }, (width, 900.), rune::Env::new(false, 2.));
+            rt.frame(0.);
+            rt.frame(0.02);
+            let cap = rt.presented("initial-cell").unwrap().0;
+            let lines = rt.presented("p-0").unwrap().0;
+            let tail = rt.presented("continuation").unwrap().0;
+            assert_eq!(lines[0] - cap[0] - cap[2], 4.);
+            assert_eq!(tail[0], cap[0]);
+            assert_eq!(tail[1] - lines[1], 3. * p.reading().line_height);
         }
     }
 

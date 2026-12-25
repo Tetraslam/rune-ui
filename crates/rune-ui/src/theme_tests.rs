@@ -40,6 +40,17 @@ fn vanguard_chrome_keeps_its_material_in_both_appearances() {
             assert!(level.drops(paint(DirectionTheme::UkiyoeWoodblock)).is_empty());
         }
         let nerv = paint(DirectionTheme::EvangelionNerv);
+        if dark {
+            assert_eq!(nerv.spec.select_fill, color::srgb(0x1f0e03));
+        }
+        for theme in [DirectionTheme::BraunFunctionalism, DirectionTheme::SwissTypographic] {
+            let spec = paint(theme).spec;
+            let info = spec.status.info.signal;
+            for neighbor in [spec.ink, spec.accent, spec.status.success.signal] {
+                assert!(delta_e(info, neighbor) > 0.10, "{theme:?}: indistinct budget segments");
+            }
+            assert!(wcag(info, spec.bg_panel) >= 3.);
+        }
         assert_eq!(nerv.danger(), nerv.spec.status.danger.signal);
         assert_ne!(nerv.danger(), nerv.accent());
         assert_ne!(nerv.muted(), nerv.accent());

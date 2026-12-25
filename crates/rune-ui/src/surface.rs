@@ -244,10 +244,7 @@ pub fn block(el: El, p: Paint, seed: usize) -> El {
     }
 }
 
-/// How a scrolling page meets its edges. Copy dissolves over the height of a line at the foot,
-/// so a line the viewport cannot hold whole goes quietly instead of being sliced through its
-/// letters. Only a page inside a sunken well is clipped hard: there the well's own edge is the
-/// boundary, as in the list boxes of the systems that have them.
+/// How a scrolling page meets its edges. Keep hard edges on print and bevelled wells.
 pub fn edge_fade(p: Paint) -> rune::ScrollFade {
     if p.spec.bg_well.is_some()
         || p.spec.motion == crate::MotionProfile::Instant
@@ -255,13 +252,42 @@ pub fn edge_fade(p: Paint) -> rune::ScrollFade {
     {
         return rune::ScrollFade::strength(0.0);
     }
-    let line = p.reading().line_height;
-    rune::ScrollFade::strength(10.0).linear().with_end(rune::ScrollFade::strength(line.clamp(20.0, 30.0)).linear())
+    // Leave the last complete baseline at full contrast in line-snapped readers.
+    rune::ScrollFade::strength(10.0).linear().with_end(rune::ScrollFade::feather(5.))
+}
+
+pub(crate) fn sheet_print(p: Paint) -> Option<El> {
+    use crate::material::{self, Print, Texture};
+    use crate::DirectionTheme;
+    use rune::el;
+    if !matches!(p.theme, DirectionTheme::Blueprint | DirectionTheme::UkiyoeWoodblock) { return None; }
+    let sheet = el().key("sheet-print").absolute(0., 0.).w_full().inert().a11y_hidden();
+    match p.theme {
+        DirectionTheme::UkiyoeWoodblock => {
+            let sky = crate::color::srgb(if p.dark() { 0x559aca } else { 0x144d78 });
+            Some(sheet.h(88.).gradient(sky.alpha(0.17), sky.alpha(0.)))
+        }
+        DirectionTheme::Blueprint => {
+            let grid = Print::new(Texture::Grid, p.text(), 0.095);
+            let mut sheet = material::printed(sheet.h_full(), grid, p.hair, 0.);
+            for (x, y) in [(true, true), (false, true), (true, false), (false, false)] {
+                let ink = if x && y && !p.dark() { crate::color::srgb(0xc9382b) } else { p.text().alpha(0.48) };
+                sheet = sheet.child(el().size(10., 10.).pin(x.then_some(2.), y.then_some(2.), (!x).then_some(2.), (!y).then_some(2.))
+                    .child(el().absolute(0., 5.).size(10., p.hair).fill(ink))
+                    .child(el().absolute(5., 0.).size(p.hair, 10.).fill(ink)));
+            }
+            Some(sheet)
+        }
+        _ => None,
+    }
 }
 
 pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Color) -> El {
     use crate::DirectionTheme::*;
     let quiet = matches!(level, SurfaceLevel::Panel | SurfaceLevel::Card);
+    let el = if level == SurfaceLevel::Card && p.spec.detail_sheet && el.key_ref() == Some("split-detail") {
+        el.children(sheet_print(p))
+    } else { el };
     match p.theme {
         UkiyoeWoodblock if quiet => return el.fill(fill),
         UkiyoeWoodblock => return el.fill(fill).border(1.5, p.spec.border_strong),
@@ -408,9 +434,10 @@ pub(crate) fn aqua_gel(mut face: El, p: Paint, radius: f32) -> El {
     let foot = sapphire(p);
     let water = srgb(0x7cf0ff);
     let layer = |key: &'static str| rune::el().key(key).inert().a11y_hidden().radius(radius);
-    let meniscus = layer("meniscus").pin(Some(2.), Some(1.5), Some(2.), None).h_frac(0.48)
+    let meniscus = layer("meniscus").pin(Some(2.), Some(1.5), Some(2.), None).h_frac(0.56)
         .linear_gradient(std::f32::consts::PI, [
-            (0., Color::WHITE.alpha(0.68)), (0.45, Color::WHITE.alpha(0.22)), (1., Color::WHITE.alpha(0.14)),
+            (0., Color::WHITE.alpha(0.68)), (0.42, Color::WHITE.alpha(0.18)),
+            (0.68, Color::WHITE.alpha(0.085)), (0.84, Color::WHITE.alpha(0.035)), (1., Color::WHITE.alpha(0.)),
         ]);
     let bounce = layer("caustic").pin(Some(2.), None, Some(2.), Some(1.)).h_frac(0.32)
         .radial_gradient([0.5, 1.], [72., 8.], [(0., water.alpha(0.62)), (1., water.alpha(0.))]);
@@ -491,7 +518,18 @@ pub fn control_contact(p: Paint) -> Color {
 /// A surface that takes something from the reader (a field, a search box): the control fill,
 /// the direction's rim or sunken bevel, and its field print underneath whatever is added next.
 pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
-    let fill = if p.theme == crate::DirectionTheme::BraunFunctionalism && p.dark() {
+    use crate::DirectionTheme::*;
+    let rule = if active { p.spec.accent } else { p.spec.border_strong };
+    match p.theme {
+        TufteDataInk => return el.border_sides([0., 0., p.hair, 0.], rule),
+        RawText => return el.pl(18.).child(row().key("prompt").pin(Some(2.), Some(0.), None, Some(0.))
+            .center_y().inert().a11y_hidden().child(text(">").font(p.strong()).color(p.spec.accent_ink))),
+        WarmPaper | Painterly => return el.radius(1.).fill(control_fill(p, active)).border(p.hair, rule.alpha(if active { 1. } else { 0.58 }))
+            .box_shadow(Shadow { y: p.hair, inset: true, color: p.spec.shadow_color.alpha(0.16), ..Shadow::default() })
+            .box_shadow(Shadow { y: p.hair, color: Color::WHITE.alpha(if p.dark() { 0.08 } else { 0.85 }), ..Shadow::default() }),
+        _ => {}
+    }
+    let fill = if p.theme == BraunFunctionalism && p.dark() {
         crate::color::srgb(0x121210)
     } else { control_fill(p, active) };
     let (top, bottom) = control_rim_over(p, page(p));
@@ -514,9 +552,6 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
         _ if p.theme == crate::DirectionTheme::BraunFunctionalism => el
             .box_shadow(Shadow { y: 1.5, inset: true, color: Color::BLACK.alpha(0.14), ..Shadow::default() })
             .box_shadow(Shadow { y: -0.5, inset: true, color: Color::WHITE.alpha(if p.dark() { 0.08 } else { 0.7 }), ..Shadow::default() }),
-        _ if p.theme == crate::DirectionTheme::WarmPaper => el.box_shadow(Shadow {
-            y: 0.5, inset: true, color: crate::color::srgb(0x1a140c).alpha(if p.dark() { 0.48 } else { 0.08 }), ..Shadow::default()
-        }),
         SurfaceStyle::BevelClassic => bevel(el, p, false),
         SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {
             if active { el.box_shadow(offset_shadow(2.0 * p.spec.lift, p.spec.shadow_color)) } else { el }
@@ -524,7 +559,7 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
         SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => el,
         // Among gels, what you press stands proud and what you type into is cut in: a field is
         // a recess, shaded under its top lip and lit along its foot.
-        SurfaceStyle::AquaGloss => el
+        SurfaceStyle::AquaGloss => crystal_rim(el, p)
             .box_shadow(Shadow { y: 1.5, blur: 3.0, color: p.spec.shadow_color.alpha(if p.dark() { 0.55 } else { 0.22 }), inset: true, ..Shadow::default() })
             .box_shadow(Shadow { y: 1.0, blur: 0.0, color: Color::WHITE.alpha(if p.dark() { 0.08 } else { 0.7 }), ..Shadow::default() }),
         _ => el.shadow(1.0, 2.0, control_contact(p)),
@@ -533,18 +568,37 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
     if p.spec.one_live_field { el } else { field_print(el, p, radius) }
 }
 
+pub(crate) fn crystal_rim(el: El, p: Paint) -> El {
+    el.box_shadow(Shadow { spread: 1. + p.hair, inset: true, color: Color::WHITE.alpha(0.65), ..Shadow::default() })
+}
+
+// Give sparse regions of the warp a continuous floor of nearest-neighbour grain.
+pub(crate) fn bayer(p: Paint, strength: f32) -> El {
+    let grain = rune::el().key("grain").absolute(0., 0.).w_full().h_full().inert().a11y_hidden();
+    if let Some(tile) = crate::material::tile(crate::material::Texture::Checker, 1.) {
+        let edge = tile.size().0 as f32 * 2.5;
+        grain.pixels_tile(&tile, [edge, edge]).image_filter(rune::ImageFilter::Nearest)
+            .pixels_tint(p.spec.material.field.ink.alpha(strength))
+    } else { grain }
+}
+
 /// Lays the direction's field print under `el`'s later children.
 pub fn field_print(el: El, p: Paint, radius: f32) -> El {
     // The primary field wakes with the pointer or keyboard, with no idle clock.
+    let mut field = p.spec.material.field;
+    let el = if p.theme == crate::DirectionTheme::LiveDither {
+        field = field.scaled(0.5);
+        el.child(bayer(p, if p.dark() { 0.11 } else { 0.085 }).radius(radius))
+    } else { el };
     if p.theme == crate::DirectionTheme::LiveDither && !p.reduced_motion
         && let Some(key) = el.key_ref()
-        && let Some(print) = crate::material::overlay(p.spec.material.field, p.hair, radius)
+        && let Some(print) = crate::material::overlay(field, p.hair, radius)
     {
         let (enter, leave) = crate::interact::hover_curves(p);
         let print = print.group_focus_within(key.to_owned()).group_opacity(0.66, 1.).group_motion(enter, leave);
         return el.hover_group_pointer().child(print);
     }
-    crate::material::printed(el, p.spec.material.field, p.hair, radius)
+    crate::material::printed(el, field, p.hair, radius)
 }
 
 pub fn callout_rim(p: Paint, base_border: Color) -> (Color, Color) {
@@ -621,6 +675,10 @@ pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
         ..p.k.ty.small_medium
     };
     let font = if small { TextStyle { size: 10.5, ..font } } else { font };
+    if p.theme == crate::DirectionTheme::TufteDataInk {
+        let legend = keys.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(" ");
+        return row().key(key.to_owned()).h(h).center_y().a11y_hidden().child(text(legend).font(font).color(p.muted()).nowrap());
+    }
     if look == KeyLook::Written {
         return row().key(key.to_owned()).h(h).center_y().a11y_hidden().child(text(written_chord(p, keys)).font(font).color(p.faint()).nowrap());
     }
@@ -642,6 +700,10 @@ pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
                     if p.dark() { mix_srgb(p.muted(), p.text(), 0.2) } else { p.muted() },
                 ),
                 KeyLook::Bevelled => (bevel(cap.fill(s.bg_panel), p, true), p.text()),
+                KeyLook::Gel if key == "shortcut" => (
+                    cap.radius(h / 2.).fill(sapphire(p).alpha(0.85)).border(p.hair, Color::WHITE.alpha(0.48)),
+                    Color::WHITE,
+                ),
                 KeyLook::Gel => {
                     let base = mix_srgb(s.bg_control, s.ink, if p.dark() { 0.10 } else { 0.04 });
                     (

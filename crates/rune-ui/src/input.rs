@@ -102,7 +102,7 @@ impl<S: 'static> TextField<S> {
             p.m.radii.md,
             self.value.focused,
         );
-        if let Some(glyph) = self.icon {
+        if let Some(glyph) = self.icon && p.theme != crate::DirectionTheme::RawText {
             field = field.child(icon(glyph, 14.0).color(p.muted()).a11y_hidden());
         }
         field = field.child(input);

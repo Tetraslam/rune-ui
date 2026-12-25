@@ -149,11 +149,29 @@ impl ListSectionHeader {
 /// A row's `(outer margin, inner padding)`: rounded washes sit inset from the pane's edge;
 /// bars, rules and solid blocks run the full width.
 fn row_inset(p: Paint) -> (f32, f32) {
+    if p.spec.idiom.selection == Selection::Brackets { return (4., p.m.row_px - 4.); }
     let flush = p.m.radii.md == 0.0
         || matches!(p.spec.idiom.selection, Selection::Bar | Selection::Rules | Selection::Cursor);
     // Either way the row's content starts on the pane's text rail, under its title.
     let rail = p.m.row_px;
     if flush { (0.0, rail) } else { (6.0, (rail - 6.0).max(4.0)) }
+}
+
+// On a fixed-pitch line, leave the last word intact rather than printing a
+// fraction of the next one. Keep the full subject for assistive technology.
+fn mono_subject(key: &str, copy: String, font: rune::TextStyle) -> El {
+    if let Some(width) = rune::memo::layout_with(&format!("{key}/mid"), |r| r[2].floor())
+        && width > 0. && crate::fonts::measure_cached(font, &copy) > width
+    {
+        let room = (width - crate::fonts::measure_cached(font, "…")).max(1.);
+        let lines = rune::text::measure_lines(&copy, font, Some(room));
+        if let Some((line, _)) = lines.first()
+            && line.end < copy.len()
+        {
+            return text(format!("{}…", copy[line.clone()].trim_end())).label(copy);
+        }
+    }
+    text(copy)
 }
 
 /// A desktop list row (mail thread, issue, note, log entry, file) with unread/selected/picked
@@ -344,6 +362,7 @@ impl ListRow {
         } else if self.unread {
             let signal = match p.theme {
                 _ if knocked => on_ink,
+                crate::DirectionTheme::Blueprint if p.dark() => rune::Color::WHITE,
                 crate::DirectionTheme::HardwareSpecimen => p.spec.accent,
                 _ if p.spec.idiom.quiet_marks => p.spec.ink,
                 _ => accent,
@@ -355,14 +374,17 @@ impl ListRow {
 
         // Weight carries unread on the sender; the subject is the darkest thing on a live row.
         let live = self.unread || self.selected || self.picked;
-        let primary_font = if self.unread { p.strong() } else { p.row_title() };
+        let riso = p.theme == crate::DirectionTheme::RisographZine;
+        let mut primary_font = if self.unread { p.strong() } else { p.row_title() };
+        if riso { primary_font.tracking = -0.2; }
         let primary_color = if live { ink } else { muted };
         let subject_color = if live { ink } else { crate::color::mix_srgb(p.text(), p.muted(), 0.45) };
 
         let has_snippet = self.snippet.as_deref().is_some_and(|s| !s.is_empty());
         let mut mid = row().key("mid").grow(1.0).shrink().min_w(0.0).gap(10.0).center_y();
         if let Some(sec) = self.secondary {
-            let mut sec_el = text(sec).key("subject").font(p.row_title()).color(subject_color).truncate().min_w(0.0);
+            let subject = if riso && !has_snippet { mono_subject(&self.key, sec, p.row_title()) } else { text(sec) };
+            let mut sec_el = subject.key("subject").font(p.row_title()).color(subject_color).truncate().min_w(0.0);
             // With a snippet beside it the subject keeps its own width and the snippet gives way.
             let leaders = p.spec.idiom.leaders && !has_snippet;
             sec_el = if has_snippet {
@@ -382,7 +404,7 @@ impl ListRow {
             mid = mid.child(text(snip).font(p.row_title()).color(faint).truncate().grow(1.0).shrink().min_w(0.0));
         }
 
-        let lead_w = self.lead_width.unwrap_or(if self.compact { 108.0 } else { 136.0 });
+        let lead_w = self.lead_width.unwrap_or(if self.compact { 108.0 } else if riso { 112. } else { 136.0 });
         // A pointing cursor needs a gutter of its own before the row's mark.
         let lead_pad = if p.spec.idiom.selection == Selection::Cursor { px + 8.0 } else { px };
         let mut r = row().key(self.key).role("option").a11y_selected(self.picked || self.selected).h(row_h).mx(mx).pl(lead_pad).pr(px).center_y();
@@ -412,7 +434,7 @@ impl ListRow {
                 row()
                     .key("lead")
                     .w(lead_w)
-                    .pr(12.0)
+                    .pr(if riso { 6. } else { 12. })
                     .gap(6.0)
                     .items_baseline()
                     .shrink()
@@ -431,7 +453,12 @@ impl ListRow {
             meta = meta.child(text(label).key("row-tag").font(p.meta()).color(tone_ink).nowrap());
         }
         if self.attachment {
-            meta = meta.child(icon(&icons::PAPERCLIP, 13.0).key("row-file").color(faint).a11y_hidden());
+            let clip = match p.theme {
+                crate::DirectionTheme::RetroWin95 | crate::DirectionTheme::RawText if self.selected && !p.dark() => rune::Color::WHITE,
+                _ if self.selected => ink,
+                _ => faint,
+            };
+            meta = meta.child(icon(&icons::PAPERCLIP, 13.0).key("row-file").color(clip).a11y_hidden());
         }
         r = r.child(meta);
         if let Some(trail) = self.trailing {

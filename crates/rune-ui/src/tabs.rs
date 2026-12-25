@@ -121,6 +121,11 @@ impl TabBar {
             let quiet = (p.muted(), p.faint());
             let (fg, count_fg) = match (on, style) {
                 (false, _) => quiet,
+                (true, _) if p.theme == crate::DirectionTheme::EvangelionNerv && !p.dark() => (Color::WHITE, Color::WHITE),
+                (true, _) if p.theme == crate::DirectionTheme::RisographZine => {
+                    let ink = if p.dark() { spec.bg_panel } else { Color::WHITE };
+                    (ink, ink)
+                }
                 (true, TabStyle::Invert | TabStyle::Slab) => (spec.primary_ink, spec.primary_ink),
                 (true, TabStyle::Boxed) if spec.surface_style == SurfaceStyle::HardOffset => (spec.primary_ink, spec.primary_ink),
                 (true, TabStyle::Boxed) => (spec.select_ink, spec.select_muted),
@@ -166,6 +171,18 @@ impl TabBar {
             let fixed = matches!(style, TabStyle::Invert | TabStyle::Slab | TabStyle::Gloss | TabStyle::Boxed)
                 || style == TabStyle::Folder;
             let dress = |plate: El| match (on, style) {
+                (true, TabStyle::Pill) if p.theme == crate::DirectionTheme::WarmPaper =>
+                    plate.fill(spec.select_fill).border_sides([0., 0., 0., 2.], spec.accent),
+                (true, TabStyle::Pill) if p.theme == crate::DirectionTheme::BraunFunctionalism =>
+                    p.corner(plate, radius).fill(spec.select_fill).border_sides([0., 0., 2., 0.], spec.accent),
+                (true, TabStyle::Underline) if p.theme == crate::DirectionTheme::TufteDataInk =>
+                    plate.absolute(left, STRIP_PAD + h - p.hair).h(p.hair).fill(spec.accent),
+                // Full signal orange is for marks; white text needs a deeper plate.
+                (true, TabStyle::Invert) if p.theme == crate::DirectionTheme::EvangelionNerv && !p.dark() =>
+                    plate.fill(crate::color::srgb(0xc93f00)),
+                (true, TabStyle::Invert) if p.theme == crate::DirectionTheme::RisographZine =>
+                    plate.fill(crate::color::srgb(if p.dark() { 0x36d6e7 } else { 0x2d1678 }))
+                        .box_shadow(Shadow { x: 1.2, y: 1.2, color: spec.accent, ..Shadow::default() }),
                 (true, TabStyle::Pill) => p.corner(plate, radius).fill(surface::tint(p, 0.11, 0.07)),
                 (true, TabStyle::Underline) if spec.sketch => plate.children(crate::sketch::underline(p, "tab-rule", spec.accent)),
                 (true, TabStyle::Underline) => plate.absolute(left, STRIP_PAD + h - 2.).h(2.).fill(spec.accent),

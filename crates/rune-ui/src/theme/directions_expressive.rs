@@ -139,6 +139,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .idiom(
             Idiom::new()
+                .selection(Selection::Marker)
                 .tab(TabStyle::Underline)
                 .badge(BadgeStyle::Dot)
                 .marker(Marker::Square),
@@ -210,7 +211,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .meta_scale(1.22)
                 .reading(SERIF, 15.5, 25.0),
         )
-        .idiom(Idiom::new().tab(TabStyle::Underline).badge(BadgeStyle::Outline))
+        .idiom(Idiom::new().selection(Selection::Marker).tab(TabStyle::Underline).badge(BadgeStyle::Outline))
         // Cold-pressed paper's tooth under the washes; the washes themselves are drawn.
         .ground(Texture::Rag, 0.12)
         .panel(Texture::Rag, if dark { 0.09 } else { 0.065 })
