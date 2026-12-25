@@ -3,7 +3,7 @@
 use rune::{El, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_ui::{
     AttachmentChip, Button, ButtonSize, ButtonTone, Composer, Headline, KeyHintBar, ListRow, ListSectionHeader, Paint, Prose, SearchBar,
-    SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, ornament, surface, tabs,
+    SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, motion, ornament, surface, tabs,
 };
 
 use crate::data::{Mailbox, Message, Thread};
@@ -89,15 +89,15 @@ fn list_pane(s: &App, p: Paint) -> El {
 
     // The list re-lays at once: another filter is another list, and a row that stops being
     // selected drops its inks in the frame the mark leaves it. Hover keeps its own curve.
-    let mut rows = col().key("mail-rows").w_full().pt(4.0).pb(10.0).instant_changes();
+    let mut rows = ornament::SelectionTrack::new(col().key("mail-rows").w_full().pt(4.0).pb(10.0).instant_changes());
     if visible.is_empty() {
-        rows = rows.child(nothing(s, p));
+        rows = rows.push(nothing(s, p));
     }
     let mut day = "";
     for (pos, &ti) in visible.iter().enumerate() {
         let t = &s.threads[ti];
         if s.settings.group_by_day && t.day != day {
-            rows = rows.child(ListSectionHeader::new(format!("day-{}", t.day), t.day).first(day.is_empty()).build(p));
+            rows = rows.push(ListSectionHeader::new(format!("day-{}", t.day), t.day).first(day.is_empty()).build(p));
             day = t.day;
         }
         let click_ids = ids.clone();
@@ -123,7 +123,7 @@ fn list_pane(s: &App, p: Paint) -> El {
         if t.mailbox == Mailbox::Drafts {
             item = item.tag("draft", rune_ui::Tone::Accent);
         }
-        rows = rows.child(item.build(p));
+        rows = item.append(rows, p);
     }
 
     col()
@@ -134,7 +134,7 @@ fn list_pane(s: &App, p: Paint) -> El {
         .min_h(0.0)
         .child(toolbar(s, p))
         .child(p.divider())
-        .child(surface::well(rows.key("mail-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
+        .child(surface::well(rows.build().key("mail-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
 }
 
 /// The list's empty state: what is not here, and the one thing to do about it.
@@ -170,7 +170,7 @@ fn reader(s: &App, p: Paint) -> El {
             .child(text("No thread selected").font(p.description()).color(p.faint()));
     };
     let people = t.people();
-    let mut page = col().key("reader-page").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(26.0).pb(44.0);
+    let mut page = col().key("reader-page").w_full().instant_changes();
     page = page.child(head(t, &people, p, (s.reader.width - 2.0 * READER_PX).min(MEASURE)));
     for (i, m) in t.messages.iter().enumerate() {
         page = page.child(message(i, m, p));
@@ -181,17 +181,15 @@ fn reader(s: &App, p: Paint) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        // The reader re-lays at once: another thread is simply the page turned, and when the
-        // reply opens the prose and hints are already in their new places as the composer
-        // arrives, never read through it.
-        .instant_changes()
+        .motion(motion::fold(p))
         .child(surface::well(
-            page.key("reader-scroll")
+            col().key("reader-scroll").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(26.0).pb(44.0)
+                .child(page).motion(motion::fold(p))
                 .scroll(ScrollSpec::default())
                 // Prose dissolves under the head and above the reply; it is never cut mid-line.
                 .scroll_fade(surface::edge_fade(p)),
             p,
-        ).grow(1.0).min_h(0.0))
+        ).grow(1.0).min_h(0.0).motion(motion::fold(p)))
         .child(reply(s, t, &people, p))
 }
 
@@ -264,30 +262,29 @@ fn reply(s: &App, t: &Thread, people: &[&str], p: Paint) -> El {
             .min_height(84.0)
             .on_submit(|s: &mut App, tx: &mut Tx| s.send_reply(tx))
             .build(p)
-            .animated_changes()
-            // The composer grows up out of the line it replaces, the way the direction's own
-            // surfaces arrive; the line itself is gone at once, so the two are never read together.
-            .transition(match rune_ui::motion::arrival(p) {
-                _ if p.reduced_motion => rune::Transition::opacity().springs(rune_ui::motion::REDUCED),
-                rune_ui::motion::Arrival::Cut => rune::Transition::none(),
-                rune_ui::motion::Arrival::Travel { scale, springs, .. } => {
-                    rune::Transition::scale_anchor(scale.min(0.985), rune::Vec2::new(0.5, 1.0)).springs(springs)
-                }
-            })
+            .instant_changes()
     } else {
-        let bar = surface::control_field(row().key("reply-bar").w_full().h(36.0).px(11.0).gap(9.0).center_y(), p, p.m.radii.md, false);
-        // Where a direction prints one input only, it is this one: the line the composer
-        // (which carries the same print, alive) grows out of.
-        let bar = if p.spec.one_live_field { surface::field_print(bar, p, p.m.radii.md) } else { bar };
-        bar
+        row().key("reply-bar").w_full().h(36.0).px(11.0).gap(9.0).center_y()
             .role("button")
             .label(format!("Reply to {to}"))
             .on_press(|s: &mut App, tx: &mut Tx| s.open_reply(tx))
-            .transition(rune::Transition::none())
             .child(icon(&icons::REPLY, 15.0).color(p.muted()).a11y_hidden())
             .child(text(format!("Reply to {to}")).font(p.row_title()).color(p.faint()).truncate().grow(1.0).shrink().min_w(0.0))
             .child(surface::mini_caps(p, "reply-key", &["R"], 17.0))
     };
+    let body = if ornament::glides(p) {
+        // Clear the outgoing label before the incoming text becomes visible.
+        body.transition(rune::Transition::opacity())
+            .transition_motion(rune::Curve::tween(0.085, rune::Easing::EASE_OUT), rune::Curve::tween(0.045, rune::Easing::EASE_OUT))
+            .enter_delay(0.045)
+    } else {
+        body.transition(rune::Transition::none())
+    };
+    // Keep the field itself alive on both legs. Only one set of words ever
+    // occupies the slot, and the editor never scales while its clip opens.
+    let slot = el().key("reply-slot").w_full().motion(motion::fold(p)).clip_rounded(p.m.radii.md);
+    let slot = surface::control_field(slot, p, p.m.radii.md, false);
+    let slot = if p.spec.one_live_field { surface::field_print(slot, p, p.m.radii.md) } else { slot };
     let archived = t.mailbox == Mailbox::Archive;
     let hints = KeyHintBar::new("reader-hints")
         .hint(&["E"], if archived { "archived" } else { "archive" })
@@ -303,8 +300,9 @@ fn reply(s: &App, t: &Thread, people: &[&str], p: Paint) -> El {
         .pt(12.0)
         .pb(6.0)
         .gap(2.0)
-        .child(el().key("reply-slot").w_full().child(body))
-        .child(hints.mx(-12.0))
+        .motion(motion::fold(p))
+        .child(slot.child(body))
+        .child(hints.mx(-12.0).motion(motion::fold(p)))
 }
 
 /// "Maya", "Maya and Tomás", "Maya, Tomás and Wen".

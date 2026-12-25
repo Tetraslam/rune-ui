@@ -98,9 +98,12 @@ fn head(s: &App, p: Paint) -> El {
 
 fn table(s: &App, p: Paint) -> El {
     let visible = s.visible_runs();
-    let mut rows = col().key("run-rows").w_full().pt(2.0).pb(10.0).instant_changes();
+    let mut rows = ornament::SelectionTrack::new(col().key("run-rows").w_full().pt(2.0).pb(10.0).instant_changes());
     for &i in &visible {
-        rows = rows.child(run_row(s, p, i));
+        if s.run == i {
+            rows = rows.selection(p, "run-cursor", insets(p).0);
+        }
+        rows = rows.push(run_row(s, p, i));
     }
     col()
         .key("runs-table")
@@ -111,7 +114,7 @@ fn table(s: &App, p: Paint) -> El {
         .child(toolbar(s, p))
         .child(p.divider())
         .child(head(s, p))
-        .child(surface::well(rows.key("runs-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
+        .child(surface::well(rows.build().key("runs-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
 }
 
 fn run_row(s: &App, p: Paint, index: usize) -> El {
@@ -176,7 +179,7 @@ fn run_row(s: &App, p: Paint, index: usize) -> El {
     let radius = p.m.radii.md;
     let mut r = row().key(format!("run-{}", run.id)).h(list::row_height(p)).mx(mx).pl(lead - 18.0).pr(p.m.row_px - mx).center_y();
     r = if on {
-        ornament::selected_gliding(r, p, radius, Some("run-cursor"))
+        r
     } else {
         rune_ui::interact::hover_row(r, p, radius)
     };

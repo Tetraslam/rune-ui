@@ -452,17 +452,102 @@ mod interaction {
     }
 
     #[test]
-    fn the_tab_indicator_flies_where_the_direction_moves_and_cuts_where_it_cuts() {
+    fn underlay_stretches_and_reverses_without_moving_the_labels() {
+        for hz in [60, 120, 144] {
+            let mut rt = settled(DirectionTheme::WarmPaper, View::Mail(Mailbox::Inbox));
+            let dt = 1.0 / f64::from(hz);
+            let labels = ["tab-people", "tab-notices", "tab-everything"];
+            let anchors = labels.map(|key| info(&rt, key).rect);
+            let old = info(&rt, "tab-underlay").rect;
+            rt.click("tab-everything");
+            for _ in 0..hz / 20 {
+                rt.frame(dt);
+                assert_eq!(labels.map(|key| info(&rt, key).rect), anchors);
+            }
+            let mid = info(&rt, "tab-underlay");
+            assert!(mid.rect[0] > old[0] && mid.rect[0] < mid.target[0], "{old:?} -> {:?}", mid.rect);
+            assert!(mid.rect[2] > old[2].max(mid.target[2]), "no stretch: {:?}", mid.rect);
+            rt.state.split = Split::People;
+            rt.invalidate();
+            rt.frame(0.);
+            let turn = info(&rt, "tab-underlay").rect;
+            assert!((turn[0] - mid.rect[0]).abs() < 1., "{turn:?} vs {:?}", mid.rect);
+            rt.frame(1.);
+            assert_eq!(info(&rt, "tab-underlay").rect, old);
+            let from = info(&rt, "mail-cursor").rect;
+            rt.click("row-rack");
+            for _ in 0..hz / 20 {
+                rt.frame(dt);
+            }
+            let row = info(&rt, "mail-cursor");
+            assert!(
+                row.rect[1] > from[1] && row.rect[1] < row.target[1] && row.rect[3] > from[3],
+                "{from:?} -> {:?} -> {:?}",
+                row.rect,
+                row.target
+            );
+        }
+    }
+
+    #[test]
+    fn reply_keeps_its_bottom_rail_and_reader_gap_on_both_legs() {
+        let mut rt = settled(DirectionTheme::WarmPaper, View::Mail(Mailbox::Inbox));
+        let bottom = |r: [f32; 4]| r[1] + r[3];
+        let slot = info(&rt, "reply-slot").rect;
+        let gap = slot[1] - bottom(info(&rt, "reader-scroll").rect);
+        for open in [true, false] {
+            rt.state.reply_open = open;
+            rt.invalidate();
+            let mut last = info(&rt, "reply-slot").rect;
+            for _ in 0..72 {
+                rt.frame(1. / 120.);
+                let now = info(&rt, "reply-slot").rect;
+                let reader = info(&rt, "reader-scroll").rect;
+                assert!((bottom(now) - bottom(slot)).abs() <= 1., "{slot:?} -> {now:?}");
+                assert!((now[1] - bottom(reader) - gap).abs() <= 1., "gap {gap}, {now:?} vs {reader:?}");
+                assert!((now[3] - last[3]).abs() < 14., "jump {last:?} -> {now:?}");
+                last = now;
+            }
+            assert_eq!(last[3] > 100., open);
+        }
+    }
+
+    #[test]
+    fn toast_ink_is_opaque_in_both_directions() {
+        let mut rt = settled(DirectionTheme::WarmPaper, View::Mail(Mailbox::Inbox));
+        let mut tx = Tx::default();
+        let id = rt.state.toasts.push(rune_ui::Toast::new("Archived").persistent(), &mut tx);
+        let key = rune_ui::toast::toast_key(id);
+        for exit in [false, true] {
+            if exit {
+                rt.state.toasts.dismiss(Some(id), &mut tx);
+            }
+            rt.invalidate();
+            let mut traveling = false;
+            for _ in 0..72 {
+                rt.frame(1. / 120.);
+                if let Some(card) = rt.elements().into_iter().find(|e| e.key.as_ref() == Some(&key) && e.rect[1] < WINDOW.1) {
+                    assert!(card.opacity > 0.999 && card.fill.a > 0.999, "exit {exit}: {:?} at {}", card.rect, card.opacity);
+                    traveling |= card.rect[1] > WINDOW.1 - 30.;
+                }
+            }
+            assert!(traveling, "no travel on exit={exit}");
+        }
+    }
+
+    #[test]
+    fn tab_underlays_stay_in_place_in_the_paint_order_and_respect_cuts() {
         for theme in DirectionTheme::ALL {
             let mut rt = settled(theme, View::Mail(Mailbox::Inbox));
             let p = Paint::themed(theme, false, rt.state.density, 2.0);
-            rt.click("tab-notices");
-            rt.frame(1.0 + 1.0 / 60.0);
-            rt.frame(1.0 + 3.0 / 60.0);
-            assert_eq!(rt.state.split, Split::Notices, "{}", theme.id());
-            let flying = rt.elements().into_iter().any(|e| e.flying && e.path.contains("splits"));
-            if !rune_ui::ornament::glides(p) {
-                assert!(!flying, "{}: a direction that cuts lands its tab at once", theme.id());
+            rt.state.split = Split::Notices;
+            rt.invalidate();
+            rt.frame(1. / 120.);
+            for e in rt.elements().into_iter().filter(|e| e.path.contains("splits")) {
+                assert!(!e.flying, "{}: overpaint by {}", theme.id(), e.path);
+                if e.key.as_deref() == Some("tab-underlay") && !rune_ui::ornament::glides(p) {
+                    assert_eq!(e.rect, e.target, "{}: cut", theme.id());
+                }
             }
             rt.frame(4.0);
             assert!(!rt.elements().into_iter().any(|e| e.flying), "{}: nothing is still in flight", theme.id());

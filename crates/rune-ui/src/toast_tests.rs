@@ -89,9 +89,9 @@ fn the_front_card_stands_on_the_overlay_ground() {
 }
 
 #[test]
-fn cards_rise_from_the_bottom_edge_on_profile_and_leave_faster() {
-    let t = presence(paint(true));
-    assert_eq!(t.springs, paint(true).spec.motion.overlay_springs());
+fn cards_rise_from_the_bottom_edge_on_settle_and_leave_faster() {
+    let t = presence(paint(true), 20.);
+    assert_eq!(t.springs, motion::SETTLE);
     assert_eq!(t.removal.opacity, 1.0);
     assert!(t.springs.exit.duration < t.springs.enter.duration);
     assert!(t.insertion.offset_fraction.y > 0.0, "enters from below");
@@ -101,15 +101,9 @@ fn cards_rise_from_the_bottom_edge_on_profile_and_leave_faster() {
 }
 
 #[test]
-fn reduce_motion_fades_cards_in_place() {
-    let t = presence(paint(true).with_reduced_motion(true));
-    assert_eq!(t.springs, motion::REDUCED);
-    for effect in [t.insertion, t.removal] {
-        assert_eq!(effect.offset_fraction, rune::Vec2::new(0.0, 0.0));
-        assert_eq!(effect.offset, rune::Vec2::new(0.0, 0.0));
-        assert_eq!(effect.scale, 1.0);
-        assert_eq!(effect.opacity, 0.0);
-    }
+fn reduce_motion_cuts_without_read_through() {
+    let t = presence(paint(true).with_reduced_motion(true), 20.);
+    assert_eq!(t, rune::Transition::none());
 }
 
 #[test]

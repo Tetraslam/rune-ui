@@ -79,6 +79,7 @@ pub mod physics;
 pub mod picker;
 pub mod prefs;
 pub mod prose;
+pub mod reactive_field;
 pub mod search_bar;
 pub mod segmented;
 pub mod settings;

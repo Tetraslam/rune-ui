@@ -19,3 +19,7 @@ rune = { workspace = true, default-features = true }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "fields"
+test = true
