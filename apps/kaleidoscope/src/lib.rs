@@ -38,6 +38,7 @@ pub struct Library {
     editions: Vec<Edition>,
     queue: Vec<usize>,
     projection: Vec<usize>,
+    projection_rev: u64,
     selection: Selection<usize>,
     width: f32,
     height: f32,
@@ -120,6 +121,7 @@ impl Default for Library {
                 .collect(),
             queue: vec![3, 1, 5, 7, 36],
             projection: vec![],
+            projection_rev: 0,
             selection: Selection::default(),
             width: 1000.,
             height: 590.,
@@ -205,7 +207,10 @@ impl Library {
         }
         self.selection.reconcile(&self.projection, &rows);
         self.selection.cursor = self.selection.cursor.or_else(|| rows.first().copied());
-        self.projection = rows;
+        if self.projection != rows {
+            self.projection_rev += 1;
+            self.projection = rows;
+        }
     }
     fn hover(&mut self, id: usize, on: bool, tx: &mut Tx) {
         if self.detail.open
@@ -450,4 +455,30 @@ pub fn spec() -> AppSpec<Library> {
 }
 pub fn app() -> rune::App<Library> {
     rune::App::new(spec())
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    #[test]
+    fn playback_updates_at_second_boundaries_without_reindexing() {
+        let mut s = Library::default();
+        let rev = s.projection_rev;
+        s.seek(5000.25);
+        s.toggle();
+        let mut tx = Tx::default();
+        let changes = (0..=7200)
+            .filter(|&i| player::tick(&mut s, i as f64 / 120., &mut tx))
+            .count();
+        assert_eq!(changes, 60);
+        assert!((s.position() - 5060.25).abs() < 0.01);
+        s.refresh();
+        assert_eq!(s.projection_rev, rev);
+        s.facet = 1;
+        s.refresh();
+        assert_eq!(s.projection_rev, rev + 1);
+        s.refresh();
+        assert_eq!(s.projection_rev, rev + 1);
+    }
 }

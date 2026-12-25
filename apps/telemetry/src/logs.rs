@@ -37,7 +37,19 @@ pub(super) struct Event {
     shard: usize,
     pub ms: usize,
 }
-fn event(i: usize, incident: Incident) -> Event {
+// Keep display and search formatting identical, including separators between fields.
+struct Fields {
+    i: usize,
+    service: &'static str,
+    level: usize,
+    op: &'static str,
+    detail: &'static str,
+    zone: &'static str,
+    trace: usize,
+    shard: usize,
+    ms: usize,
+}
+fn fields(i: usize, incident: Incident) -> Fields {
     let slot = sample(i, 16);
     let trace = (i.saturating_sub(sample(i, 2) % 5)) / 2;
     let shard = sample(trace, 3) % 64;
@@ -56,33 +68,76 @@ fn event(i: usize, incident: Incident) -> Event {
         (_, 1..=3) => ("journal", 4, "Slow fsync", "retry=50ms", 83),
         _ => EVENTS[sample(i, 5) % EVENTS.len()],
     };
-    let detail = match service {
-        "ingest" | "edge-gateway" => format!(
-            "{detail} · batch={:06x} · rows={}",
-            sample(trace, 12) % 0xffffff,
-            128 + sample(trace, 13) % 4096
-        ),
-        "journal" | "replicator" => format!(
-            "{detail} · lsn={:08x}",
-            0x8a220000 + i * 17 + sample(i, 12) % 17
-        ),
-        "auth-proxy" => format!("{detail} · principal=svc-{:03}", sample(trace, 12) % 128),
-        "shard-router" => format!("{detail} · map=v{} · peers=3", 134 + i / 2048),
-        _ => format!("{detail} · segment={:08x}", sample(trace, 12) % 0xffffffff),
-    };
     let ms = if level >= 4 {
         tail
     } else {
         1 + (sample(i, 6) % tail) * (sample(i, 7) % tail) / tail
     };
-    Event {
-        level,
+    Fields {
+        i,
         service,
-        message: format!("{op} · {detail}"),
-        node: format!("{zone}-{:02}", 1 + sample(i, 14) % 24),
-        trace: format!("{:012x}", sample(trace, 8) & 0xffffffffffff),
+        level,
+        op,
+        detail,
+        zone,
+        trace,
         shard,
         ms,
+    }
+}
+impl Fields {
+    fn message(&self) -> impl std::fmt::Display {
+        let Self {
+            i,
+            service,
+            op,
+            detail,
+            trace,
+            ..
+        } = *self;
+        std::fmt::from_fn(move |f| {
+            write!(f, "{op} · ")?;
+            match service {
+                "ingest" | "edge-gateway" => write!(
+                    f,
+                    "{detail} · batch={:06x} · rows={}",
+                    sample(trace, 12) % 0xffffff,
+                    128 + sample(trace, 13) % 4096
+                ),
+                "journal" | "replicator" => write!(
+                    f,
+                    "{detail} · lsn={:08x}",
+                    0x8a220000 + i * 17 + sample(i, 12) % 17
+                ),
+                "auth-proxy" => {
+                    write!(f, "{detail} · principal=svc-{:03}", sample(trace, 12) % 128)
+                }
+                "shard-router" => write!(f, "{detail} · map=v{} · peers=3", 134 + i / 2048),
+                _ => write!(
+                    f,
+                    "{detail} · segment={:08x}",
+                    sample(trace, 12) % 0xffffffff
+                ),
+            }
+        })
+    }
+    fn node(&self) -> impl std::fmt::Display {
+        std::fmt::from_fn(|f| write!(f, "{}-{:02}", self.zone, 1 + sample(self.i, 14) % 24))
+    }
+    fn trace(&self) -> impl std::fmt::Display {
+        std::fmt::from_fn(|f| write!(f, "{:012x}", sample(self.trace, 8) & 0xffffffffffff))
+    }
+}
+fn event(i: usize, incident: Incident) -> Event {
+    let e = fields(i, incident);
+    Event {
+        level: e.level,
+        service: e.service,
+        message: e.message().to_string(),
+        node: e.node().to_string(),
+        trace: e.trace().to_string(),
+        shard: e.shard,
+        ms: e.ms,
     }
 }
 pub(super) fn arrival(i: usize) -> usize {
@@ -95,15 +150,66 @@ pub(super) fn arrival(i: usize) -> usize {
     offsets.sort_unstable();
     51_510_000 + i / 3 * 100 + offsets[i % 3]
 }
-fn time(i: usize) -> String {
+fn timestamp(i: usize) -> impl std::fmt::Display {
     let ms = arrival(i);
-    format!(
-        "{:02}:{:02}:{:02}.{:03}",
-        ms / 3600000 % 24,
-        ms / 60000 % 60,
-        ms / 1000 % 60,
-        ms % 1000
-    )
+    std::fmt::from_fn(move |f| {
+        write!(
+            f,
+            "{:02}:{:02}:{:02}.{:03}",
+            ms / 3600000 % 24,
+            ms / 60000 % 60,
+            ms / 1000 % 60,
+            ms % 1000
+        )
+    })
+}
+fn time(i: usize) -> String {
+    timestamp(i).to_string()
+}
+
+// Lazy ring, bounded by the stream's retention window. No event strings or
+// lowercase copies are allocated when typing, even on the first search.
+struct SearchRow {
+    level: usize,
+    bytes: [u8; 192],
+    len: usize,
+}
+impl SearchRow {
+    fn new(i: usize, incident: Incident) -> Self {
+        use std::io::Write;
+        let e = fields(i, incident);
+        let mut bytes = [0; 192];
+        let mut dst = &mut bytes[..];
+        // All fields are bounded fixture literals or fixed-width numeric IDs.
+        assert!(
+            write!(
+                dst,
+                "{} {} {} {} {} {} shard={:02} {} ms",
+                timestamp(i),
+                LEVELS[e.level],
+                e.service,
+                e.trace(),
+                e.message(),
+                e.node(),
+                e.shard,
+                e.ms
+            )
+            .is_ok()
+        );
+        let left = dst.len();
+        Self {
+            level: e.level,
+            len: bytes.len() - left,
+            bytes,
+        }
+    }
+    fn matches(&self, level: usize, query: &[u8]) -> bool {
+        (level == 0 || level == self.level)
+            && (query.is_empty()
+                || self.bytes[..self.len]
+                    .windows(query.len())
+                    .any(|w| w.eq_ignore_ascii_case(query)))
+    }
 }
 pub(super) struct Stream {
     pub search: SearchBarState,
@@ -114,7 +220,7 @@ pub(super) struct Stream {
     reading: Option<VecDeque<usize>>,
     anchor: ScrollAnchor,
     revision: u64,
-    query: String,
+    index: VecDeque<SearchRow>,
     incident: Incident,
     delivered: usize,
 }
@@ -132,7 +238,7 @@ impl Default for Stream {
             reading: None,
             anchor,
             revision: 0,
-            query: String::new(),
+            index: VecDeque::with_capacity(WINDOW + PAGE),
             incident: Incident::Clear,
             delivered: 0,
         }
@@ -140,6 +246,7 @@ impl Default for Stream {
 }
 impl Stream {
     pub fn incident(&mut self, incident: Incident) {
+        self.index.clear();
         self.incident = incident;
         self.filter();
     }
@@ -156,39 +263,43 @@ impl Stream {
         }
     }
     fn matches(&self, i: usize) -> bool {
-        if self.level == 0 && self.query.is_empty() {
-            return true;
-        }
-        let e = event(i, self.incident);
-        (self.level == 0 || self.level == e.level)
-            && (self.query.is_empty()
-                || format!(
-                    "{} {} {} {} {} {} shard={:02} {} ms",
-                    time(i),
-                    LEVELS[e.level],
-                    e.service,
-                    e.trace,
-                    e.message,
-                    e.node,
-                    e.shard,
-                    e.ms
-                )
-                .to_ascii_lowercase()
-                .contains(&self.query))
+        self.index.is_empty()
+            || self.index[i - self.first].matches(self.level, self.search.query().as_bytes())
     }
     fn filter(&mut self) {
-        self.query = self.search.query().to_ascii_lowercase();
+        if self.level == 0 && self.search.query().is_empty() {
+            self.index.clear();
+        } else if self.index.is_empty() {
+            self.index
+                .extend((self.first..self.next).map(|i| SearchRow::new(i, self.incident)));
+        }
         self.reading = None;
-        self.rows = (self.first..self.next)
-            .filter(|i| self.matches(*i))
-            .collect();
+        self.rows.clear();
+        for i in self.first..self.next {
+            if self.matches(i) {
+                self.rows.push_back(i);
+            }
+        }
         self.revision += 1;
         self.anchor.jump_to_bottom();
     }
     fn append(&mut self, n: usize) {
         let end = self.next + n;
         let mut added = 0;
+        let indexed = self.level != 0 || !self.search.query().is_empty();
+        if end - self.first >= WINDOW + PAGE {
+            let first = end - WINDOW;
+            self.index
+                .drain(..(first - self.first).min(self.index.len()));
+            self.first = first;
+            while self.rows.front().is_some_and(|i| *i < self.first) {
+                self.rows.pop_front();
+            }
+        }
         for i in self.next..end {
+            if indexed {
+                self.index.push_back(SearchRow::new(i, self.incident));
+            }
             if self.matches(i) {
                 self.rows.push_back(i);
                 added += 1;
@@ -196,12 +307,6 @@ impl Stream {
         }
         self.next = end;
         self.anchor.appended(added);
-        if end - self.first >= WINDOW + PAGE {
-            self.first = end - WINDOW;
-            while self.rows.front().is_some_and(|i| *i < self.first) {
-                self.rows.pop_front();
-            }
-        }
     }
     pub fn tick(&mut self, elapsed: f64) -> bool {
         let due = (elapsed * 30.) as usize;
@@ -212,6 +317,7 @@ impl Stream {
                 self.next += n - WINDOW;
                 self.first = self.next;
                 self.rows.clear();
+                self.index.clear();
             }
             self.append(n.min(WINDOW));
         }
@@ -432,6 +538,52 @@ mod tests {
                 e.service == "journal" && e.level == level && e.message.contains("07")
             }));
         }
+    }
+
+    #[test]
+    fn index_matches_display_including_cross_field_queries() {
+        for incident in [Incident::Clear, Incident::Alarm, Incident::Halted] {
+            for i in 0..512 {
+                let e = event(i, incident);
+                let text = format!(
+                    "{} {} {} {} {} {} shard={:02} {} ms",
+                    time(i),
+                    LEVELS[e.level],
+                    e.service,
+                    e.trace,
+                    e.message,
+                    e.node,
+                    e.shard,
+                    e.ms
+                );
+                let row = SearchRow::new(i, incident);
+                assert_eq!(&row.bytes[..row.len], text.as_bytes());
+                assert!(row.matches(e.level, text.to_ascii_uppercase().as_bytes()));
+                assert!(!row.matches(e.level + 1, b""));
+                assert!(row.matches(0, b" SHARD="));
+            }
+        }
+    }
+
+    #[test]
+    fn search_index_tracks_eviction_replay_jumps_and_incidents() {
+        let mut stream = Stream::default();
+        stream.search.edit.text = "WrItEs=HALTED".into();
+        stream.filter();
+        assert!(stream.rows.is_empty());
+        stream.incident(Incident::Halted);
+        assert!(!stream.rows.is_empty());
+        stream.append(PAGE);
+        stream.tick(1000.);
+        stream.append(3);
+        assert_eq!(stream.index.len(), stream.next - stream.first);
+        for i in stream.first..stream.next {
+            let e = event(i, Incident::Halted);
+            assert_eq!(stream.matches(i), e.message.contains("writes=halted"));
+        }
+        stream.search.edit.text.clear();
+        stream.filter();
+        assert_eq!(stream.rows.len(), stream.next - stream.first);
     }
 
     #[test]

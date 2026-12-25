@@ -11,12 +11,14 @@ use std::{
 };
 use tape::*;
 type Result<T = ()> = std::result::Result<T, String>;
-const HELP: &str = "rune-ui-lab gate|loupe|filmstrip|perf|fuzz [CASE|--all]
+const HELP: &str = "rune-ui-lab gate|loupe|filmstrip|perf|bench|gallery|fuzz [CASE|--all]
   --app showcase|kaleidoscope|telemetry|folio|all --theme ID|vanguard|all
   --appearance light|dark|both --scale 1|1.25|1.5|2 --size WxH
   loupe --out DIR [--strict] [--key SELECTOR] [--zoom 4|8] [--pad PX]
   filmstrip --out FILE.png [--crop SELECTOR] [--frames N] [--fps N] [--diff]
   perf [--runs N] [--json FILE] [--budget-p99-ms MS]
+  bench [--scale 1.25|1.5] [--runs 3] [--budget 8.33] [--json FILE] (release only)
+  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio] [--contact-sheet]
   fuzz [--seed N] [--steps N] [--trace Compose,Esc,Wait]
   shader-proof [--scale N]
 
@@ -62,6 +64,7 @@ struct Options {
     out: Option<PathBuf>,
     key: Option<String>,
     diff: bool,
+    sheet: bool,
     zoom: usize,
     pad: usize,
     frames: usize,
@@ -97,6 +100,7 @@ fn cli() -> Result {
         out: None,
         key: None,
         diff: false,
+        sheet: false,
         zoom: 4,
         pad: 6,
         frames: 12,
@@ -108,11 +112,27 @@ fn cli() -> Result {
         steps: 128,
     };
     let mut app = String::from("showcase");
+    let bench = o.cmd == "bench";
+    let gallery = o.cmd == "gallery";
+    if bench {
+        if cfg!(debug_assertions) {
+            return Err("bench requires --release".into());
+        }
+        app = "all".into();
+        o.runs = 3;
+        o.budget = Some(8.33);
+    }
+    let mut explicit_scale = false;
+
     let mut theme = None;
     let mut modes = None;
     let mut json = None;
     while let Some(flag) = args.next() {
         match flag.as_str() {
+            "--contact-sheet" if gallery => {
+                o.sheet = true;
+                continue;
+            }
             "--diff" if o.cmd == "filmstrip" => {
                 o.diff = true;
                 continue;
@@ -156,6 +176,7 @@ fn cli() -> Result {
                 })
             }
             "--scale" => {
+                explicit_scale = true;
                 o.a.scale = v
                     .parse()
                     .ok()
@@ -173,15 +194,17 @@ fn cli() -> Result {
                 };
                 o.a.size = (dim(w)?, dim(h)?)
             }
-            "--out" if matches!(o.cmd.as_str(), "loupe" | "filmstrip") => o.out = Some(v.into()),
+            "--out" if matches!(o.cmd.as_str(), "loupe" | "filmstrip" | "gallery") => {
+                o.out = Some(v.into())
+            }
             "--key" if o.cmd == "loupe" => o.key = Some(v),
             "--crop" if o.cmd == "filmstrip" => o.key = Some(v),
             "--pad" if matches!(o.cmd.as_str(), "loupe" | "filmstrip") => o.pad = n(128)?,
             "--zoom" if o.cmd == "loupe" && matches!(v.as_str(), "4" | "8") => o.zoom = n(8)?,
             "--frames" if o.cmd == "filmstrip" => o.frames = n(256)?,
             "--fps" if o.cmd == "filmstrip" => o.fps = n(480)?,
-            "--runs" if o.cmd == "perf" => o.runs = n(1000)?,
-            "--budget-p99-ms" if o.cmd == "perf" => {
+            "--runs" if o.cmd == "perf" || bench => o.runs = n(1000)?,
+            "--budget" | "--budget-p99-ms" if o.cmd == "perf" || bench => {
                 o.budget = Some(
                     v.parse::<f64>()
                         .ok()
@@ -189,7 +212,7 @@ fn cli() -> Result {
                         .ok_or(HELP)?,
                 )
             }
-            "--json" if o.cmd == "perf" => json = Some(v),
+            "--json" if o.cmd == "perf" || bench => json = Some(v),
             "--trace" if o.cmd == "fuzz" => o.trace = Some(v),
             "--steps" if o.cmd == "fuzz" => o.steps = n(100000)?,
             "--seed" if o.cmd == "fuzz" => o.seed = v.parse().map_err(|_| HELP)?,
@@ -199,12 +222,27 @@ fn cli() -> Result {
     if o.cmd == "shader-proof" {
         return gpu::shader::proof(o.a.scale);
     }
+    if gallery {
+        if theme.is_some() || modes.is_some() || o.name.is_some() || app == "all" {
+            return Err(HELP.into());
+        }
+        theme = Some("vanguard".into());
+        modes = Some(vec![false, true]);
+        let out = o.out.as_ref().ok_or("gallery requires --out DIR")?;
+        std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    }
+    let scales = if bench && !explicit_scale {
+        vec![1.25, 1.5]
+    } else {
+        vec![o.a.scale]
+    };
     let mut cells = vec![];
     for (id, default, dark) in APPS {
         if app != "all" && app != id {
             continue;
         }
         let themes = match theme.as_deref() {
+            None if bench => vec![FrutigerAero, Lens, Painterly, LiveDither],
             None => vec![default],
             Some("all") => DirectionTheme::ALL.to_vec(),
             Some("vanguard") => VANGUARD.to_vec(),
@@ -214,7 +252,9 @@ fn cli() -> Result {
         };
         for t in themes {
             for &d in modes.as_deref().unwrap_or(&[dark]) {
-                cells.push((id, t.id(), d))
+                for &scale in &scales {
+                    cells.push((id, t.id(), d, scale))
+                }
             }
         }
     }
@@ -224,13 +264,16 @@ fn cli() -> Result {
     // Several apps expose appearance only at process initialization. Never mutate
     // process-global environment while the graphics and font workers are running.
     if let Ok(index) = std::env::var("RUNE_LAB_CELL") {
-        let &(id, t, d) = cells
+        let &(id, t, d, scale) = cells
             .get(index.parse::<usize>().map_err(|_| HELP)?)
             .ok_or(HELP)?;
         o.a.dark = d;
+        o.a.scale = scale;
         let label = format!("{id}-{t}-{}", if d { "dark" } else { "light" });
         println!("{label} {:?} @{}x", o.a.size, o.a.scale);
-        if cells.len() > 1
+        if gallery {
+            o.out = o.out.map(|p| p.join(&label));
+        } else if cells.len() > 1
             && let Some(path) = &mut o.out
         {
             *path = if o.cmd == "filmstrip" {
@@ -249,10 +292,18 @@ fn cli() -> Result {
             _ => run::<rune_ui_folio::Folio>(&o),
         };
     }
+    if bench {
+        println!(
+            "bench: {} cells, {} run(s) each, scales {scales:?}, 120 Hz, p99 < {} ms",
+            cells.len(),
+            o.runs,
+            o.budget.ok_or(HELP)?
+        );
+    }
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut failures = 0;
     let mut reports = vec![];
-    for (i, (id, t, d)) in cells.iter().enumerate() {
+    for (i, (id, t, d, scale)) in cells.iter().enumerate() {
         let mut child = Command::new(&executable);
         child
             .args(std::env::args_os().skip(1))
@@ -270,7 +321,7 @@ fn cli() -> Result {
                 .map_err(|e| e.to_string())?;
             for line in String::from_utf8_lossy(&output.stdout).lines() {
                 if let Some(data) = line.strip_prefix("LAB_JSON ") {
-                    reports.push(format!(r#"{{"app":"{id}","theme":"{t}","dark":{d},"scale":{},"width":{},"height":{},"metrics":{data}}}"#,o.a.scale,o.a.size.0,o.a.size.1))
+                    reports.push(format!(r#"{{"app":"{id}","theme":"{t}","dark":{d},"scale":{scale},"width":{},"height":{},"metrics":{data}}}"#,o.a.size.0,o.a.size.1))
                 } else {
                     println!("{line}")
                 }
@@ -293,6 +344,9 @@ fn cli() -> Result {
     if failures > 0 {
         return Err(format!("{failures}/{} cells failed", cells.len()));
     }
+    if gallery {
+        gpu::gallery::manifest(&o, &app)?;
+    }
     Ok(())
 }
 fn run<S: Demo>(o: &Options) -> Result {
@@ -307,8 +361,11 @@ fn run<S: Demo>(o: &Options) -> Result {
             S::CASES.iter().map(|c| c.name).collect::<Vec<_>>()
         ));
     }
-    if o.cmd == "perf" {
+    if matches!(o.cmd.as_str(), "perf" | "bench") {
         return gpu::perf::<S>(&cases, o);
+    }
+    if o.cmd == "gallery" {
+        return gpu::gallery::plate::<S>(o);
     }
     if o.cmd == "fuzz" {
         return fuzz::check::<S>(o, &cases);

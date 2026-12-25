@@ -132,21 +132,34 @@ impl Library {
         }
     }
 }
+const PLAYBACK: rune::WakeKey = rune::WakeKey::new(0x706c6179);
 pub fn tick(s: &mut Library, now: f64, tx: &mut Tx) -> bool {
     let changed = TickGroup([&mut s.toasts, &mut s.player.hit, &mut s.preview]).tick(now, tx);
     if !s.player.playing || s.player.dragging {
         s.player.last = None;
+        tx.cancel_wake(PLAYBACK);
         return changed;
     }
-    let delta = now - s.player.last.replace(now).unwrap_or(now);
-    let pos = s.position() + delta.max(0.) as f32;
+    let last = s.player.last.unwrap_or(now);
+    let old = s.position();
+    let pos = (f64::from(old) + (now - last).max(0.)) as f32;
     if pos >= duration(s.player.id) {
-        s.finish()
-    } else {
-        s.seek(pos)
+        s.finish();
+        if s.player.playing {
+            s.player.last = Some(now);
+            tx.wake_at_key(PLAYBACK, now + 1. - f64::from(s.position().fract()));
+        } else {
+            tx.cancel_wake(PLAYBACK);
+        }
+        return true;
     }
-    tx.wake_at(now + 0.1);
-    true
+    s.seek(pos);
+    // Carry forward only the time actually represented by the f32 position.
+    // Frequent pointer polls during a long film must not accumulate rounding drift.
+    let represented = last + f64::from(pos - old);
+    s.player.last = Some(represented);
+    tx.wake_at_key(PLAYBACK, represented + 1. - f64::from(pos.fract()));
+    changed || old.trunc() != pos.trunc() || (old == 0. && pos > 0.)
 }
 fn timeline(s: &Library, p: Paint, w: f32) -> El {
     let len = duration(s.player.id);

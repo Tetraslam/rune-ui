@@ -32,11 +32,36 @@ fn ridge(x: f32) -> f32 {
     noise(x) * 0.17 + noise(x * 4.) * 0.065 + noise(x * 19.) * 0.024 + noise(x * 87.) * 0.011
 }
 fn print(id: usize, wide: bool) -> Pixels {
-    let (w, h) = if wide { (640, 360) } else { (384, 576) };
+    let (w, h) = if wide { (320, 180) } else { (192, 288) };
     let mut data = Vec::with_capacity(w * h * 4);
     let [black, shade, mid, light] = PALETTES[(id + id / 12 * 5) % 12];
     let phase = id as f32 * 13.77;
     let kind = (id + id / 12 * 3) % 12;
+    // Mountain profiles depend on the column, not the pixel. The six layers
+    // used to evaluate 24 octaves of noise for every scanline.
+    let mut profiles = [[0.; 7]; 320];
+    if matches!(kind, 0 | 1 | 4 | 10) {
+        for (i, profile) in profiles[..w].iter_mut().enumerate() {
+            let x = i as f32 / w as f32;
+            let seed = x + phase;
+            match kind {
+                1 => profile[0] = ridge(seed * 2.),
+                10 => profile[0] = ridge(seed * 5.),
+                _ => {
+                    for (k, edge) in profile[..6].iter_mut().enumerate() {
+                        let f = k as f32;
+                        *edge = 0.44
+                            + f * 0.127
+                            + ridge(seed * 3.4 + f * 4.2)
+                            + (x - 0.5) * (f * 2.).cos() * 0.37;
+                    }
+                    if kind == 4 {
+                        profile[6] = noise(seed * 109.) * 0.075;
+                    }
+                }
+            }
+        }
+    }
     for j in 0..h {
         let y = (j as f32 - h as f32 / 2.) / w as f32
             + if wide && matches!(kind, 0 | 4 | 10) {
@@ -44,7 +69,8 @@ fn print(id: usize, wide: bool) -> Pixels {
             } else {
                 0.75
             };
-        for i in 0..w {
+        let snow_ridge = if kind == 10 { ridge(y * 5.) } else { 0. };
+        for (i, profile) in profiles[..w].iter().enumerate() {
             let x = i as f32 / w as f32;
             let u = x - 0.5;
             let v = y - 0.71;
@@ -88,8 +114,8 @@ fn print(id: usize, wide: bool) -> Pixels {
                     }
                 }
                 10 => {
-                    let peak = 0.38 + (u + 0.04).abs() * 0.87 + ridge(seed * 5.) * 0.52;
-                    let snow = u + 0.04 + (ridge(y * 5.) - 0.12) * (y - 0.42) * 2.4;
+                    let peak = 0.38 + (u + 0.04).abs() * 0.87 + profile[0] * 0.52;
+                    let snow = u + 0.04 + (snow_ridge - 0.12) * (y - 0.42) * 2.4;
                     if y > peak {
                         if snow > 0. {
                             (shade, black, (y - 0.5) * 1.27)
@@ -126,18 +152,9 @@ fn print(id: usize, wide: bool) -> Pixels {
                     } else {
                         (mid, light, y * 0.61)
                     };
-                    for k in 0..6 {
+                    for (k, &edge) in profile[..6].iter().enumerate() {
                         let f = k as f32;
-                        let edge = 0.44
-                            + f * 0.127
-                            + ridge(seed * 3.4 + f * 4.2)
-                            + (x - 0.5) * (f * 2.).cos() * 0.37;
-                        let tree = if kind == 4 {
-                            noise(seed * 109.) * 0.075
-                        } else {
-                            0.
-                        };
-                        if y > edge - tree {
+                        if y > edge - profile[6] {
                             c = (shade, black, (f / 5. + (y - edge) * 0.33).min(1.))
                         }
                     }
@@ -168,7 +185,7 @@ fn print(id: usize, wide: bool) -> Pixels {
                         && dx.abs() > 0.005
                     {
                         (light, mid, if dx < 0. { 0. } else { 0.52 })
-                    } else if y > 0.59 + ridge(seed * 2.) + 0.19 - u.abs() * 0.43 {
+                    } else if y > 0.59 + profile[0] + 0.19 - u.abs() * 0.43 {
                         (shade, black, 0.15)
                     } else {
                         (shade, light, y * 1.2)
@@ -287,7 +304,20 @@ pub fn poster(id: usize, title: &str, w: f32, wide: bool) -> El {
         title.to_uppercase()
     };
     let base = TextStyle::new(32., 700.).family(family).tracking(1.12);
-    let measured = rune::text::measure(&name, &[], base, None).0;
+    // One slot per film: the family depends only on id, and a rename replaces the slot.
+    thread_local! {
+        static WIDTHS: RefCell<HashMap<usize, (String, f32)>> = RefCell::default();
+    }
+    let measured = WIDTHS.with_borrow_mut(|widths| {
+        if let Some((cached, width)) = widths.get(&id)
+            && cached == &name
+        {
+            return *width;
+        }
+        let width = rune::text::measure(&name, &[], base, None).0;
+        widths.insert(id, (name.clone(), width));
+        width
+    });
     let size = (w * 0.86 * 32. / measured.max(1.)).min(w * 0.19);
     still(id, false).child(
         el().absolute(0., w * 1.09)
