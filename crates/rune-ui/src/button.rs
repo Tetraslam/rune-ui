@@ -242,11 +242,13 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
         // A gel: light pooling at the top, the colour deepening toward the foot.
         let top = mix_srgb(m.fill, Color::WHITE, if p.dark() { 0.20 } else { 0.34 });
         let bot = mix_srgb(m.fill, Color::BLACK, if p.dark() { 0.16 } else { 0.08 });
+        let r = p.round(radius);
+        let inset = (r * 0.32).max(2.0);
         let meniscus = rune::el()
             .key("meniscus")
-            .pin(Some(2.0), Some(1.5), Some(2.0), None)
-            .h(9.0)
-            .radius(radius.min(6.0))
+            .pin(Some(inset), Some(1.5), Some(inset), None)
+            .h((r * 0.62).max(9.0))
+            .radius((r - 1.5).max(0.0))
             .inert()
             .a11y_hidden()
             .gradient(Color::WHITE.alpha(0.48), Color::WHITE.alpha(0.07));

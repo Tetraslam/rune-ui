@@ -86,21 +86,21 @@ fn draw_series(shape: Shape, style: ChartStyle, points: &[[f32; 2]], width: f32,
             shape.stroke(stairs, width, color)
         }
         ChartStyle::Cells => {
-            // One lit cell per column, on a five-point pitch; the lead series is solid.
-            let pitch = 5.0;
+            // Sample and hold. Thin witness marks may be decimated; the signal never is.
             let mut shape = shape;
-            let mut column = f32::MIN;
+            let mut stairs: Vec<[f32; 2]> = Vec::with_capacity(points.len() * 2);
+            let mut next_tick = 0.0;
             for &[x, y] in points {
-                let cx = (x / pitch).floor() * pitch;
-                if cx <= column {
-                    continue;
+                if let Some(&[_, previous]) = stairs.last() {
+                    stairs.push([x, previous]);
                 }
-                column = cx;
-                let cy = (y / pitch).round() * pitch - pitch / 2.0;
-                let cell = [cx + 0.5, cy + 0.5, pitch - 1.0, pitch - 1.0];
-                shape = if lead { shape.rect(cell, color) } else { shape.rect(cell, color.alpha(0.55)) };
+                stairs.push([x, y]);
+                if lead && x >= next_tick {
+                    shape = shape.rect([x - 0.5, y - 2.5, 1.0, 5.0], color.alpha(0.55));
+                    next_tick = x + 7.0;
+                }
             }
-            shape
+            shape.stroke(stairs, width, color)
         }
         ChartStyle::Rough => {
             // Two passes that wander apart, as a pen does when a line is gone over.
@@ -150,7 +150,7 @@ pub fn sparkline_about(
     // A word-sized line is a measurement against a rule: it is never roughened, or a run that
     // equals the baseline would seem to wander from it.
     let style = match style_of(p) {
-        // (Nor broken into cells: at this size cells flatten runs that differ into one row.)
+        // Keep the word-sized trace free of witness marks.
         ChartStyle::Rough | ChartStyle::Cells => ChartStyle::Line,
         other => other,
     };
@@ -278,15 +278,38 @@ impl LineChart {
         self
     }
 
-    pub fn build(self, p: Paint) -> El {
+    // The frame describes observed extents, not the requested viewport or missing slots.
+    fn frame_bounds(&self) -> Option<(usize, usize, f32, f32)> {
+        let samples = self.series.iter().flat_map(|s| s.values.iter().copied().enumerate());
+        let mut bounds = (usize::MAX, 0, f32::INFINITY, f32::NEG_INFINITY);
+        for (i, v) in samples.filter(|(_, v)| v.is_finite()) {
+            bounds = (bounds.0.min(i), bounds.1.max(i), bounds.2.min(v), bounds.3.max(v));
+        }
+        bounds.2.is_finite().then_some(bounds)
+    }
+
+    pub fn build(mut self, p: Paint) -> El {
+        let style = style_of(p);
+        let frame = if style == ChartStyle::RangeFrame { self.frame_bounds() } else { None };
+        if style == ChartStyle::RangeFrame {
+            self.y_ticks.clear();
+            if let Some((_, _, min, max)) = frame {
+                self.y_ticks.push(min);
+                if max > min {
+                    self.y_ticks.push(max);
+                    self.range = (min, max);
+                }
+            }
+        }
         let (lo, hi) = self.range;
         let figure = p.tabular(p.meta());
-        // The right margin holds the longest series name, set at the lines' ends.
-        let longest = self.series.iter().map(|s| s.label.chars().count()).max().unwrap_or(0) as f32;
-        let room = if style_of(p) == ChartStyle::RangeFrame { 6.0 } else { 0.0 };
-        let margin_r = ((longest + room) * figure.size * 0.6 + 14.0).max(MARGIN_R);
         let labels: Vec<_> = self.y_ticks.iter().copied().map(tick_label).collect();
         let measure = |s: &str| rune::text::measure(s, &[], figure, None).0.ceil();
+        let end_label = |s: &Series| match (style, s.values.iter().rev().find(|v| v.is_finite())) {
+            (ChartStyle::RangeFrame, Some(last)) => format!("{}  {}", s.label, tick_label(*last)),
+            _ => s.label.clone(),
+        };
+        let margin_r = self.series.iter().map(|s| measure(&end_label(s)) + 14.0).fold(MARGIN_R, f32::max);
         let margin_l = labels.iter().map(|s| measure(s) + 8.0).fold(26.0, f32::max);
         let plot_w = (self.width - margin_l - margin_r).max(40.0);
         let plot_h = self.height;
@@ -294,25 +317,37 @@ impl LineChart {
         let y_of = |v: f32| pad + (1.0 - ((v - lo) / (hi - lo).max(f32::EPSILON)).clamp(0.0, 1.0)) * (plot_h - 2.0 * pad);
         let hair = p.hair.max(0.5);
 
-        let style = style_of(p);
         let grid = p.spec.border;
         let mut shape = Shape::new();
+        if let Some((first, last, min, max)) = frame {
+            let step = plot_w / (self.total - 1) as f32;
+            if max > min {
+                shape = shape.stroke(vec![[0.0, y_of(min)], [0.0, y_of(max)]], hair, grid);
+            }
+            if last > first {
+                shape = shape.stroke(vec![[first as f32 * step, plot_h], [last as f32 * step, plot_h]], hair, grid);
+            }
+        }
         for &tick in &self.y_ticks {
             let y = y_of(tick).round() + hair / 2.0;
             shape = match style {
                 // No rule across the data: a tick where the figure is.
-                ChartStyle::RangeFrame => shape.stroke(vec![[0.0, y], [5.0, y]], hair.max(1.0), p.spec.border_strong),
-                ChartStyle::Reticle | ChartStyle::Cells => dotted(shape, [0.0, y], [plot_w, y], 6.0, 1.0, p.spec.border_strong),
+                ChartStyle::RangeFrame => shape.stroke(vec![[0.0, y_of(tick)], [5.0, y_of(tick)]], hair, p.spec.border_strong),
+                ChartStyle::Reticle => dotted(shape, [0.0, y], [plot_w, y], 6.0, 1.0, p.spec.border_strong),
                 ChartStyle::Drafting => dotted(shape, [0.0, y], [plot_w, y], 4.0, 1.0, grid),
                 _ => shape.stroke(vec![[0.0, y], [plot_w, y]], hair, grid),
             };
         }
-        if matches!(style, ChartStyle::Reticle | ChartStyle::Drafting) {
+        if matches!(style, ChartStyle::Reticle | ChartStyle::Drafting | ChartStyle::Cells) {
             // The grid closes: an upright at every labelled step.
             let n = self.x_labels.len().max(2) - 1;
             for i in 0..=n {
                 let x = (plot_w * i as f32 / n as f32).round().min(plot_w - 0.5);
-                shape = dotted(shape, [x, pad], [x, plot_h - pad], if style == ChartStyle::Reticle { 6.0 } else { 4.0 }, 1.0, p.spec.border_strong);
+                shape = match style {
+                    ChartStyle::Cells => shape.stroke(vec![[x, pad], [x, plot_h - pad]], hair, grid),
+                    ChartStyle::Drafting => dotted(shape, [x, pad], [x, plot_h - pad], 6.0, 1.0, grid.alpha(grid.a * 0.55)),
+                    _ => dotted(shape, [x, pad], [x, plot_h - pad], 6.0, 1.0, p.spec.border_strong),
+                };
             }
         }
         let sw = stroke_width(p);
@@ -323,11 +358,11 @@ impl LineChart {
         for s in order {
             let points = scale(&s.values, lo, hi, self.total, plot_w, plot_h, pad);
             shape = draw_series(shape, style, &points, if s.lead { sw } else { (sw - 0.5).max(1.0) }, s.color, s.lead);
-            if let Some(&[x, y]) = points.last().filter(|p| p[1].is_finite()) {
-                if s.values.len() < self.total {
+            if let Some(&[x, y]) = points.iter().rev().find(|p| p[1].is_finite()) {
+                if s.values.len() < self.total && style != ChartStyle::RangeFrame {
                     shape = shape.rounded_rect([x - 2.5, y - 2.5, 5.0, 5.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.5 }, s.color);
                 }
-                ends.push((x, y, s));
+                ends.push((if style == ChartStyle::RangeFrame { plot_w } else { x }, y, s));
             }
         }
         let lead_end = ends.iter().find(|(_, _, s)| s.lead).map(|&(x, y, _)| [x, y]);
@@ -373,11 +408,9 @@ impl LineChart {
         );
         for (i, (x, top, s)) in placed.into_iter().enumerate() {
             plot = plot.child(
-                text(match (style, sample, s.values.last()) {
-                    (_, Some(i), _) => s.values.get(i).filter(|v| v.is_finite()).map_or_else(|| "–".into(), |v| format!("{v:.3}")),
-                    // Each line carries its own last figure; no legend, no rule to read it off.
-                    (ChartStyle::RangeFrame, None, Some(last)) => format!("{}  {last:.1}", s.label),
-                    _ => s.label.clone(),
+                text(match sample {
+                    Some(i) => s.values.get(i).filter(|v| v.is_finite()).map_or_else(|| "–".into(), |v| format!("{v:.3}")),
+                    None => end_label(s),
                 })
                 .key(format!("name-{i}"))
                     .absolute(x + 8.0, top)
@@ -404,7 +437,8 @@ impl LineChart {
         let mut axis = row().key("x-axis").w(plot_w).ml(margin_l).h(line + 4.0);
         let steps = self.x_labels.len().max(2) - 1;
         for (i, label) in self.x_labels.iter().enumerate() {
-            let x = plot_w * i as f32 / steps as f32 - measure(label) / 2.0;
+            let width = measure(label);
+            let x = (plot_w * i as f32 / steps as f32 - width / 2.0).clamp(0.0, (plot_w - width).max(0.0));
             axis = axis.child(text(label.clone()).key(format!("x-{i}")).absolute(x, 4.0).font(figure).color(p.faint()).nowrap());
         }
 
@@ -435,6 +469,36 @@ mod tests {
         assert_eq!([0., 0.25, 0.5, 1., -12345.5, 1e-8].map(tick_label), ["0", "0.25", "0.5", "1", "-12345.5", "1e-8"]);
     }
     use crate::theme::{Density, DirectionTheme};
+
+    #[test]
+    fn frame_uses_observations_not_axis_limits_or_missing_slots() {
+        let chart = LineChart::new("range", 360.0, 140.0).range(-100.0, 100.0)
+            .series(Series::new("a", vec![f32::NAN, 1.2, -2.0, f32::NAN], Color::BLACK))
+            .series(Series::new("b", vec![f32::NAN, 7.0, 1.0, 3.0, f32::INFINITY], Color::BLACK))
+            .total(10);
+        assert_eq!(chart.frame_bounds(), Some((1, 3, -2.0, 7.0)));
+        assert_eq!(LineChart::new("empty", 320.0, 120.0).frame_bounds(), None);
+    }
+
+    #[test]
+    fn time_labels_stay_inside_the_plot_rails() {
+        use rune::{App, AppSpec, Cx, Env};
+        let view = |_: &(), _: &mut Cx<()>| {
+            let p = Paint::themed(DirectionTheme::HardwareSpecimen, true, Density::Standard, 2.0);
+            LineChart::new("trace", 420.0, 110.0)
+                .series(Series::new("in", vec![2.0, 7.0, 3.0], p.accent()).lead())
+                .range(0.0, 8.0).y_ticks(&[0.0, 4.0, 8.0]).x_labels(&["-24h", "-12h", "now"]).build(p)
+        };
+        let spec = AppSpec::new("trace", (420.0, 140.0), || (), view);
+        let mut rt = App::new(spec).headless_runtime((420.0, 140.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let rect = |key| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
+        let [x, _, w, _] = rect("lines");
+        let [right, _, width, _] = rect("x-2");
+        assert_eq!(rect("x-0")[0], x);
+        assert!(right + width <= x + w + 0.5);
+    }
 
     #[test]
     fn charts_build_in_every_direction() {
