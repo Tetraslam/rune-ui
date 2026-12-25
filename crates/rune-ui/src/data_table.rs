@@ -35,6 +35,8 @@ pub struct ColumnOptions {
 pub struct DataTable<S> {
     table: Table<S>,
     selected: RowSelected<S>,
+    cursor: RowSelected<S>,
+    cursor_fill: Rc<std::cell::Cell<Option<rune::Color>>>,
     len: Rc<dyn Fn(&S) -> usize>,
     empty: Option<El>,
     loading: Option<El>,
@@ -62,6 +64,14 @@ impl<S: 'static> DataTable<S> {
         let state = get.clone();
         let id = Rc::new(id);
         let row = id.clone();
+        let cursor: RowSelected<S> = {
+            let get = get.clone();
+            let id = id.clone();
+            Rc::new(move |s, i| get(s).cursor() == Some(id(s, i).as_ref()))
+        };
+        let cursor_fill = Rc::new(std::cell::Cell::new(None));
+        let fill = cursor_fill.clone();
+        let active = cursor.clone();
         Self {
             table: Table::new(
                 move |s| state(s),
@@ -69,9 +79,15 @@ impl<S: 'static> DataTable<S> {
                 move |s| count(s),
                 move |s, i| row(s, i),
             )
+            .row(move |s, i, row| match fill.get() {
+                Some(color) if active(s, i) => row.fill(color),
+                _ => row,
+            })
             .scroll_wide(true)
             .keyboard_resize(true)
             .cursor_outline(true),
+            cursor,
+            cursor_fill,
             selected: Rc::new(move |s, i| get(s).is_selected(&id(s, i))),
             len,
             empty: None,
@@ -158,12 +174,23 @@ impl<S: 'static> DataTable<S> {
             Density::Standard => (34., 36., 13.),
             Density::Roomy => (42., 44., 16.),
         };
-        let (selected, ink) = crate::tree::selection(p);
+        let raw = p.theme == crate::DirectionTheme::RawText;
+        let (selected, ink) = if raw {
+            (p.text(), p.spec.bg_panel)
+        } else {
+            crate::tree::selection(p)
+        };
+        self.cursor_fill.set(raw.then_some(selected));
+        let font = if raw {
+            p.tabular(p.row_title())
+        } else {
+            p.row_title()
+        };
         let style = TableStyle {
             row_height,
             header_height,
             cell_pad,
-            font: p.row_title(),
+            font,
             mono: p.tabular(p.row_title()),
             header_font: p.label(),
             text: p.text(),
@@ -173,11 +200,11 @@ impl<S: 'static> DataTable<S> {
             selected,
             ..TableStyle::from_kit(p.k)
         };
-        let table = self
+        let mut table = self
             .table
             .cell(move |s, i, key| {
                 let c = cell(s, i, key);
-                if (self.selected)(s, i) {
+                if (self.selected)(s, i) || (raw && (self.cursor)(s, i)) {
                     c.color(ink)
                 } else {
                     c
@@ -187,7 +214,37 @@ impl<S: 'static> DataTable<S> {
             .style(style)
             .scroll_fade(crate::surface::edge_fade(p))
             .build(s, p.k);
+        style_header(&mut table, p.theme == crate::DirectionTheme::TufteDataInk);
         crate::surface::well(table, p)
+    }
+}
+
+// Rune Kit shares one rule ink across both axes and pins the native
+// resize grabber to 9pt. Keep its handlers and horizontal rule intact.
+fn style_header(node: &mut El, horizontal_only: bool) {
+    if node.key_ref() != Some("header") {
+        for child in &mut node.children {
+            style_header(child, horizontal_only);
+        }
+        return;
+    }
+    for cell in &mut node.children {
+        if horizontal_only {
+            cell.children.retain(|el| el.key_ref() != Some("rule"));
+        }
+        for handle in &mut cell.children {
+            if handle.key_ref() == Some("resize") {
+                if horizontal_only {
+                    handle.children.retain(|el| el.key_ref() != Some("line"));
+                }
+                *handle = std::mem::replace(handle, rune::el()).w(24.).pin(
+                    None,
+                    Some(2.),
+                    Some(-12.),
+                    Some(2.),
+                );
+            }
+        }
     }
 }
 
@@ -255,6 +312,51 @@ mod tests {
         )
     }
     #[test]
+    fn editorial_rules_and_terminal_cursor() {
+        for theme in [
+            crate::DirectionTheme::RawText,
+            crate::DirectionTheme::TufteDataInk,
+        ] {
+            let p = Paint::themed(theme, false, Density::Compact, 1.25);
+            let mut state = DataTable::<TableState>::state("grid");
+            state.select("current");
+            state.clear_selection();
+            let mut rt = Runtime::new(
+                (state, p),
+                |s, _| {
+                    let p = s.1;
+                    DataTable::new(
+                        |s: &(TableState, Paint)| &s.0,
+                        |s| &mut s.0,
+                        |_| 1,
+                        |_, _| "current".into(),
+                    )
+                    .column(p, "a", "A", 140., false)
+                    .column(p, "b", "B", 140., true)
+                    .build(p, s, |_, _, _| number(7), |_, _, _, _| {})
+                    .h(180.)
+                },
+                (360., 180.),
+                Env::new(false, 1.25),
+            );
+            rt.frame(0.);
+            rt.frame(0.1);
+            let els = rt.elements();
+            if theme == crate::DirectionTheme::RawText {
+                assert!(
+                    els.iter()
+                        .any(|e| e.key.as_deref() == Some("current") && e.fill == p.text())
+                );
+                assert!(els.iter().any(
+                    |e| e.text.as_deref() == Some("7") && e.text_color == Some(p.spec.bg_panel)
+                ));
+            } else {
+                assert!(els.iter().any(|e| e.key.as_deref() == Some("rule")));
+                assert!(!els.iter().any(|e| e.key.as_deref() == Some("line")));
+            }
+        }
+    }
+    #[test]
     fn cached_headers_and_empty_slots() {
         WIDTHS.with_borrow_mut(|c| c.clear());
         let p = Paint::new(false, Density::Roomy, 1.);
@@ -311,6 +413,13 @@ mod tests {
             .filter(|e| e.role == "columnheader")
             .map(|e| e.rect)
             .collect::<Vec<_>>();
+        let elements = rt.elements();
+        let handles: Vec<_> = elements
+            .iter()
+            .filter(|e| e.key.as_deref() == Some("resize"))
+            .collect();
+        assert!(!handles.is_empty());
+        assert!(handles.iter().all(|e| e.rect[2] >= 24. && e.rect[3] >= 24.));
         assert_eq!(headers.len(), 2);
         assert!(headers[0][0] + headers[0][2] <= headers[1][0] + 0.5);
         assert!(headers[1][2] > 100.);

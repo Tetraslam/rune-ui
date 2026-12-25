@@ -123,7 +123,7 @@ fn list_pane(s: &App, p: Paint) -> El {
     let peek = s.reader.open;
 
     // A tab owns its collection. Within it, surviving rows close the gap after an archive.
-    let mut rows = ornament::SelectionTrack::new(col().key("mail-rows").w_full().pt(4.0).pb(2.0 * list::row_height(p)).instant_changes())
+    let mut rows = ornament::SelectionTrack::new(col().key("mail-rows").w_full().pt(4.0).pb(list::row_height(p)).instant_changes())
         .projection(s.split.key(), p);
     if visible.is_empty() {
         rows = rows.push(nothing(s, p));
@@ -167,6 +167,7 @@ fn list_pane(s: &App, p: Paint) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
+        .pb(if p.spec.bg_well.is_some() { 0.0 } else { 20.0 })
         .child(toolbar(s, p))
         .child(p.divider())
         .child(surface::well(rows.build().key("mail-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
@@ -193,7 +194,7 @@ fn nothing(s: &App, p: Paint) -> El {
 
 /// The prose measure: as wide as the pane allows, never wider than reads well.
 const MEASURE: f32 = 600.0;
-const READER_PX: f32 = 32.0;
+const READER_PX: f32 = 24.0;
 
 fn reader(s: &App, p: Paint) -> El {
     let Some(t) = s.open_thread() else {
@@ -219,8 +220,8 @@ fn reader(s: &App, p: Paint) -> El {
         .min_h(0.0)
         .motion(motion::fold(p))
         .child(surface::well(
-            col().key("reader-scroll").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(26.0).pb(44.0)
-                .child(page).motion(motion::fold(p))
+            col().key("reader-scroll").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(20.0).pb(p.reading().line_height)
+                .child(page).motion(motion::fold(p)).mb(if p.spec.bg_well.is_some() { 0.0 } else { 8.0 })
                 .scroll(ScrollSpec::default())
                 // Prose dissolves under the head and above the reply; it is never cut mid-line.
                 .scroll_fade(surface::edge_fade(p)),
@@ -265,12 +266,23 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
         who = ornament::register(p, "who", &[("No.", format!("{:02}", index + 1)), ("From", m.from.to_owned()), ("Received", m.when.to_owned()), ("Enclosed", files)]);
     }
     // The thread opens the way the direction opens a text; later messages begin plainly.
-    let body = Prose::new("body", m.body).lead(index == 0).build(p);
+    let mut body = Prose::new("body", m.body).lead(index == 0).build(p);
+    // A split reader is narrower than an essay. Keep its face and tighten
+    // long-form leading without displacing illuminated or raised initials.
+    let mut font = p.reading();
+    if p.spec.idiom.lead == rune_ui::Lead::Plain && font.line_height > 21.0 {
+        font.size = font.size.min(15.0);
+        font.line_height = 21.0;
+        body = body.gap(9.0);
+        for paragraph in &mut body.children {
+            *paragraph = std::mem::replace(paragraph, el()).font(font);
+        }
+    }
     let blocks = surface::blocks(p);
-    let mut section = col().key(format!("msg-{index}")).w_full().gap(8.0).child(who).child(body);
+    let mut section = col().key(format!("msg-{index}")).w_full().gap(6.0).child(who).child(body);
     // On a continuous page a rule parts one message from the next; set as blocks, each is its own.
     if !blocks {
-        section = section.pt(18.0).pb(8.0).border_sides([p.hair.max(0.5), 0.0, 0.0, 0.0], p.spec.border);
+        section = section.pt(12.0).border_sides([p.hair.max(0.5), 0.0, 0.0, 0.0], p.spec.border);
     }
     if !m.files.is_empty() {
         let mut files = row().key("files").pt(6.0).gap(6.0).flex_wrap();
@@ -285,7 +297,7 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
         }
         section = section.child(files);
     }
-    if blocks { surface::block(section, p, index).mt(14.0) } else { section.pb(18.0) }
+    if blocks { surface::block(section, p, index).mt(14.0) } else { section.pb(12.0) }
 }
 
 /// The reply: one quiet line until it is wanted, then the composer in its place.
@@ -347,5 +359,28 @@ fn join(names: &[&str]) -> String {
         [] => String::new(),
         [one] => (*one).to_owned(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+#[test]
+fn reading_clearance() {
+    use rune_ui::DirectionTheme::{SwissTypographic, TufteDataInk, WarmPaper};
+    for theme in [WarmPaper, TufteDataInk, SwissTypographic] {
+        for scale in [1.25, 1.5] {
+            let mut rt = rune::Runtime::new(App::default(), crate::frame::view, crate::state::WINDOW, rune::Env::new(false, scale));
+            rt.state.set_theme(theme);
+            rt.frame(0.0);
+            rt.settle_all();
+            rt.frame(1.0);
+            let bottom = |r: [f32; 4]| r[1] + r[3];
+            let reader = rt.presented("reader-scroll").unwrap().0;
+            let paragraph = rt.presented("msg-1/body/p-2").unwrap().0;
+            assert!(bottom(paragraph) + 24.0 <= bottom(reader), "{theme:?} {scale}: {paragraph:?}");
+            if theme == SwissTypographic {
+                let list = rt.presented("mail-scroll").unwrap().0;
+                let sender = rt.presented("row-expenses/lead/sender").unwrap().0;
+                assert!(sender[1] >= bottom(list) || bottom(sender) <= bottom(list));
+            }
+        }
     }
 }

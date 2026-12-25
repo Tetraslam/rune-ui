@@ -83,6 +83,17 @@ fn trend(ix: usize, incident: Incident, second: usize) -> Vec<f32> {
     data.push(tail);
     data
 }
+fn latency_range(values: &[f32]) -> (f32, f32) {
+    let Some(&first) = values.first() else {
+        return (0., 1.);
+    };
+    let (lo, hi) = values
+        .iter()
+        .fold((first, first), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    let pad = ((hi - lo) * 0.1).max(0.1);
+    (lo - pad, hi + pad)
+}
+
 fn table(s: &App, p: Paint, w: f32) -> El {
     let curves = s.fleet.curves(s.second, s.incident);
     let unit = (w - 44.) / 100.;
@@ -103,7 +114,7 @@ fn table(s: &App, p: Paint, w: f32) -> El {
     ] {
         table = table.column(p, k, t, n * unit, right);
     }
-    let built = table.build(
+    table.build(
         p,
         s,
         move |s, i, col| {
@@ -122,7 +133,7 @@ fn table(s: &App, p: Paint, w: f32) -> El {
                     p,
                     name,
                     &curves.services[ix],
-                    (0., 200.),
+                    latency_range(&curves.services[ix]),
                     unit * 27. - 28.,
                     if fault {
                         rune_ui::Tone::Danger
@@ -137,10 +148,7 @@ fn table(s: &App, p: Paint, w: f32) -> El {
             s.fleet.table.set_sort(col, dir);
             s.fleet.sort(s.incident)
         },
-    );
-    target(built, "resize", |el| {
-        el.w(24.).pin(None, Some(2.), Some(-12.), Some(2.))
-    })
+    )
 }
 // Minute-indexed replay: each zoom level ends at the same sample. The
 // two channels share traffic pressure but have independent queueing tails.
@@ -260,7 +268,7 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(text(p.format_title(title)).font(p.title()).color(p.text()))
+                .child(text(title).font(p.title()).color(p.text()))
                 .child(space())
                 .child(text(readout).font(p.tabular(p.title())).color(ink)),
         )
@@ -295,9 +303,8 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         ("QUORUM", Approve),
     ])
     .build(p);
-    let status = p.format_title(status);
     let display = p.display();
-    let natural = fonts::measure_cached(display, &status).max(1.);
+    let natural = fonts::measure_cached(display, status).max(1.);
     let nerv = p.theme == DirectionTheme::EvangelionNerv;
     let squeeze = if nerv { 0.78 } else { 1. };
     let large = rune::TextStyle {
@@ -316,7 +323,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         .gap(24.)
         .child(
             col()
-                .w(fonts::measure_cached(large, &status).ceil().max(128.) + 16.)
+                .w(fonts::measure_cached(large, status).ceil().max(128.) + 16.)
                 .child(tag(p, "CLUSTER STATE"))
                 .child(
                     text(status)
@@ -445,7 +452,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         .child(charts)
         .child(rule(p));
     let services = row()
-        .h(40.)
+        .h(48.)
         .w_full()
         .px(20.)
         .center_y()
@@ -503,6 +510,8 @@ mod tests {
             for i in 0..SERVICES.len() {
                 let values = trend(i, incident, 87);
                 assert_eq!(values.last().copied(), Some(service(i, incident).3 as f32));
+                let (lo, hi) = latency_range(&values);
+                assert!(values.iter().all(|v| lo < *v && *v < hi));
                 assert!(values.iter().all(|v| (0.0..=200.).contains(v)));
             }
         }

@@ -131,6 +131,7 @@ impl TitlePlate {
         };
         plate.child(title).children(self.subtitle.map(|s| {
             text(s)
+                .key("subtitle")
                 .font(p.reading())
                 .color(p.muted())
                 .w_full()
@@ -328,6 +329,14 @@ impl Marginalia {
     pub fn wide(&self) -> bool {
         self.width >= self.threshold()
     }
+    /// Width available after applying rail, clearance and stacking rules.
+    pub fn main_width(&self) -> f32 {
+        if self.wide() {
+            self.width - self.gutter - self.rail
+        } else {
+            self.width
+        }
+    }
     /// Place a rail-triggered card and each deeper card towards the reserved lane.
     pub fn popover(&self, popover: Popover) -> Popover {
         popover
@@ -390,6 +399,8 @@ mod tests {
             );
             rt.frame(0.);
             let [x, y, width, _] = rt.presented("note").unwrap().0;
+            let layout = Marginalia::new(el(), el()).measure(w);
+            assert_eq!(layout.main_width(), rt.presented("main").unwrap().0[2]);
             assert_eq!(x > 0., wide);
             assert_eq!(y > 0., !wide);
             assert_eq!(width, if wide { 212. } else { w });
@@ -447,6 +458,8 @@ mod tests {
     fn mastheads_and_strips() {
         for theme in [
             DirectionTheme::SwissTypographic,
+            DirectionTheme::RawText,
+            DirectionTheme::RetroWin95,
             DirectionTheme::EvangelionNerv,
             DirectionTheme::LiveDither,
             DirectionTheme::HardwareSpecimen,
@@ -478,6 +491,8 @@ mod tests {
                 rune::Env::new(false, 1.),
             );
             rt.frame(0.);
+            let p = Paint::themed(theme, false, crate::Density::Standard, 1.);
+            assert!((rt.presented("subtitle").unwrap().0[3] - p.reading().line_height).abs() <= 1.);
             let lead = rt.presented("lead").unwrap().0;
             let second = rt.presented("second").unwrap().0;
             assert!(second[0] > lead[0]);
