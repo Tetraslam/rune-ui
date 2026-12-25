@@ -380,7 +380,7 @@ impl SelectionTrack {
     /// Keep row identities within one projection. A different tab replaces the collection.
     pub fn projection(mut self, key: &str, p: Paint) -> Self {
         self.rows = self.rows.key(format!("tracks-{key}")).transition(rune::Transition::none());
-        if !p.reduced_motion { self.rows = self.rows.animated_changes().motion(crate::motion::FOLD).child_exit_motion(rune::Curve::tween(0.05, rune::Easing::EASE_OUT)); }
+        if glides(p) { self.rows = self.rows.animated_changes().motion(crate::motion::FOLD).child_exit_motion(rune::Curve::tween(0.05, rune::Easing::EASE_OUT)); }
         self
     }
 
