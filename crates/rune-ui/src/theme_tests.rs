@@ -31,7 +31,9 @@ fn vanguard_chrome_keeps_its_material_in_both_appearances() {
         let win = paint(DirectionTheme::RetroWin95);
         let face = color::srgb(if dark { 0x343b44 } else { 0xc0c0c0 });
         assert_eq!(win.spec.bg_window, face);
-        assert_eq!(win.spec.bg_well, Some(face));
+        let well = color::srgb(if dark { 0x1b2028 } else { 0xffffff });
+        assert_eq!(win.spec.bg_well, Some(well));
+        assert_eq!(crate::surface::control_fill(win, false), well);
         for level in SurfaceLevel::ALL {
             assert_eq!(level.fill(win), face);
             assert!(level.drops(paint(DirectionTheme::UkiyoeWoodblock)).is_empty());
@@ -40,7 +42,7 @@ fn vanguard_chrome_keeps_its_material_in_both_appearances() {
         assert_eq!(nerv.danger(), nerv.spec.status.danger.signal);
         assert_ne!(nerv.danger(), nerv.accent());
         assert_ne!(nerv.muted(), nerv.accent());
-        assert!(SurfaceLevel::Panel.backdrop_blur(paint(DirectionTheme::FrutigerAero)).is_some());
+        assert_eq!(SurfaceLevel::Panel.backdrop_blur(paint(DirectionTheme::FrutigerAero)), Some(10.));
     }
 }
 

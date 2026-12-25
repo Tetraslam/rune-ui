@@ -585,7 +585,7 @@ fn header_dressing(p: Paint) -> (Vec<El>, bool) {
             (vec![ornament::divider_in(p, "header-foot", s.border_strong).absolute(0.0, h - dh)], false)
         }
         HeaderStyle::Overline => {
-            let top = el().key("header-overline").absolute(0.0, 0.0).w_full().h(3.0).fill(s.border_strong).a11y_hidden();
+            let top = el().key("header-overline").absolute(0.0, 0.0).w_full().h(if p.theme == crate::DirectionTheme::SwissTypographic { 2.0 } else { 3.0 }).fill(s.border_strong).a11y_hidden();
             (vec![top], true)
         }
     }
@@ -612,13 +612,12 @@ fn header_title(p: Paint, title: &str) -> El {
     match s.idiom.header {
         HeaderStyle::Cartouche => row()
             .key("title-cartouche")
-            .h(28.0)
-            .px(10.0)
-            .center_y()
+            .border(1.5, s.border_strong)
+            .fill(s.bg_panel)
+            .padding(3.5)
             .shrink()
             .min_w(0.0)
-            .fill(s.header_fill)
-            .child(label),
+            .child(row().h(28.0).px(10.0).center_y().shrink().min_w(0.0).fill(s.header_fill).child(label)),
         HeaderStyle::Slab => {
             let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
             row()

@@ -299,9 +299,9 @@ impl Segmented {
     pub(crate) fn needs(&self, p: Paint) -> Vec<f32> {
         let (font, pad) = (selected_font(p), 2.0 * self.padding_x(p));
         // Written choices carry their mark in the text, so it is measured with them.
-        let mark = if SegLook::of(p) == SegLook::Written { rune::text::measure("(*) ", &[], font, None).0.ceil() } else { 0.0 };
+        let mark = if SegLook::of(p) == SegLook::Written { crate::fonts::measure_cached(font, "(*) ").ceil() } else { 0.0 };
         let floor = self.floor;
-        let needs: Vec<f32> = self.labels.iter().map(|l| (rune::text::measure(l, &[], font, None).0.ceil() + pad + mark).max(floor)).collect();
+        let needs: Vec<f32> = self.labels.iter().map(|l| (crate::fonts::measure_cached(font, l).ceil() + pad + mark).max(floor)).collect();
         if SegLook::of(p) == SegLook::Written && floor > 0.0 {
             // Written, the marks are a column: every choice takes the widest one's width.
             let widest = needs.iter().copied().fold(0.0, f32::max).max(floor + mark);
@@ -414,8 +414,8 @@ impl Segmented {
                 .px(pad)
                 .center_y()
                 .rounded_for(p, inner_r)
-                .keyboard_focus_only()
-                .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2);
+                .keyboard_focus_only();
+            seg = crate::interact::focus_ring(seg, p, 0.);
             // An off segment doesn't light under the pointer, as a native disabled item doesn't.
             // A bank of keys: every choice is a button, and the chosen one is the one held in.
             if look == SegLook::Keys && !checked {

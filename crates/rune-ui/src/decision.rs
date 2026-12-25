@@ -273,7 +273,7 @@ impl DecisionCard {
     /// The fact labels' column: the widest label in [`Paint::description`], held inside
     /// [`FACT_LABEL_RANGE`]; the middle of the old fixed column with no facts to measure.
     pub fn fact_label_width(&self, p: Paint) -> f32 {
-        let widest = self.facts.iter().map(|(label, ..)| rune::text::measure(label, &[], p.description(), None).0.ceil());
+        let widest = self.facts.iter().map(|(label, ..)| crate::fonts::measure_cached(p.description(), label).ceil());
         match widest.filter(|w| w.is_finite()).reduce(f32::max) {
             Some(w) => w.clamp(FACT_LABEL_RANGE.0, FACT_LABEL_RANGE.1),
             None => FACT_LABEL_W,

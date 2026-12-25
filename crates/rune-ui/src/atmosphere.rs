@@ -15,8 +15,12 @@ pub fn layer(p: Paint) -> Option<El> {
         Atmosphere::None => return None,
         Atmosphere::Wash => wash(p),
         Atmosphere::Bokashi => {
-            let blue = srgb(if p.dark() { 0x080f1a } else { 0x345774 });
-            plane().child(el().w_full().h(148.).gradient(blue.alpha(0.34), blue.alpha(0.)))
+            let sky = srgb(if p.dark() { 0x080f24 } else { 0x123f68 });
+            let horizon = srgb(if p.dark() { 0x52658a } else { 0xd39946 });
+            plane().child(el().w_full().h(216.).linear_gradient(std::f32::consts::PI, [
+                (0., sky.alpha(0.52)), (0.46, sky.alpha(0.04)),
+                (0.66, horizon.alpha(0.23)), (1., horizon.alpha(0.)),
+            ]))
         }
         Atmosphere::WindowLight => {
             let sun = srgb(if p.dark() { 0xff9863 } else { 0xffefbc });
@@ -38,8 +42,8 @@ pub fn layer(p: Paint) -> Option<El> {
 
 // A margin is a periodic strip measured in points. Only the *length* repeats;
 // a wide window exposes more of the same sheet instead of stretching the tooth.
-const LENGTH: usize = 1024;
-const DEPTH: usize = 144;
+const LENGTH: usize = 512;
+const DEPTH: usize = 72;
 fn margin(side: usize, dark: bool) -> Pixels {
     let vertical = side < 2;
     let (w, h) = if vertical { (DEPTH, LENGTH) } else { (LENGTH, DEPTH) };
@@ -59,7 +63,7 @@ fn margin(side: usize, dark: bool) -> Pixels {
             let pool = field(8, 0);
             let tooth = field(186, 4);
             let reach = 29. + 90. * pool + 26. * (field(34, 9) - 0.5) + 9. * (tooth - 0.5);
-            let depth = (1. - v / reach).clamp(0., 1.);
+            let depth = (1. - 2. * v / reach).clamp(0., 1.);
             let dilution = depth * depth * (3. - 2. * depth);
             let alpha = dilution * (0.055 + 0.26 * pool) * (0.55 + 0.9 * tooth);
             let tint = (field(4, 13) * 2.6 - 0.65).clamp(0., 1.);
@@ -77,7 +81,7 @@ thread_local! {
 }
 fn wash(p: Paint) -> El {
     let strips = if p.dark() { &NIGHT } else { &DAY };
-    let (w, h) = (DEPTH as f32, LENGTH as f32);
+    let (w, h) = (2. * DEPTH as f32, 2. * LENGTH as f32);
     let side = |i: usize| {
         strips.with(|tiles| {
             if i < 2 {
@@ -113,23 +117,25 @@ fn wash(p: Paint) -> El {
 fn window_light(p: Paint) -> El {
     thread_local! {
         static PANE: Pixels = {
-            let mut rgba = Vec::with_capacity(512 * 320 * 4);
-            for y in 0..320 {
-                let v = y as f32 / 320.;
+            let mut rgba = Vec::with_capacity(256 * 160 * 4);
+            for y in 0..160 {
+                let v = y as f32 / 160.;
                 let spread = 0.023 + 0.065 * v;
                 let pane = |d: f32, width: f32| {
                     let t = ((width + spread - d.abs()) / (2. * spread)).clamp(0.,1.);
                     t*t*(3.-2.*t)
                 };
                 let row = pane(v - 0.065, 0.14) + pane(v - 0.39, 0.135);
-                for x in 0..512 {
-                    let u = x as f32 / 512. - 0.44 * v;
+                for x in 0..256 {
+                    let u = x as f32 / 256. - 0.44 * v;
                     let col = pane(u - 0.075, 0.097) + pane(u - 0.31, 0.105);
-                    let transmission = (row*col*(1.-v).powi(2)).clamp(0.,1.);
+                    let orb = |x: f32, y: f32, r: f32| pane(((u + 0.44*v - x)*1.6_f32).hypot(v-y), r);
+                    let bloom = 0.18 * orb(0.49, 0.14, 0.041) + 0.12 * orb(0.56, 0.21, 0.024);
+                    let transmission = (row*col*(1.-v).powi(2) + bloom).clamp(0.,1.);
                     rgba.extend([255,255,255,(255.*transmission) as u8]);
                 }
             }
-            Pixels::from_rgba(512,320,rgba)
+            Pixels::from_rgba(256,160,rgba)
         };
     }
     let beam = if p.dark() {
@@ -137,7 +143,7 @@ fn window_light(p: Paint) -> El {
     } else {
         srgb(0xfff2cc).alpha(0.68)
     };
-    plane().pixels(&PANE.with(Clone::clone)).pixels_tint(beam)
+    plane().pixels_fit(&PANE.with(Clone::clone), rune::SurfaceFit::Fill).surface_anchor(rune::Align::Start, rune::Align::Start).pixels_tint(beam)
 }
 
 #[cfg(test)]

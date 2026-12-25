@@ -73,6 +73,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             d.surfaces(0x111110, 0x151514, 0x1a1a18, 0x222220, 0x2e2e2b).inks(0xf0efe9, 0xf2a41c).primary(0xf0efe9)
         } else {
             d.surfaces(0xe6e5e0, 0xebeae4, 0xf2f1ec, 0xfaf9f5, 0xffffff).inks(0x181816, 0xd94f04).primary(0x1c1c1a)
+                .quiet_inks(0x50504c, 0x5d5d59)
         })
         .shadow(0x10100e)
         .build_of(SurfaceStyle::StudioLit, 0.5, Radii { xs: 2.0, sm: 3.0, md: 5.0, lg: 7.0, xl: 9.0 }, true)
@@ -262,7 +263,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(LabelStyle::Plain, LabelInk::Ink)
                 .badge(BadgeStyle::Plain)
                 .marker(Marker::Square)
-                .header(HeaderStyle::Plain),
+                .header(HeaderStyle::Overline),
         )
         .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),
@@ -315,5 +316,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         _ => d,
     };
-    draft.build()
+    let mut spec = draft.build();
+    if theme == DirectionTheme::SwissTypographic {
+        spec.focus = spec.ink;
+    }
+    spec
 }

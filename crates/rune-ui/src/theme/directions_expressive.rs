@@ -154,11 +154,13 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         DirectionTheme::Lens => (if dark {
             d.surfaces(0x091728, 0x102638, 0x102130, 0x192f42, 0x203b51)
                 .inks(0xe9ebf5, 0xf2b880)
+                .quiet_inks(0xcbd4e4, 0xbac8db)
                 .backdrop(0x132f49, 0x090f20)
                 .glow(0xffc98a)
         } else {
             d.surfaces(0xe6ebf4, 0xeaeef6, 0xfcfbf9, 0xffffff, 0xffffff)
                 .inks(0x2c3140, 0x4f79c7)
+                .quiet_inks(0x505666, 0x5c6271)
                 .backdrop(0xbadcf4, 0xffefd1)
                 .glow(0xfff6dc)
         })
@@ -308,13 +310,14 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .inks(0xffffff, 0x9cc4ff)
                 .bevel(0xa0a0a0, 0x000000)
                 .borders(0x000000, 0x5a5a5a)
-                .well(0x343b44)
+                .well(0x1b2028)
         } else {
             d.surfaces(0xc0c0c0, 0xc0c0c0, 0xc0c0c0, 0xc0c0c0, 0xc0c0c0)
                 .inks(0x000000, 0x000080)
+                .quiet_inks(0x303030, 0x3b3b3b)
                 .bevel(0xffffff, 0x808080)
                 .borders(0x000000, 0x808080)
-                .well(0xc0c0c0)
+                .well(0xffffff)
         })
         .select(0x000080)
         .header(0x000080)
@@ -345,10 +348,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         // Aero: sky and water behind glass. Gloss is kept for what you can press.
         DirectionTheme::FrutigerAero => (if dark {
-            d.surfaces(0x073644, 0x0a3944, 0x092a38, 0x103843, 0x164659)
-                .inks(0xe8f6ff, 0x4fc3ff)
-                .backdrop(0x065072, 0x063531)
-                .glow(0x7fe3ff)
+            d.surfaces(0x041c28, 0x062b34, 0x07252e, 0x0a333d, 0x10404b)
+                .inks(0xe8faff, 0x5ce1ff)
+                .quiet_inks(0xc0e2e4, 0xadd3d9)
+                .backdrop(0x041c28, 0x06443f)
+                .glow(0x5ce1ff)
                 .select(0x1b7fc4)
         } else {
             d.surfaces(0xa9d8f4, 0xb4ddf5, 0xe1f3fc, 0xeefaff, 0xf7fcff)

@@ -87,11 +87,11 @@ impl TabBar {
         let width_of = |item: &TabItem| {
             let label = if spec.type_voice.label_uppercase { item.label.to_uppercase() } else { item.label.clone() };
             let label = if style == TabStyle::Bracket { format!("[{label}]") } else { label };
-            let measure = |font| rune::text::measure(&label, &[], font, None).0.ceil();
+            let measure = |font| crate::fonts::measure_cached(font, &label).ceil();
             let count = item
                 .count
                 .filter(|&n| n > 0)
-                .map_or(0., |n| 5. + rune::text::measure(&n.to_string(), &[], p.tabular(p.tag()), None).0.ceil());
+                .map_or(0., |n| 5. + crate::fonts::measure_cached(p.tabular(p.tag()), &n.to_string()).ceil());
             measure(p.strong()).max(measure(p.row_title())) + count + 2. * tab_px(style) + if item.icon.is_some() { 18. } else { 0. }
         };
         // A strip wider than its room scrolls sideways under the wheel, fading at the edge it
@@ -142,28 +142,34 @@ impl TabBar {
                 .center_y()
                 .keyboard_focus_only()
                 .focusable(true)
-                .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, -1.0), crate::interact::ring(p).2)
                 .instant_changes()
                 .motion(rune::Spring::NONE);
+
+            if style == TabStyle::Folder {
+                // Lift the painted cap, never the hit target. Both joints stay mounted
+                // when a pick transfers the unbroken page edge to its neighbour.
+                let cap = el().key("folder-cap").pin(Some(0.), Some(-2.), Some(0.), Some(0.)).inert().a11y_hidden();
+                let cap = if on {
+                    cap.fill(spec.bg_panel)
+                        .box_shadow(Shadow { x: 1., y: 1., color: spec.bevel_light, inset: true, ..Shadow::default() })
+                        .box_shadow(Shadow { x: -1., color: spec.bevel_dark, inset: true, ..Shadow::default() })
+                        .border_sides([1., 1., 0., 1.], spec.border_strong)
+                } else { cap };
+                let seam = el().key("tab-seam").pin(Some(0.), None, Some(0.), Some(-1.)).h(1.)
+                    .fill(if on { spec.bg_panel } else { spec.border_strong }).inert().a11y_hidden();
+                tab = tab.child(cap).child(seam);
+            }
+            tab = crate::interact::focus_ring(tab, p, -1.);
 
             // Knockout ink and its ground must arrive together, even during a reversal.
             // Only low-contrast indicators travel under neighbouring labels.
             let fixed = matches!(style, TabStyle::Invert | TabStyle::Slab | TabStyle::Gloss | TabStyle::Boxed)
-                || (!ornament::glides(p) && style == TabStyle::Folder);
+                || style == TabStyle::Folder;
             let dress = |plate: El| match (on, style) {
                 (true, TabStyle::Pill) => p.corner(plate, radius).fill(surface::tint(p, 0.11, 0.07)),
                 (true, TabStyle::Underline) if spec.sketch => plate.children(crate::sketch::underline(p, "tab-rule", spec.accent)),
                 (true, TabStyle::Underline) => plate.absolute(left, STRIP_PAD + h - 2.).h(2.).fill(spec.accent),
                 (true, TabStyle::Invert) => p.corner(plate, radius).fill(spec.primary_fill),
-                (true, TabStyle::Folder) => {
-                    // A raised index tab: lit on top and at the sides, open to the page below.
-                    let (light, shade) = (spec.bevel_light, spec.bevel_dark);
-                    plate
-                        .fill(spec.bg_panel)
-                        .box_shadow(Shadow { x: 1.0, y: 1.0, blur: 0.0, color: light, inset: true, ..Shadow::default() })
-                        .box_shadow(Shadow { x: -1.0, blur: 0.0, color: shade, inset: true, ..Shadow::default() })
-                        .border_sides([1.0, 1.0, 0.0, 1.0], spec.border_strong)
-                }
                 (true, TabStyle::Slab) => plate.fill(spec.primary_fill).slant(ornament::LEAN).box_shadow(Shadow {
                     x: 2.,
                     y: 2.,
@@ -200,7 +206,6 @@ impl TabBar {
             }
             left += width + gap;
             tab = match (on, style) {
-                (false, TabStyle::Folder) => tab.border_sides([0.0, 0.0, 1.0, 0.0], spec.border_strong),
                 (false, TabStyle::Gloss) => p.corner(tab, h / 2.0).hover_fill(p.k.c.hover),
                 (false, TabStyle::Pill | TabStyle::Invert | TabStyle::Boxed) => p.corner(tab, radius).hover_fill(p.k.c.hover),
                 _ => tab,
@@ -216,7 +221,7 @@ impl TabBar {
             };
             // Unselected tabs take the hover in their ink where the idiom has no fill to tint.
             let mut label = text(lbl).key("label").font(if on { p.strong() } else { p.row_title() }).color(fg).nowrap();
-            if !on && matches!(style, TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket | TabStyle::Slab | TabStyle::Folder) {
+            if !on && matches!(style, TabStyle::Underline | TabStyle::Plain | TabStyle::Bracket | TabStyle::Slab) {
                 tab = tab.hover_group();
                 label = label.group_color(p.text());
             }
@@ -260,6 +265,48 @@ mod tests {
         let ids = ["all", "unread", "starred"];
         assert_eq!(cycle_tab(&ids, "all", -1), "starred");
         assert_eq!(cycle_tab(&ids, "starred", 1), "all");
+    }
+
+    #[test]
+    #[ignore = "requires headless GPU rasterization"]
+    fn folder_focus_is_one_device_pixel_on_one_off() -> Result<(), String> {
+        use rune::{App, AppSpec, col, tooling::HeadlessStepperConfig};
+        let spec = AppSpec {
+            fonts: crate::fonts::FONTS,
+            families: crate::fonts::FAMILIES,
+            ..AppSpec::new("Folder proof", (1280., 800.), || (), |_, _| {
+                let p = Paint::themed(DirectionTheme::RetroWin95, false, Density::Standard, 2.);
+                let tabs = TabBar::new("folders", vec![
+                    TabItem::new("general", "General"),
+                    TabItem::new("archive", "Archiving"),
+                    TabItem::new("rules", "Rules"),
+                ], "general").build(p);
+                let field = surface::control_field(row().h(28.).center_y().px(8.), p, 0., false)
+                    .child(text("Personal folders").font(p.row_title()).color(p.text()));
+                let list = col().padding(8.).gap(4.).children(["Inbox", "Drafts", "Sent", "Archive"]
+                    .map(|name| text(name).font(p.row_title()).color(p.text())));
+                col().size(1280., 800.).fill(p.spec.bg_panel).center().child(
+                    col().w(410.).child(tabs).child(col().padding(12.).gap(8.)
+                        .child(field).child(surface::well(list, p).h(160.))
+                        .child(crate::Button::new("Apply").key("apply").build(p))))
+            })
+        };
+        let mut gpu = App::new(spec).headless_stepper(HeadlessStepperConfig::default().size(1280., 800.).scale(2.))?;
+        gpu.step_frames(2)?;
+        gpu.runtime_mut().update(|_, tx| tx.focus("tab-general", true));
+        gpu.step_frames(12)?;
+        let [x, y, _, h] = gpu.runtime().presented("tab-general").unwrap().0;
+        let frame = gpu.read_rgba_buffer()?;
+        let pixels = rune::FramePixels { width: 2560, height: 1600, scale: 2., rgba: frame.bytes.into() };
+        if let Some(dir) = std::env::var_os("RUNE_MATERIAL_PROOFS") {
+            std::fs::write(std::path::PathBuf::from(dir).join("folder.png"), pixels.to_png().unwrap()).unwrap();
+        }
+        let start = ((2. * y).round() as usize + 10) * 2560 + (2. * x).round() as usize + 20;
+        let dots: Vec<_> = (start..start + 32).map(|i| pixels.rgba[4 * i]).collect();
+        assert!(dots.windows(2).all(|w| w[0].abs_diff(w[1]) > 100), "{dots:?} at {x},{y}");
+        let seam = (2. * (y + h)).round() as usize * 2560 + (2. * x).round() as usize + 20;
+        assert!((seam..seam + 32).all(|i| pixels.rgba[4 * i] == 192));
+        gpu.finish()
     }
 
     #[test]

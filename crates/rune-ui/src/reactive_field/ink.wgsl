@@ -12,9 +12,9 @@ fn noise(p: vec2<f32>) -> f32 {
 @fragment fn fs_main(input: RuneShaderIn) -> @location(0) vec4<f32> {
     let pt = input.uv * u_rune.size;
     var p = pt / 92.0;
-    var weight = 0.51;
+    var weight = 0.54;
     var wash = 0.0;
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < 4; i++) {
         wash += weight * noise(p);
         p = vec2<f32>(1.6*p.x - 1.23*p.y, 1.23*p.x + 1.6*p.y) + 7.1;
         weight *= 0.49;

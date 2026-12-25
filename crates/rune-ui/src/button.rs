@@ -232,27 +232,29 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
         return if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el };
     }
     if solid && p.theme == crate::DirectionTheme::BraunFunctionalism {
-        el = el.box_shadow(Shadow { y: 1.5, color: p.spec.shadow_color.alpha(0.45), ..Shadow::default() })
-            .box_shadow(Shadow { y: 1.0, inset: true, color: Color::WHITE.alpha(0.16), ..Shadow::default() });
-        if live && !p.reduced_motion {
-            el = el.press_offset(0.0, 1.5);
+        let shadow = p.spec.shadow_color.alpha(0.45);
+        el = el.box_shadow(Shadow { y: 1.0, inset: true, color: Color::WHITE.alpha(0.16), ..Shadow::default() });
+        if live {
+            let edge = radius * 0.38;
+            let foot = rune::el().key("key-foot").pin(Some(edge), None, Some(edge), Some(-1.5))
+                .h(1.5).radius(0.75).fill(shadow).group_press().press_fill(Color::TRANSPARENT)
+                .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT).a11y_hidden();
+            el = el.press_group().child(foot);
+            if !p.reduced_motion {
+                el = el.press_offset(0., 1.5);
+            }
+        } else {
+            el = el.box_shadow(Shadow { y: 1.5, color: shadow, ..Shadow::default() });
         }
     }
+    if p.theme == crate::DirectionTheme::UkiyoeWoodblock && solid && live && !p.reduced_motion {
+        el = el.press_offset(0.75, 0.75);
+    }
     if style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
-        // A gel: light pooling at the top, the colour deepening toward the foot.
-        let top = mix_srgb(m.fill, Color::WHITE, if p.dark() { 0.20 } else { 0.34 });
-        let bot = mix_srgb(m.fill, Color::BLACK, if p.dark() { 0.16 } else { 0.08 });
-        let r = p.round(radius);
-        let inset = (r * 0.32).max(2.0);
-        let meniscus = rune::el()
-            .key("meniscus")
-            .pin(Some(inset), Some(1.5), Some(inset), None)
-            .h((r * 0.62).max(9.0))
-            .radius((r - 1.5).max(0.0))
-            .inert()
-            .a11y_hidden()
-            .gradient(Color::WHITE.alpha(0.48), Color::WHITE.alpha(0.07));
-        el = el.gradient(top, bot).child(meniscus);
+        let light_ink = m.ink.luminance() > 0.5;
+        let top = mix_srgb(m.fill, Color::WHITE, if light_ink { 0.06 } else { 0.35 });
+        let bot = mix_srgb(m.fill, Color::BLACK, if light_ink { 0.18 } else { 0.06 });
+        el = crate::surface::glass(el, top, bot, crate::color::srgb(0x5ce1ff), p.dark());
     }
 
     if bevelled {
@@ -310,6 +312,7 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
         }
         SurfaceStyle::BevelClassic | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {}
         SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => {}
+        _ if solid && p.theme == crate::DirectionTheme::BraunFunctionalism => {}
         _ => {
             if let Some(color) = m.contact {
                 el = el.box_shadow(Shadow { y: 1.0, blur: 2.0, color, ..Shadow::default() });
@@ -376,6 +379,10 @@ pub struct Button {
     focusable: bool,
     help: Option<String>,
     shortcut: Option<String>,
+    icon_only: bool,
+    circle: bool,
+    active: Option<bool>,
+    caps: Vec<String>,
 }
 
 impl Button {
@@ -394,7 +401,32 @@ impl Button {
             focusable: true,
             help: None,
             shortcut: None,
+            icon_only: false,
+            circle: false,
+            active: None,
+            caps: Vec::new(),
         }
+    }
+
+    /// A labelled toolbar action. The label remains available to assistive technology.
+    pub fn icon_only(key: impl Into<String>, glyph: &'static Icon, label: impl Into<String>) -> Self {
+        Self { icon_only: true, ..Self::new(label).key(key).icon(glyph) }
+    }
+
+    pub fn circle(mut self) -> Self {
+        self.circle = true;
+        self
+    }
+
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = Some(active);
+        self
+    }
+
+    /// Visible key legends and their spoken equivalent, without binding the shortcut.
+    pub fn shortcut_caps(mut self, keys: &[&str]) -> Self {
+        self.caps = keys.iter().filter(|k| !k.is_empty()).map(|k| (*k).to_owned()).collect();
+        self
     }
 
     pub fn tone(mut self, tone: ButtonTone) -> Self {
@@ -466,16 +498,27 @@ impl Button {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let m = self.tone.material(p);
+        let tone = if self.active == Some(true) { ButtonTone::Primary } else { self.tone };
+        let m = tone.material(p);
         let size = self.size;
         let font = if self.tone == ButtonTone::GhostMuted { p.row_title() } else { p.strong() };
+        let square = self.icon_only && self.caps.is_empty();
+        let side = if size == ButtonSize::Small { 28. } else { 30. };
+        let height = if square { side } else { size.height(p) };
+        let mut said = self.said.unwrap_or_else(|| self.label.clone());
+        if !self.caps.is_empty() {
+            said.push_str("  ");
+            said.push_str(&self.caps.join(" "));
+        }
         let mut el = row()
-            .h(size.height(p))
-            .px(size.padding_x())
+            .h(height)
+            .px(if square { 0. } else { size.padding_x() })
             .gap(ICON_GAP)
             .center()
             .role("button")
-            .label(self.said.unwrap_or_else(|| self.label.clone()));
+            .label(said);
+        if square { el = el.w(side).min_w(side); }
+        if let Some(active) = self.active { el = el.checked(active); }
         if let Some(key) = self.key {
             el = el.key(key);
         }
@@ -489,7 +532,7 @@ impl Button {
             el = el.shortcut_hint(keys);
         }
         if let Some(width) = self.min_width {
-            el = el.min_w(width);
+            el = el.min_w(if square { width.max(side) } else { width });
         }
         let live = !self.disabled;
         let lit = m.lit.filter(|_| live);
@@ -501,6 +544,7 @@ impl Button {
             el = el.child(brighten(icon(glyph, size.glyph()).key("icon").color(m.icon).a11y_hidden()));
         }
         el = match self.rolling {
+            _ if self.icon_only => el,
             Some(key) => {
                 let label = RollingText::new(key, self.label)
                     .font(font)
@@ -517,12 +561,20 @@ impl Button {
             el = el.hover_group().press_color(ink);
         }
 
-        let el = dress(el, p, self.tone, size.radius(p), live);
+        if !self.caps.is_empty() {
+            el = el.child(crate::surface::mini_caps(p, "shortcut", &self.caps, 18.).a11y_hidden());
+        }
+        let radius = if self.circle { height / 2. } else { size.radius(p) };
+        let mut el = dress(el, p, tone, radius, live);
+        if self.circle { el = el.radius(radius); }
+        if self.active == Some(true) && p.spec.surface_style == SurfaceStyle::BevelClassic {
+            el = crate::surface::bevel(el, p, false);
+        }
         if self.disabled {
             return el.disabled(true).layer_opacity(DISABLED_ALPHA);
         }
         let mut el = if self.focusable {
-            el.focusable(true).keyboard_focus_only().focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
+            crate::interact::focus_ring(el.focusable(true).keyboard_focus_only(), p, 0.)
         } else {
             el.focusable(false)
         };
@@ -536,3 +588,12 @@ impl Button {
 #[cfg(test)]
 #[path = "button_tests.rs"]
 mod tests;
+
+#[test]
+fn tools_keep_their_name_and_speak_the_key_legends() {
+    let p = Paint::new(false, crate::Density::Standard, 2.);
+    let tool = Button::icon_only("compose", &crate::icons::PENCIL, "Compose").circle().active(true).build(p);
+    assert_eq!(tool.label_ref(), Some("Compose"));
+    let action = Button::new("Send").label("Send reply").shortcut_caps(&["Ctrl", "Enter"]).build(p);
+    assert_eq!(action.label_ref(), Some("Send reply  Ctrl Enter"));
+}
