@@ -5,31 +5,35 @@ mod intake;
 use intake::Lab;
 use rune::{AppSpec, Cx, El, Key, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_ui::{
-    AppShell, Button, ButtonSize, ButtonTone, CommandPalette, ComposerState, DirectionTheme, Paint,
-    PaletteItem, PaletteState, SidebarState, TreeView, fonts,
+    AppFrame, Button, ButtonSize, ButtonTone, ComposerState, DirectionTheme, NavItem, Paint,
+    PaletteItem, SidebarSection, TagInput, TreeView, WorkspaceState, fonts, icons, lens,
     popover::HoverPath,
     reactive_field,
     tree::{Node, TreeModel},
 };
 
-const INDEX: &[(&str, &str, &str)] = &[
+type Entry = (&'static str, &'static str, &'static str);
+const DOCUMENTS: &[Entry] = &[
     ("Essays", "essay", "The price of a bit"),
     ("Field notes", "notes", "Reading journal"),
     ("Datasets", "curve", "context-length.csv"),
+];
+const SHADERS: &[Entry] = &[
     ("Shaders", "intake", "Bayer warp"),
     ("Shaders", "ink", "Ink reveal"),
     ("Shaders", "optical", "Optical specular"),
 ];
 
+fn index() -> impl Iterator<Item = Entry> {
+    DOCUMENTS.iter().chain(SHADERS).copied()
+}
+
 pub struct Folio {
-    theme: DirectionTheme,
-    dark: bool,
-    sidebar: SidebarState,
+    ws: WorkspaceState,
     tree: TreeModel<Node>,
-    page: String,
-    palette: PaletteState,
+    page: &'static str,
     path: HoverPath,
-    now: f64,
+    tags: TagInput,
     sample: Option<usize>,
     journal: ComposerState,
     lab: Lab,
@@ -37,7 +41,7 @@ pub struct Folio {
 impl Default for Folio {
     fn default() -> Self {
         let mut tree = TreeModel::new().key("vault");
-        for &(group, id, name) in INDEX {
+        for (group, id, name) in index() {
             if !tree.contains(group) {
                 tree.insert_branch(None, group, Node::new(group));
             }
@@ -46,20 +50,11 @@ impl Default for Folio {
         tree.expand_all();
         tree.select("essay");
         Self {
-            theme: std::env::var("RUNE_THEME")
-                .ok()
-                .and_then(|id| DirectionTheme::from_id(&id))
-                .unwrap_or(DirectionTheme::TufteDataInk),
-            dark: matches!(
-                std::env::var("RUNE_DARK").as_deref(),
-                Ok("1" | "true" | "dark")
-            ),
-            sidebar: SidebarState::new(220.),
             tree,
-            page: "essay".into(),
-            palette: PaletteState::default(),
+            ws: WorkspaceState::from_env(DirectionTheme::TufteDataInk, false),
+            page: "essay",
+            tags: TagInput::default(),
             path: HoverPath::default().open_delay(0.),
-            now: 0.,
             sample: None,
             journal: ComposerState::default(),
             lab: Lab::default(),
@@ -68,54 +63,86 @@ impl Default for Folio {
 }
 impl Folio {
     fn go(&mut self, id: &str) {
-        if !self.tree.contains(id) || self.tree.is_branch(id) {
-            return;
+        if let Some((_, page, _)) = index().find(|item| item.1 == id) {
+            self.tree.expand_to(page);
+            self.tree.select(page);
+            self.path.close_from(0);
+            self.page = page;
+            self.lab.motion = Default::default();
         }
-        self.tree.expand_to(id);
-        self.tree.select(id);
-        self.path.close_from(0);
-        self.page = id.into();
-        self.lab.motion = Default::default();
-    }
-    fn command(&mut self, id: &str, tx: &mut Tx) {
-        if let Some(theme) = DirectionTheme::from_id(id) {
-            self.theme = theme;
-        } else if id == "appearance" {
-            self.dark = !self.dark;
-        } else {
-            self.go(id);
-        }
-        tx.instant();
     }
 }
-fn action(p: Paint, key: &str, label: &str, run: impl Fn(&mut Folio, &mut Tx) + 'static) -> El {
-    use rune_ui::icons;
-    let button = Button::new(label);
-    let button = match key {
-        "search" => button
-            .icon(&icons::SEARCH)
-            .shortcut(if cfg!(target_os = "macos") {
-                "⌘ K"
-            } else {
-                "Ctrl K"
-            }),
-        "direction" => button.icon(&icons::PALETTE),
-        "mode" => button.icon(if p.dark() { &icons::SUN } else { &icons::MOON }),
-        _ => button,
+// AppFrame currently accepts only flat NavItems. Keep the native tree's arrow keys,
+// expansion and virtual viewport in the shell's navigation slot.
+fn append(node: &mut El, key: &str, item: &mut Option<El>) -> bool {
+    if node.key_ref() == Some(key) {
+        node.extend_children(item.take());
+        return true;
+    }
+    for child in &mut node.children {
+        if append(child, key, item) {
+            node.flags.propagate_from(child.flags);
+            return true;
+        }
+    }
+    false
+}
+fn navigation(s: &Folio, compact: bool) -> SidebarSection {
+    let primary = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
     };
-    button
-        .tone(ButtonTone::GhostMuted)
-        .size(ButtonSize::Small)
-        .label(match key {
-            "search" => "Find in vault",
-            "mode" if p.dark() => "Light mode",
-            "mode" => "Dark mode",
-            "direction" => "Change theme",
-            _ => label,
-        })
-        .key(key)
-        .on_press_tx(run)
-        .build(p)
+    let mut section = SidebarSection::new("files", "").item(
+        NavItem::new("search", &icons::SEARCH, "Find")
+            .utility(true)
+            .shortcut(&[primary, "K"])
+            .on_press(|s: &mut Folio| s.ws.palette.open()),
+    );
+    if compact {
+        for (_, id, name) in index() {
+            section = section.item(
+                NavItem::new(id, &icons::FILE, name)
+                    .selected(s.page == id)
+                    .on_press(move |s: &mut Folio| s.go(id)),
+            );
+        }
+    }
+    section
+}
+fn footer(s: &Folio, p: Paint) -> El {
+    let name = if s.ws.sidebar.width < 215. {
+        ""
+    } else {
+        s.ws.theme.label()
+    };
+    let (icon, mode) = if p.dark() {
+        (&icons::SUN, "Light mode")
+    } else {
+        (&icons::MOON, "Dark mode")
+    };
+    row()
+        .center_y()
+        .child(
+            Button::new(name)
+                .key("direction")
+                .label("Change theme")
+                .icon(&icons::PALETTE)
+                .tone(ButtonTone::GhostMuted)
+                .size(ButtonSize::Small)
+                .on_press_tx(|s: &mut Folio, tx| {
+                    s.ws.palette.open();
+                    s.ws.run_builtin("direction", tx);
+                })
+                .build(p),
+        )
+        .child(rune::el().grow(1.))
+        .child(
+            Button::icon_only("mode", icon, mode)
+                .tone(ButtonTone::GhostMuted)
+                .on_press_tx(|s: &mut Folio, tx| s.ws.toggle_dark(tx))
+                .build(p),
+        )
 }
 fn title(p: Paint, copy: &str, size: f32) -> El {
     text(copy)
@@ -132,119 +159,69 @@ fn label(p: Paint, copy: &str) -> El {
     text(p.format_label(copy)).font(p.label()).color(p.accent())
 }
 fn view(s: &Folio, cx: &mut Cx<Folio>) -> El {
-    cx.keyboard_focus_only();
-    let p = Paint::from_cx_themed(cx, s.theme, Some(s.dark), s.theme.recommended_density());
-    let mut layers = vec![];
-    let width = cx.window_size().0;
-    let room = width
-        - if !p.layout.compact_nav && s.sidebar.open {
-            s.sidebar.width
+    let p = s.ws.paint(cx);
+    let sidebar = &s.ws.sidebar;
+    let room = cx.window_size().0
+        - if !p.layout.compact_nav && sidebar.open {
+            sidebar.width
         } else {
             0.
         };
-    let body = match s.page.as_str() {
+    let mut layers = vec![];
+    let body = match s.page {
         "essay" | "notes" | "curve" => essay::view(s, p, room, &mut layers),
-        _ => intake::view(s, p, cx.renderer_kind(), room),
+        _ => intake::view(s, p, cx.renderer_kind(), room, &mut layers),
     };
-    let nav = if p.layout.compact_nav {
-        INDEX
-            .iter()
-            .map(|&(_, id, name)| action(p, id, name, move |s, _| s.go(id)))
-            .collect()
-    } else {
+    let items = index()
+        .take_while(|_| s.ws.palette.is_open())
+        .map(|(group, id, name)| PaletteItem::new(id, name, group))
+        .collect();
+    let mut frame = AppFrame::new("Folio", s, lens!(Folio => ws), body)
+        .header_idiomatic()
+        .fill_body(true)
+        .nav_sections([navigation(s, p.layout.compact_nav)])
+        .commands(items, |s, id, _| s.go(id))
+        .focus_return("search")
+        .overlays(move |_, out| out.extend(layers))
+        .build(cx);
+    if !p.layout.compact_nav {
         let tree = TreeView::new(|s: &Folio| &s.tree, |s| &mut s.tree)
             .configure(|t| t.on_select(|s, id, _| s.go(id)))
             .build(p, s);
-        vec![col().h((cx.window_size().1 - 124.).min(380.)).child(tree)]
-    };
-    let search = || action(p, "search", "Find", |s, _| s.palette.open());
-    let foot = || {
-        row()
-            .center_y()
-            .child(action(
-                p,
-                "direction",
-                if s.sidebar.width < 215. {
-                    ""
-                } else {
-                    s.theme.label()
-                },
-                |s, _| {
-                    s.palette.open();
-                    s.palette.push_step(rune_ui::PaletteStep::new(
-                        "directions",
-                        "Direction",
-                        directions(),
-                    ));
-                },
-            ))
-            .child(rune::el().grow(1.))
-            .child(action(p, "mode", "", |s, _| s.dark = !s.dark))
-    };
-    let window = AppShell::new("Folio", body)
-        .style(s.theme.recommended_shell())
-        .fill_body(true)
-        .sidebar_top(18.)
-        .header(false)
-        .head(row().h(44.).child(search()))
-        .nav(nav)
-        .compact_head(search())
-        .compact_foot(foot())
-        .foot(foot())
-        .sidebar(&s.sidebar, |s: &mut Folio| &mut s.sidebar)
-        .build(p);
-    if s.palette.is_open() {
-        let mut items: Vec<_> = INDEX
-            .iter()
-            .map(|&(group, id, name)| PaletteItem::new(id, name, group))
-            .collect();
-        items.push(PaletteItem::new(
-            "appearance",
-            "Toggle dark mode",
-            "Appearance",
-        ));
-        items.extend(directions());
-        CommandPalette::new(
-            &s.palette,
-            items,
-            |s: &mut Folio| &mut s.palette,
-            Folio::command,
-        )
-        .placeholder("Search files and directions")
-        .focus_return("search")
-        .mount(p, &mut layers);
+        let vault = col().h((cx.window_size().1 - 178.).min(380.)).child(tree);
+        append(&mut frame, "nav", &mut Some(vault));
     }
-    rune_kit::root(window, layers)
-}
-fn directions() -> Vec<PaletteItem> {
-    DirectionTheme::VANGUARD
-        .iter()
-        .map(|t| PaletteItem::new(t.id(), t.label(), "Direction"))
-        .collect()
+    let slot = if p.layout.compact_nav {
+        "nav"
+    } else {
+        "sidebar-inner"
+    };
+    append(&mut frame, slot, &mut Some(footer(s, p)));
+    frame
 }
 fn on_key(s: &mut Folio, e: &KeyEvent, tx: &mut Tx) -> bool {
-    if e.is_command('k') {
-        s.palette.toggle();
+    if s.lab.preview.is_some() {
+        return false;
+    }
+    let typing = tx.text_focused();
+    if s.ws
+        .handle_key::<Folio>(e, typing, tx, || "search".into(), |_, _| {})
+    {
         return true;
     }
-    if s.palette.is_open() {
+    if s.ws.palette.is_open() || typing {
         return false;
     }
     if e.key == Key::Escape {
         return s.path.peel();
     }
-    if e.is_command('b') {
-        s.sidebar.toggle();
-        return true;
-    }
-    if e.is_command('z') && matches!(s.page.as_str(), "intake" | "ink" | "optical") {
-        return s.lab.restore(&s.page, e.mods.shift, tx.clock());
-    }
-    false
+    e.is_command('z')
+        && matches!(s.page, "intake" | "ink" | "optical")
+        && s.lab.restore(s.page, e.mods.shift)
 }
 fn poll(s: &mut Folio, now: f64, tx: &mut Tx) -> bool {
-    s.now = now;
-    s.path.tick(now) | s.lab.tick(now, tx)
+    let [a, b, c, d] = &mut s.lab.controls;
+    s.ws.tick(now, tx, &mut [a, b, c, d, &mut s.path, &mut s.lab.motion])
 }
 pub fn spec() -> AppSpec<Folio> {
     AppSpec {
@@ -297,8 +274,7 @@ mod tests {
             for dark in [false, true] {
                 for &(name, scene) in spec().scenes {
                     let mut state = Folio {
-                        theme,
-                        dark,
+                        ws: WorkspaceState::new(theme, dark),
                         ..Default::default()
                     };
                     scene(&mut state);

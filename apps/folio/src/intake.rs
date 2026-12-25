@@ -1,24 +1,25 @@
 use super::*;
 use rune::{FileDialogOptions, FileHandle, Live, RendererKind, ScrollSpec, el};
 use rune_ui::{
-    ScrubNumber, Slider, SplitPane, SplitState,
+    QuickLook, ScrubNumber, SplitPane, SplitState,
+    controls_extra::ParamRow,
     prefs::History,
     reactive_field::{DropMotion, ReactiveDropZone},
 };
 const TYPES: &[&str] = &["csv", "pdf", "txt", "md", "wgsl"];
 const NAMES: [&str; 4] = ["Scale", "Contrast", "Ink progress", "Opacity"];
 const INITIAL: [f64; 4] = [1., 100., 62., 88.];
-type Values = [f64; 4];
+
 pub(super) struct Lab {
     pub motion: DropMotion,
     staged: Vec<FileHandle>,
     archive: Vec<FileHandle>,
     notice: String,
     pane: SplitState,
-    controls: [ScrubNumber; 4],
-    previous: Values,
-    sliding: bool,
+    pub controls: [ScrubNumber; 4],
+    pub preview: Option<usize>,
     history: [History<(usize, f64, f64)>; 3],
+    phase: Live<f32>,
     point: Live<[f32; 2]>,
 }
 impl Default for Lab {
@@ -39,11 +40,11 @@ impl Default for Lab {
             staged: vec![],
             archive: vec![],
             notice: String::new(),
-            pane: SplitState::new(304., 274., 420.),
+            pane: SplitState::new(266., 250., 420.),
             controls,
-            previous: INITIAL,
-            sliding: false,
+            preview: None,
             history: Default::default(),
+            phase: Live::new(0.),
             point: Live::new([0.42, 0.34]),
         }
     }
@@ -89,68 +90,25 @@ impl Lab {
             String::new()
         };
     }
-    fn record(&mut self, now: f64) {
-        let next = self.controls.each_ref().map(ScrubNumber::value);
-        for (i, value) in next.into_iter().enumerate() {
-            if self.previous[i] != value {
-                self.history[i.saturating_sub(1)].commit(
-                    NAMES[i],
-                    (i, self.previous[i], value),
-                    None,
-                    now,
-                );
-                self.previous[i] = value;
-            }
-        }
-    }
     fn busy(&self) -> bool {
-        self.sliding || self.controls.iter().any(ScrubNumber::is_busy)
+        self.controls.iter().any(ScrubNumber::is_busy)
     }
-    fn history_index(page: &str) -> usize {
-        match page {
-            "ink" => 1,
-            "optical" => 2,
-            _ => 0,
-        }
+    fn bench(page: &str) -> usize {
+        SHADERS
+            .iter()
+            .position(|entry| entry.1 == page)
+            .unwrap_or(0)
     }
-    pub fn restore(&mut self, page: &str, redo: bool, now: f64) -> bool {
+    pub fn restore(&mut self, page: &str, redo: bool) -> bool {
         if self.busy() {
             return false;
         }
-        self.record(now);
-        let history = &mut self.history[Self::history_index(page)];
-        let step = if redo {
-            history
-                .redo()
-                .and_then(|e| e.ops.last())
-                .map(|op| (op.0, op.2))
-        } else {
-            history
-                .undo()
-                .and_then(|e| e.ops.first())
-                .map(|op| (op.0, op.1))
-        };
-        if let Some((i, value)) = step {
-            self.previous[i] = value;
-            self.controls[i].set(value);
+        let history = &mut self.history[Self::bench(page)];
+        let step = if redo { history.redo() } else { history.undo() };
+        if let Some(&(i, before, after)) = step.and_then(|e| e.ops.first()) {
+            self.controls[i].set(if redo { after } else { before });
         }
         true
-    }
-    pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let busy = self.busy();
-        for (i, n) in self.controls.iter_mut().enumerate() {
-            n.tick(&format!("scrub-{i}"), tx);
-        }
-        let changed = !self.busy()
-            && self
-                .controls
-                .iter()
-                .zip(self.previous)
-                .any(|(n, v)| n.value() != v);
-        if changed {
-            self.record(now);
-        }
-        self.motion.tick(now, tx) || changed || busy != self.busy()
     }
 }
 fn file_row(p: Paint, i: usize, file: &FileHandle, staged: bool) -> El {
@@ -200,7 +158,7 @@ fn file_row(p: Paint, i: usize, file: &FileHandle, staged: bool) -> El {
 }
 fn inspector(s: &Folio, p: Paint) -> El {
     let lab = &s.lab;
-    let history = &lab.history[Lab::history_index(&s.page)];
+    let history = &lab.history[Lab::bench(s.page)];
     let tool = |redo: bool| {
         let (key, name, enabled) = if redo {
             ("redo", "Redo", history.can_redo())
@@ -212,12 +170,17 @@ fn inspector(s: &Folio, p: Paint) -> El {
             .size(ButtonSize::Small)
             .tone(ButtonTone::GhostMuted)
             .disabled(!enabled || lab.busy())
-            .on_press_tx(move |s: &mut Folio, tx| {
-                s.lab.restore(&s.page, redo, tx.clock());
+            .on_press_tx(move |s: &mut Folio, _| {
+                s.lab.restore(s.page, redo);
             })
             .build(p)
     };
-    let mut panel = col()
+    let caption = if s.page == "intake" {
+        "Bayer warp"
+    } else {
+        "Parameters"
+    };
+    let panel = col()
         .key("inspector")
         .w_full()
         .px(14.)
@@ -226,67 +189,37 @@ fn inspector(s: &Folio, p: Paint) -> El {
         .child(
             row()
                 .center_y()
-                .child(
-                    text(if s.page == "intake" {
-                        "Bayer warp"
-                    } else {
-                        "Parameters"
-                    })
-                    .font(p.strong())
-                    .color(p.text()),
-                )
+                .child(text(caption).font(p.strong()).color(p.text()))
                 .child(el().grow(1.))
                 .child(tool(false))
                 .child(tool(true)),
         )
         .child(p.divider());
-    let access: [fn(&mut Folio) -> &mut ScrubNumber; 4] = [
-        |s| &mut s.lab.controls[0],
-        |s| &mut s.lab.controls[1],
-        |s| &mut s.lab.controls[2],
-        |s| &mut s.lab.controls[3],
-    ];
-    for i in match s.page.as_str() {
-        "ink" => 2..3,
-        "optical" => 3..4,
-        _ => 0..2,
-    } {
-        let n = &lab.controls[i];
-        let scrub = n.build(p, &format!("scrub-{i}"), NAMES[i], access[i]);
-        let slider = Slider::new(format!("slider-{i}"), n.value() as f32)
-            .label(NAMES[i])
-            .hide_label()
-            .fill()
-            .range(if i == 0 { 1.0..=4.0 } else { 0.0..=100.0 })
-            .step(if i == 0 { 0.01 } else { 0.1 })
-            .on_change_tx(move |s: &mut Folio, v, done, tx| {
-                s.lab.sliding = !done;
-                s.lab.controls[i].set((f64::from(v) * 1000.).round() / 1000.);
-                if done {
-                    s.lab.record(tx.clock());
-                }
-            })
-            .on_cancel(move |s: &mut Folio| {
-                s.lab.sliding = false;
-                s.lab.controls[i].set(s.lab.previous[i]);
-            })
-            .build_themed(p);
-        panel = panel.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(10.)
-                .child(
-                    text(if i == 2 { "Progress" } else { NAMES[i] })
-                        .font(p.row_title())
-                        .color(p.text())
-                        .w(68.),
-                )
-                .child(el().grow(1.).min_w(0.).child(slider))
-                .child(scrub.w(72.)),
-        );
+    fn param<const I: usize>(lab: &Lab, p: Paint) -> El {
+        let mut row = ParamRow::new(
+            format!("param-{I}"),
+            NAMES[I],
+            &lab.controls[I],
+            |s: &mut Folio| &mut s.lab.controls[I],
+        )
+        .on_commit(|s, op, now| {
+            s.lab.history[I.saturating_sub(1)].commit(NAMES[I], (I, op.before, op.after), None, now)
+        })
+        .build(p);
+        // ParamRow derives both keys from one prefix. Keep Folio's public automation IDs.
+        if let [head, slider] = row.children.as_mut_slice() {
+            slider.set_key(format!("slider-{I}"));
+            if let Some(field) = head.children.last_mut() {
+                field.set_key(format!("scrub-{I}"));
+            }
+        }
+        row
     }
-    panel
+    match s.page {
+        "ink" => panel.child(param::<2>(lab, p)),
+        "optical" => panel.child(param::<3>(lab, p)),
+        _ => panel.child(param::<0>(lab, p)).child(param::<1>(lab, p)),
+    }
 }
 fn intake(s: &Folio, p: Paint, renderer: RendererKind, mut main: El) -> El {
     let lab = &s.lab;
@@ -344,12 +277,19 @@ fn intake(s: &Folio, p: Paint, renderer: RendererKind, mut main: El) -> El {
     }
     main
 }
-pub(super) fn view(s: &Folio, p: Paint, renderer: RendererKind, room: f32) -> El {
+pub(super) fn view(
+    s: &Folio,
+    p: Paint,
+    renderer: RendererKind,
+    room: f32,
+    layers: &mut Vec<El>,
+) -> El {
     let lab = &s.lab;
-    let heading = match s.page.as_str() {
-        "ink" => "Ink reveal",
-        "optical" => "Optical specular",
-        _ => "Asset intake",
+    let bench = Lab::bench(s.page);
+    let heading = if bench == 0 {
+        "Asset intake"
+    } else {
+        SHADERS[bench].2
     };
     let main = col()
         .key(format!("{}-scroll", s.page))
@@ -357,24 +297,67 @@ pub(super) fn view(s: &Folio, p: Paint, renderer: RendererKind, room: f32) -> El
         .h_full()
         .scroll(ScrollSpec::default())
         .px(if room > 900. { 42. } else { 22. })
-        .py(if s.sidebar.open { 38. } else { 60. })
+        .py(if s.ws.sidebar.open { 38. } else { 60. })
         .gap(24.)
-        .child(title(p, heading, 42.));
-    let specimen = el()
-        .w_full()
-        .h(if room < 740. { 256. } else { 486. })
-        .clip_rounded(p.m.radii.sm);
-    let main = match s.page.as_str() {
-        "ink" => main.child(specimen.child(reactive_field::ink_in(
+        .child(
+            row()
+                .center_y()
+                .gap(8.)
+                .child(title(p, heading, 42.).grow(1.).min_w(0.).shrink())
+                .child(
+                    Button::new("Expand")
+                        .key("expand")
+                        .tone(ButtonTone::GhostMuted)
+                        .on_press(move |s: &mut Folio| s.lab.preview = Some(bench))
+                        .build(p),
+                ),
+        );
+    let specimen = |index, host: El| match index {
+        1 => host.child(reactive_field::ink_in(
             p,
             renderer,
             lab.controls[2].value() as f32 / 100.,
-        ))),
-        "optical" => main.child(
-            reactive_field::optical_surface_in(p, specimen, renderer, &lab.point)
-                .opacity(lab.controls[3].value() as f32 / 100.),
-        ),
-        _ => intake(s, p, renderer, main),
+        )),
+        2 => reactive_field::optical_surface_in(p, host, renderer, &lab.point)
+            .opacity(lab.controls[3].value() as f32 / 100.),
+        _ => {
+            let phase = lab.phase.clone();
+            let host = if p.reduced_motion || renderer.is_cpu() {
+                host
+            } else {
+                host.bind_path(move |_, patch| {
+                    let phase = phase.clone();
+                    patch.on_pointer_move_any(move |ev, tx| {
+                        phase.set(ev.x / ev.w.max(1.) * std::f32::consts::TAU);
+                        tx.live_only();
+                    });
+                })
+            };
+            host.child(
+                reactive_field::warp_in(p, renderer, &lab.phase, &Live::new(1.))
+                    .opacity(lab.controls[1].value() as f32 / 100.)
+                    .scale(lab.controls[0].value() as f32),
+            )
+        }
+    };
+    if let Some(index) = lab.preview {
+        let media = specimen(index, el().w_full().h_full().clip_soft(0.));
+        QuickLook::new("proof", media, SHADERS[index].2, |s: &mut Folio| {
+            s.lab.preview = None
+        })
+        .gallery(index, SHADERS.len(), |s, i| s.lab.preview = Some(i))
+        .focus_return("expand")
+        .mount(p, layers);
+    }
+    let main = if s.page == "intake" {
+        intake(s, p, renderer, main)
+    } else {
+        main.child(specimen(
+            bench,
+            el().w_full()
+                .h(if room < 740. { 256. } else { 486. })
+                .clip_rounded(p.m.radii.sm),
+        ))
     };
     let panel = inspector(s, p);
     if room < 740. {
