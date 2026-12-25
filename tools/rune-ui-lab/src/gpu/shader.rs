@@ -1,0 +1,170 @@
+use crate::Result;
+use rune::{
+    App, AppSpec, Color, Cx, El, Live, ShaderStatus, el, tooling::headless::HeadlessStepperConfig,
+};
+use rune_ui::reactive_field as field;
+struct Fields {
+    phase: Live<f32>,
+    point: Live<[f32; 2]>,
+    ink: f32,
+}
+fn view(s: &Fields, cx: &mut Cx<Fields>) -> El {
+    let renderer = cx.renderer_kind();
+    let host = |i: f32| {
+        el().absolute(16. + 160. * i, 16.)
+            .size(128., 96.)
+            .radius(24.)
+            .clip_rounded(24.)
+    };
+    el().size(480., 128.)
+        .fill(Color::BLACK)
+        .child(host(0.).child(field::warp(renderer, &s.phase, true)))
+        .child(host(1.).child(field::ink(renderer, s.ink)))
+        .child(field::optical_surface(host(2.), renderer, &s.point, false))
+}
+pub fn proof(scale: f32) -> Result {
+    let app = App::new(AppSpec::new(
+        "fields",
+        (480., 128.),
+        || Fields {
+            phase: Live::new(0.),
+            point: Live::new([0.2, 0.2]),
+            ink: 0.,
+        },
+        view,
+    ))
+    .prewarm_shaders(field::shaders());
+    let mut s = app.headless_stepper(
+        HeadlessStepperConfig::default()
+            .size(480., 128.)
+            .scale(scale)
+            .settle_passes(0),
+    )?;
+    let info = s.gpu().adapter.get_info();
+    println!("adapter={info:?}");
+    if format!("{:?}", info.backend) != "Vulkan" || format!("{:?}", info.device_type) == "Cpu" {
+        return Err("hardware Vulkan required".into());
+    }
+    s.runtime_mut().check_live_only(false);
+    s.step_frames(4)?;
+    for shader in field::shaders() {
+        // The pinned stepper compiles synchronously but does not flush status
+        // to Runtime like a window host. Query the compiling renderer directly.
+        let status = s.inner.renderer.shader_status(&s.gpu().device, &shader);
+        if !matches!(status, ShaderStatus::Ready) {
+            return Err(format!("shader not ready: {status:?}"));
+        }
+    }
+    let mut before = s.read_rgba_buffer()?;
+    let mut errors = vec![];
+    for (i, name) in ["warp", "ink", "light"].into_iter().enumerate() {
+        let rt = s.runtime_mut();
+        let stats = (rt.stats.rebuilds, rt.stats.relayouts);
+        match i {
+            0 => rt.update(|state, tx| {
+                state.phase.set(0.1875);
+                tx.live_only()
+            }),
+            1 => rt.update(|state, _| state.ink = 0.6),
+            _ => rt.pointer_move(336. + 0.8 * 128., 16. + 0.8 * 96.),
+        }
+        s.step_frame()?;
+        let after = s.read_rgba_buffer()?;
+        let rt = s.runtime();
+        let delta = (rt.stats.rebuilds - stats.0, rt.stats.relayouts - stats.1);
+        let (mut changed, mut bleed) = (0, 0);
+        for y in 0..after.height {
+            for x in 0..after.width {
+                let px = (x as f32 + 0.5) / scale;
+                let py = (y as f32 + 0.5) / scale;
+                let panel = (px / 160.).floor();
+                let dx = ((px - panel * 160. - 80.).abs() - 40.).max(0.);
+                let dy = ((py - 64.).abs() - 24.).max(0.);
+                let dist = dx.hypot(dy) - 24.;
+                let a = after.pixel(x, y);
+                let b = before.pixel(x, y);
+                if dist * scale > 1. && (a != Some([0, 0, 0, 255]) || b != Some([0, 0, 0, 255])) {
+                    bleed += 1
+                }
+                if dist < 0. && panel as usize == i && a != b {
+                    changed += 1
+                }
+            }
+        }
+        let report = format!(
+            "{name} Ready changed={changed} bleed={bleed} rebuilds={} relayouts={}",
+            delta.0, delta.1
+        );
+        println!("{report}");
+        if changed == 0 || bleed > 0 || (i != 1 && delta != (0, 0)) {
+            errors.push(report)
+        }
+        before = after;
+    }
+    let gpu = s.gpu().clone();
+    s.finish()?;
+    // The isolated fixtures above establish clip geometry and phase. Also
+    // require the actual Folio inspector to paint through its pointer handler.
+    let mut folio = rune_ui_folio::app().headless_stepper_with_gpu(
+        gpu,
+        HeadlessStepperConfig::default()
+            .scene("intake")
+            .size(1280., 800.)
+            .scale(scale)
+            .settle_passes(0),
+    )?;
+    folio.runtime_mut().check_live_only(false);
+    folio.step_frames(4)?;
+    for (key, spec) in ["warp", "ink", "light"].into_iter().zip(field::shaders()) {
+        if folio.runtime().presented(key).is_none()
+            || !matches!(
+                folio
+                    .inner
+                    .renderer
+                    .shader_status(&folio.gpu().device, &spec),
+                ShaderStatus::Ready
+            )
+        {
+            errors.push(format!("folio {key} missing or not ready"))
+        }
+    }
+    let rect = folio
+        .runtime()
+        .presented("light")
+        .ok_or("missing optical surface")?
+        .0;
+    let [x, y, w, h] = rect;
+    folio.runtime_mut().pointer_move(x + 0.2 * w, y + 0.2 * h);
+    folio.step_frames(4)?;
+    let before = folio.read_rgba_buffer()?;
+    let rt = folio.runtime_mut();
+    let stats = (rt.stats.rebuilds, rt.stats.relayouts);
+    rt.pointer_move(x + 0.8 * w, y + 0.8 * h);
+    folio.step_frame()?;
+    let after = folio.read_rgba_buffer()?;
+    let rt = folio.runtime();
+    let delta = (rt.stats.rebuilds - stats.0, rt.stats.relayouts - stats.1);
+    let [l, t, r, b] = super::pixels::crop(rect, &after, 0., scale)?;
+    let mut changed = 0;
+    for y in t..b {
+        for x in l..r {
+            if before.pixel(x as u32, y as u32) != after.pixel(x as u32, y as u32) {
+                changed += 1
+            }
+        }
+    }
+    let report = format!(
+        "folio light changed={changed} rebuilds={} relayouts={}",
+        delta.0, delta.1
+    );
+    println!("{report}");
+    if changed == 0 || delta != (0, 0) {
+        errors.push(report)
+    }
+    folio.finish()?;
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}

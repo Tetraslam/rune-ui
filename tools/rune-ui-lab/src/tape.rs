@@ -1,35 +1,176 @@
 use crate::Result;
 use rune::{Env, Key, KeyEvent, Runtime};
-use rune_ui_showcase::{App, app};
+use rune_ui_showcase::App;
 pub type Rt = Runtime<App>;
-pub const SCALE: f32 = 2.;
-pub const SIZE: (f32, f32) = (1280., 800.);
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Appearance {
-    pub theme: Option<rune_ui::DirectionTheme>,
+    pub size: (f32, f32),
+    pub scale: f32,
     pub dark: bool,
 }
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            size: (1280., 800.),
+            scale: 2.,
+            dark: false,
+        }
+    }
+}
 impl Appearance {
-    pub fn state(self) -> App {
-        let mut state = App::default();
-        if let Some(theme) = self.theme {
-            state.set_theme(theme);
-        }
-        if self.dark {
-            state.dark = Some(true);
-        }
-        state
-    }
     pub fn runtime(self) -> Rt {
-        let state = self.state();
-        let env = Env::new(state.is_dark(), SCALE);
-        app().init(move || state).headless_runtime(SIZE, env)
+        self.mount::<App>(CASES[0], false)
+    }
+    pub fn mount<S: Demo>(self, c: Case, reduced: bool) -> Runtime<S> {
+        let env = Env::new(self.dark, self.scale);
+        let spec = S::spec();
+        let mut rt = S::app(spec).headless_runtime(self.size, env);
+        rt.set_system_reduced_motion(reduced);
+        if let Some((_, scene)) = S::spec().scenes.iter().find(|(k, _)| *k == c.scene()) {
+            scene(&mut rt.state)
+        }
+        rt
     }
 }
-pub fn runtime() -> Rt {
-    Appearance::default().runtime()
+pub trait Demo: Sized + 'static {
+    const CASES: &'static [Case];
+    fn spec() -> rune::AppSpec<Self>;
+    fn app(spec: rune::AppSpec<Self>) -> rune::App<Self> {
+        rune::App::new(spec)
+    }
+    fn dismiss(_: &mut Runtime<Self>) {}
+    fn state(&self) -> String {
+        String::new()
+    }
+    fn verify(_: &Runtime<Self>, _: Case, _: usize) -> Option<&'static str> {
+        None
+    }
 }
-
+impl Demo for App {
+    const CASES: &'static [Case] = &CASES;
+    fn spec() -> rune::AppSpec<Self> {
+        rune_ui_showcase::spec()
+    }
+    fn app(spec: rune::AppSpec<Self>) -> rune::App<Self> {
+        rune_ui_showcase::app_with_spec(spec)
+    }
+    fn dismiss(rt: &mut Rt) {
+        rt.update(|s, tx| s.toasts.dismiss(None, tx))
+    }
+    fn state(&self) -> String {
+        format!(
+            "{} {:?} {} {} {} {} {} {}",
+            self.list.selected,
+            self.list.picked,
+            self.split.key(),
+            self.run,
+            self.settings.snippets,
+            self.reply_open,
+            self.dialog.is_some(),
+            self.palette.is_open()
+        )
+    }
+    fn verify(rt: &Rt, c: Case, t: usize) -> Option<&'static str> {
+        c.checkpoint(rt, t)
+    }
+}
+impl Demo for kaleidoscope::Library {
+    const CASES: &'static [Case] = MEDIA;
+    fn spec() -> rune::AppSpec<Self> {
+        kaleidoscope::spec()
+    }
+    fn state(&self) -> String {
+        format!(
+            "{:?} {:?} {} {} {}",
+            self.selected(),
+            self.visible(),
+            self.picked(),
+            self.position(),
+            self.playing()
+        )
+    }
+    fn verify(rt: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        match (c.name, t) {
+            ("library", 8) if rt.state.selected() == Some(0) => Some("selection stayed at origin"),
+            ("filter", 35) if rt.state.visible().len() >= 36 => Some("filter ineffective"),
+            ("inspector", 46) if rt.presented("Close inspector").is_none() => {
+                Some("inspector missing")
+            }
+            ("transport-scrub", 55) if rt.state.position() < 3600. => Some("seek did not commit"),
+            ("queue", 55) if !matches!((rt.find("next-1"),rt.find("next-3")),(Some(a),Some(b)) if a.1<b.1) => {
+                Some("queue reorder failed")
+            }
+            _ => None,
+        }
+    }
+}
+impl Demo for telemetry::App {
+    const CASES: &'static [Case] = OPS;
+    fn spec() -> rune::AppSpec<Self> {
+        telemetry::spec()
+    }
+    fn verify(rt: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        match (c.name, t) {
+            ("waterfall-expand", 25) if rt.presented("track-13").is_some() => {
+                Some("collapse failed")
+            }
+            ("waterfall-expand", 62) if rt.presented("track-13").is_none() => Some("expand failed"),
+            ("logs-stick-to-bottom", 7 | 160) if rt.scroll_at_bottom("tail-0") != Some(true) => {
+                Some("tail not pinned")
+            }
+            ("logs-stick-to-bottom", 130) if rt.scroll_at_bottom("tail-0") != Some(false) => {
+                Some("tail jumped")
+            }
+            ("halt-guard", 18) if rt.presented("approve").is_none() => Some("early halt"),
+            ("halt-guard", 215)
+                if rt.presented("lag-action").is_some() || rt.presented("approve").is_some() =>
+            {
+                Some("halt did not commit")
+            }
+            _ => None,
+        }
+    }
+}
+impl Demo for rune_ui_folio::Folio {
+    const CASES: &'static [Case] = DESK;
+    fn spec() -> rune::AppSpec<Self> {
+        rune_ui_folio::spec()
+    }
+    fn app(spec: rune::AppSpec<Self>) -> rune::App<Self> {
+        rune::App::new(spec).prewarm_shaders(rune_ui::reactive_field::shaders())
+    }
+    fn verify(rt: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        match (c.name, t) {
+            ("essay", 23)
+                if !rt.elements().iter().any(|e| {
+                    e.key.as_deref() == Some("context-loss") && e.visible[3] > e.rect[3] * 0.8
+                }) =>
+            {
+                Some("chart outside reading viewport")
+            }
+            ("scrub-history", 25 | 57 | 85)
+                if !rt.elements().iter().any(|e| {
+                    e.key.as_deref() == Some("scrub-2")
+                        && e.label.as_deref()
+                            == Some(if t == 57 {
+                                "Ink progress: 62"
+                            } else {
+                                "Ink progress: 77"
+                            })
+                }) =>
+            {
+                Some("unexpected history value")
+            }
+            ("citation-hover-corridor", 52) if rt.presented("entropy-card").is_none() => {
+                Some("nested citation missing")
+            }
+            ("intake-dropzone-hover-stage", 72) if rt.presented("remove-2").is_none() => {
+                Some("examples not staged")
+            }
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
     Move(&'static str),
@@ -42,6 +183,11 @@ pub enum Action {
     Next,
     Dismiss,
     Wheel(f32),
+    Scroll(&'static str, f32),
+    Reveal(&'static str, &'static str),
+    Left,
+    Right,
+    Drag(&'static str, f32, f32, bool),
 }
 use Action::*;
 #[derive(Clone, Copy)]
@@ -50,7 +196,7 @@ pub struct Case {
     pub roi: &'static str,
     pub tape: &'static [(usize, Action)],
 }
-pub const CASES: [Case; 7] = [
+pub const CASES: [Case; 9] = [
     Case {
         name: "hover",
         roi: "row-rack",
@@ -113,13 +259,158 @@ pub const CASES: [Case; 7] = [
         roi: "toast",
         tape: &[(6, Char("e")), (72, Dismiss)],
     },
+    Case {
+        name: "runs",
+        roi: "runs-scroll",
+        tape: &[(6, Next), (24, Next), (45, Char("v"))],
+    },
+    Case {
+        name: "settings",
+        roi: "snippets",
+        tape: &[(6, Char(",")), (56, Tap("snippets/switch"))],
+    },
+];
+const MEDIA: &[Case] = &[
+    Case {
+        name: "library",
+        roi: "grid",
+        tape: &[(6, Next), (16, Right), (32, Move("film-2")), (64, Leave)],
+    },
+    Case {
+        name: "filter",
+        roi: "grid",
+        tape: &[
+            (6, Char("/")),
+            (20, Char("a")),
+            (23, Char("r")),
+            (52, Escape),
+        ],
+    },
+    Case {
+        name: "inspector",
+        roi: "grid",
+        tape: &[(6, Char("i")), (52, Tap("Close inspector"))],
+    },
+    Case {
+        name: "queue",
+        roi: "next-3",
+        tape: &[
+            (6, Down("reorder-3")),
+            (9, Drag("reorder-3", 0., 60., false)),
+            (11, Drag("reorder-3", 0., 60., true)),
+            (64, Escape),
+            (65, Leave),
+        ],
+    },
+    Case {
+        name: "transport-scrub",
+        roi: "timeline",
+        tape: &[
+            (6, Down("timeline")),
+            (12, Drag("timeline", 35., 0., false)),
+            (24, Drag("timeline", 70., 0., true)),
+            (60, Leave),
+        ],
+    },
+];
+const OPS: &[Case] = &[
+    Case {
+        name: "rest",
+        roi: "journal",
+        tape: &[(6, Move("journal")), (42, Leave)],
+    },
+    Case {
+        name: "alarm",
+        roi: "lag-action",
+        tape: &[(6, Tap("lag-action")), (64, Escape)],
+    },
+    Case {
+        name: "waterfall-expand",
+        roi: "track-12",
+        tape: &[
+            (6, Tap("track-12")),
+            (14, Left),
+            (46, Tap("track-12")),
+            (68, Leave),
+        ],
+    },
+    Case {
+        name: "logs-stick-to-bottom",
+        roi: "tail-0",
+        tape: &[
+            (12, Scroll("tail-0", 260.)),
+            (140, Tap("jump")),
+            (170, Leave),
+        ],
+    },
+    Case {
+        name: "halt-guard",
+        roi: "approve",
+        tape: &[
+            (6, Tap("lag-action")),
+            (14, Tap("approve")),
+            (142, Tap("approve")),
+        ],
+    },
+];
+const DESK: &[Case] = &[
+    Case {
+        name: "essay",
+        roi: "context-loss",
+        tape: &[
+            (6, Reveal("read-essay", "context-loss")),
+            (22, Move("context-loss")),
+            (43, Leave),
+        ],
+    },
+    Case {
+        name: "citation-hover-corridor",
+        roi: "shannon-trigger",
+        tape: &[
+            (6, Move("shannon-trigger")),
+            (30, Drag("shannon-trigger", 4., 15., false)),
+            (44, Move("entropy-trigger")),
+            (72, Escape),
+            (84, Escape),
+            (88, Leave),
+        ],
+    },
+    Case {
+        name: "intake-dropzone-hover-stage",
+        roi: "zone",
+        tape: &[
+            (6, Move("zone")),
+            (58, Tap("examples")),
+            (94, Tap("remove-1")),
+            (126, Leave),
+        ],
+    },
+    Case {
+        name: "scrub-history",
+        roi: "scrub-2",
+        tape: &[
+            (6, Down("scrub-2")),
+            (12, Drag("scrub-2", 25., 0., false)),
+            (18, Drag("scrub-2", 60., 0., true)),
+            (48, Tap("undo")),
+            (74, Tap("redo")),
+        ],
+    },
 ];
 impl Case {
-    pub fn lookup(name: &str) -> Result<Self> {
-        CASES
-            .into_iter()
-            .find(|c| c.name == name.strip_prefix("showcase/").unwrap_or(name))
-            .ok_or_else(|| format!("unknown case {name}"))
+    pub fn scene(self) -> &'static str {
+        match self.name {
+            "runs" => "running",
+            "library" | "filter" | "inspector" | "transport-scrub" => "library",
+            "queue" => "queue",
+            "rest" => "rest",
+            "alarm" | "halt-guard" => "alarm",
+            "waterfall-expand" => "waterfall",
+            "logs-stick-to-bottom" => "logs",
+            "essay" | "citation-hover-corridor" => "essay",
+            "intake-dropzone-hover-stage" | "scrub-history" => "intake",
+            _ => "view",
+        }
     }
     pub fn end(self) -> usize {
         self.tape[self.tape.len() - 1].0 + 48
@@ -131,16 +422,29 @@ impl Case {
             .map(|(_, a)| *a)
     }
 }
-pub fn key(rt: &mut Rt, key: Key) {
+pub fn key<S: 'static>(rt: &mut Runtime<S>, key: Key) {
     rt.key(KeyEvent {
         key,
         mods: Default::default(),
     });
 }
-pub fn center(rt: &Rt, k: &str) -> Result<(f32, f32)> {
+pub fn center<S: 'static>(rt: &Runtime<S>, k: &str) -> Result<(f32, f32)> {
+    if let Some((parent, key)) = k.split_once('/') {
+        let node = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                !e.exiting
+                    && e.key.as_deref() == Some(key)
+                    && e.path.split('/').any(|s| s == parent)
+            })
+            .ok_or_else(|| format!("missing target {k}"))?;
+        let [x, y, w, h] = node.rect;
+        return Ok((x + w / 2., y + h / 2.));
+    }
     rt.find(k).ok_or_else(|| format!("missing target {k}"))
 }
-pub fn dispatch(rt: &mut Rt, a: Action) -> Result {
+pub fn dispatch<S: Demo>(rt: &mut Runtime<S>, a: Action) -> Result {
     match a {
         Move(k) | Down(k) | Up(k) | Tap(k) => {
             let (x, y) = center(rt, k)?;
@@ -160,7 +464,30 @@ pub fn dispatch(rt: &mut Rt, a: Action) -> Result {
             let (x, y) = center(rt, "mail-scroll")?;
             rt.wheel(x, y, dy)
         }
-        Dismiss => rt.update(|s, tx| s.toasts.dismiss(None, tx)),
+        Dismiss => S::dismiss(rt),
+        Left => key(rt, Key::Left),
+        Right => key(rt, Key::Right),
+        Reveal(viewport, key) => {
+            // Narrow layouts stack the marginalia above the chart. Wheel by
+            // the measured distance rather than aiming at an offscreen hit.
+            let (x, y) = center(rt, viewport)?;
+            let [_, top, _, h] = rt.presented(key).ok_or(key)?.0;
+            let dy = y - (top + h / 2.);
+            rt.pointer_move(x, y);
+            rt.wheel(x, y, dy);
+        }
+        Scroll(k, d) => {
+            let (x, y) = center(rt, k)?;
+            rt.pointer_move(x, y);
+            rt.wheel(x, y, d)
+        }
+        Drag(k, dx, dy, release) => {
+            let (x, y) = center(rt, k)?;
+            rt.pointer_move(x + dx, y + dy);
+            if release {
+                rt.pointer_up(x + dx, y + dy)
+            }
+        }
     }
     Ok(())
 }
@@ -170,6 +497,8 @@ impl Case {
     pub fn checkpoint(self, rt: &Rt, tick: usize) -> Option<&'static str> {
         let s = &rt.state;
         let (ok, msg) = match (self.name, tick) {
+            ("settings", 57) => (!s.settings.snippets, "switch did not toggle"),
+            ("runs", 26) => (s.run != 0, "run selection did not move"),
             ("reply", 19) => (s.reply_open, "reply did not open"),
             ("reply", 85) => (!s.reply_open, "reply stayed open"),
             ("modal", 7) | ("button", 33) => (s.dialog.is_some(), "compose did not open"),
@@ -194,15 +523,22 @@ mod tests {
     use super::*;
     #[test]
     fn tapes_reach_their_targets() {
-        for c in CASES {
-            let mut rt = runtime();
+        exercise::<App>();
+        exercise::<kaleidoscope::Library>();
+        exercise::<telemetry::App>();
+        exercise::<rune_ui_folio::Folio>();
+    }
+    fn exercise<S: Demo>() {
+        for &c in S::CASES {
+            assert!(S::spec().scenes.iter().any(|(k, _)| *k == c.scene()));
+            let mut rt = Appearance::default().mount::<S>(c, false);
             rt.frame(0.);
-            for t in 0..=c.end() {
+            for t in 0..=c.end() + 48 {
                 for a in c.actions(t, 120) {
                     dispatch(&mut rt, a).unwrap()
                 }
                 rt.frame(if t == 0 { 0. } else { 1. / 120. });
-                if let Some(reason) = c.checkpoint(&rt, t) {
+                if let Some(reason) = S::verify(&rt, c, t) {
                     panic!("{} @{t}: {reason}", c.name)
                 }
             }

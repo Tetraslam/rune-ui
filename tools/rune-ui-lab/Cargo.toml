@@ -9,6 +9,9 @@ publish.workspace = true
 rune-ui.workspace = true
 rune = { workspace = true, default-features = true, features = ["tooling"] }
 rune-ui-showcase = { path = "../../apps/showcase" }
+kaleidoscope = { path = "../../apps/kaleidoscope" }
+telemetry = { path = "../../apps/telemetry" }
+rune-ui-folio = { path = "../../apps/folio" }
 
 [lints]
 workspace = true
