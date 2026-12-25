@@ -130,7 +130,7 @@ impl<S: 'static> SearchBar<S> {
             .child(icon(&icons::SEARCH, 14.0).color(p.muted()).a11y_hidden())
             .child(
                 crate::surface::caret(text_input(&self.state.edit, p.row_title()), p, p.row_title())
-                    .key(input_key)
+                    .key(input_key.clone())
                     .single_line()
                     .label(self.placeholder.clone())
                     .placeholder(self.syntax_hint.filter(|_| self.state.open).unwrap_or(self.placeholder), p.faint())
@@ -162,7 +162,19 @@ impl<S: 'static> SearchBar<S> {
                     }),
             );
 
-            if has_text {
+            if !has_text && !self.state.edit.focused && !self.shortcut_hint.is_empty() {
+                let fade = if crate::ornament::glides(p) {
+                    rune::Transition::opacity().springs(crate::motion::REDUCED)
+                } else {
+                    rune::Transition::none()
+                };
+                let hint = surface::mini_caps(p, "search-hint", &[self.shortcut_hint], 18.0)
+                    .transition(fade)
+                    .on_press(move |s: &mut S, tx: &mut Tx| {
+                        access_open(s).open_and_focus(&input_key, tx);
+                    });
+                input_row = input_row.child(hint);
+            } else if has_text {
                 input_row = input_row.child(
                     p.corner(row().key("search-clear").size(20.0, 20.0).center(), p.m.radii.xs)
                         .hover_fill(p.k.c.hover)
@@ -193,5 +205,33 @@ impl<S: 'static> SearchBar<S> {
             .child(text(self.placeholder).key("search-label").font(p.description()).color(p.muted()).grow(1.0).truncate())
             .child(surface::mini_caps(p, "search-hint", &[self.shortcut_hint], 18.0))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Density;
+    use rune::{App, AppSpec, Cx, Env, col};
+
+    #[test]
+    fn persistent_hint_tracks_focus_and_text() {
+        let view = |s: &SearchBarState, _: &mut Cx<SearchBarState>| {
+            let p = Paint::new(false, Density::Standard, 1.0).with_reduced_motion(true);
+            col().instant_changes().child(SearchBar::new("search", s, |s| s).always_open(true).build(p))
+        };
+        let spec = AppSpec::new("search", (300.0, 100.0), SearchBarState::default, view);
+        let mut rt = App::new(spec).headless_runtime((300.0, 100.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("search-hint").is_some_and(|(x, _)| x > 180.0));
+        rt.click("search-input");
+        rt.frame(0.0);
+        assert!(rt.find("search-hint").is_none());
+        rt.key(rune::KeyEvent { key: Key::Text("a".into()), mods: rune::Mods::default() });
+        rt.frame(0.0);
+        assert!(rt.find("search-clear").is_some());
+        rt.click("search-clear");
+        rt.frame(0.0);
+        assert!(rt.find("search-hint").is_some());
     }
 }

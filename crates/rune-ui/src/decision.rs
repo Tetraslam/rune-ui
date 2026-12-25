@@ -43,7 +43,7 @@ const BODY_BOTTOM: (f32, f32) = (20.0, 22.0);
 const FOOTER: (f32, f32) = (14.0, 8.0);
 const TRAY: (f32, f32) = (0.16, 0.028);
 const EMBLEM: (f32, f32) = (34.0, 14.0);
-/// Hairlines: a whisper of white in dark, of black on paper.
+/// Legacy wash opacity. Sheet rules now use the direction's subtle border.
 pub const HAIRLINE: f32 = 0.06;
 /// A fact's label column: as wide as the card's widest label, held inside this range, and its
 /// width when there is nothing to measure.
@@ -451,8 +451,7 @@ fn ground_of(p: Paint, level: SurfaceLevel) -> Color {
 
 /// An edge-to-edge half-point rule over `ground`, resolved for the window's blend mode.
 fn hairline(p: Paint, ground: Color, key: String) -> El {
-    let ink = if p.dark() { Color::WHITE } else { Color::BLACK };
-    el().key(key).w_full().h(p.hair.max(0.5)).fill(rune::theme::for_blend(ink.alpha(HAIRLINE), ground)).a11y_hidden()
+    el().key(key).w_full().h(p.hair.max(0.5)).fill(rune::theme::for_blend(p.spec.border, ground)).a11y_hidden()
 }
 
 /// The well for what a caller claims: sunk into the sheet (a darker ground whose stronger edge is
@@ -490,11 +489,14 @@ fn emblem(p: Paint, glyph: &'static Icon, tone: Tone) -> El {
 /// card's rounded foot, half a point inside its rim, the buttons ending on the control rail.
 fn footer_band(p: Paint, ground: Color, lead: Option<El>, buttons: Vec<El>) -> El {
     let inset = surface::RIM;
-    let foot = MODAL_RADIUS - inset;
+    let r = p.round(MODAL_RADIUS);
+    let foot = |scale: f32| (r * scale - inset).max(0.0);
+    let (right, left) = if p.spec.leaf_corners && r >= 4.0 { (foot(1.7), foot(0.35)) } else { (foot(1.0), foot(1.0)) };
     let tray = Color::BLACK.alpha(if p.dark() { TRAY.0 } else { TRAY.1 });
     let lead = lead.map_or_else(|| el().key("footer-space").grow(1.0), |lead| lead.grow(1.0).shrink());
     let actions = row().key("footer-actions").w_full().px(p.m.card_edge() + p.m.row_px - inset).py(FOOTER.0);
-    let band = col().key("footer").mx(inset).mb(inset).corners([0.0, 0.0, foot, foot]).continuous_corners().fill(tray);
+    let band = p.corner(col().key("footer").mx(inset).mb(inset), MODAL_RADIUS)
+        .corners([0.0, 0.0, right, left]).fill(tray);
     let actions = actions.gap(FOOTER.1).center_y().child(lead).children(buttons);
     band.child(hairline(p, ground, "footer-rule".to_owned())).child(actions)
 }

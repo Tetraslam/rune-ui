@@ -54,6 +54,7 @@ pub struct SettingsShell {
     compact_foot: Vec<El>,
     actions: Vec<El>,
     body: El,
+    bottom_dock: Option<El>,
     top: Option<f32>,
     scroll_y: f32,
     sidebar: Option<SidebarState>,
@@ -76,6 +77,7 @@ impl SettingsShell {
             compact_foot: Vec::new(),
             actions: Vec::new(),
             body,
+            bottom_dock: None,
             top: None,
             scroll_y: 0.0,
             sidebar: None,
@@ -86,6 +88,13 @@ impl SettingsShell {
             toggle: true,
             status: None,
         }
+    }
+
+    /// A persistent full-width sibling below both navigation and content, over the same
+    /// window light and paper as the rest of the shell. The dock supplies its own height.
+    pub fn bottom_dock(mut self, dock: El) -> Self {
+        self.bottom_dock = Some(dock);
+        self
     }
 
     /// Gives the body the full panel width and height without the centered settings scroll column
@@ -279,7 +288,7 @@ impl SettingsShell {
         let rule = Live::new(if self.fill_body { 1.0 } else { surface::scroll_rule_opacity(self.scroll_y) });
         let pane = match style {
             ShellStyle::FloatingPanel => panel(p).mx(PANEL_INSET).mb(PANEL_INSET),
-            _ => bleed(p, style).pl(style.content_pl()),
+            _ => bleed(p, style, self.bottom_dock.is_some()).pl(style.content_pl()),
         };
         let body_el = if self.fill_body {
             col().key("body").grow(1.0).shrink().min_w(0.0).min_h(0.0).child(self.body)
@@ -294,9 +303,10 @@ impl SettingsShell {
             .role("window")
             .fill(style.ground(p))
             .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
-            .children(atmosphere(p, style))
+            .children(atmosphere(p, style, self.bottom_dock.is_some()))
             .child(bar)
             .child(pane)
+            .children(self.bottom_dock)
     }
 
     fn build_desktop(self, p: Paint) -> El {
@@ -388,7 +398,7 @@ impl SettingsShell {
                 .pr(PANEL_INSET)
                 .pb(PANEL_INSET),
             ShellStyle::FloatingPanel => panel(p).ml(PANEL_INSET).mt(PANEL_INSET).mr(PANEL_INSET).mb(PANEL_INSET),
-            _ => bleed(p, style).pt(PANEL_INSET).pl(style.content_pl()),
+            _ => bleed(p, style, self.bottom_dock.is_some()).pt(PANEL_INSET).pl(style.content_pl()),
         };
         let body_el = if self.fill_body {
             col().key("body").grow(1.0).shrink().min_w(0.0).min_h(0.0).child(self.body)
@@ -406,16 +416,21 @@ impl SettingsShell {
             .children(status.filter(|_| !striped).map(|line| status_bar(p, &line)));
         let toggle = self.toggle;
         let controls = self.controls.map(|controls| controls(p, style, toggle)).unwrap_or_default();
-        cut(row(), p)
+        let docked = self.bottom_dock.is_some();
+        let window = cut(if docked { col() } else { row() }, p)
             .key("window")
             .role("window")
             .fill(style.ground(p))
             .w_full()
             .h_full()
             .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
-            .children(atmosphere(p, style))
-            .child(sidebar)
-            .child(pane)
+            .children(atmosphere(p, style, docked));
+        let window = if let Some(dock) = self.bottom_dock {
+            window.child(row().key("workspace").w_full().grow(1.0).shrink().min_h(0.0).child(sidebar).child(pane)).child(dock)
+        } else {
+            window.child(sidebar).child(pane)
+        };
+        window
             // The empty inset above the pane moves the window, as a titlebar does.
             .child(el().key("drag-inset").absolute(0.0, 0.0).w_full().h(PANEL_INSET).window_drag())
             .children(controls)
@@ -478,17 +493,44 @@ pub fn header_height(p: Paint) -> f32 {
     if is_caption(p) { CAPTION_H } else { p.m.header_h }
 }
 
-/// The window ground's backdrop, light and print. A flush shell has no ground showing (its
-/// sidebar and page are surfaces of their own), so it draws none.
-fn atmosphere(p: Paint, style: ShellStyle) -> Vec<El> {
-    if style == ShellStyle::FlushHairline { Vec::new() } else { ornament::backdrop(p) }
+/// A flush shell normally prints the pane alone. With a dock the print moves to
+/// the window so the grain and light continue under both surfaces.
+fn atmosphere(p: Paint, style: ShellStyle, docked: bool) -> Vec<El> {
+    if style == ShellStyle::FlushHairline && !docked { Vec::new() } else { ornament::backdrop(p) }
+}
+
+#[cfg(test)]
+mod dock_tests {
+    use super::*;
+    use crate::theme::{Density, DirectionTheme};
+    use rune::{App, AppSpec, Cx, Env};
+
+    #[test]
+    fn dock_lands_at_the_window_foot_in_both_layouts() {
+        for compact in [false, true] {
+            let view = |compact: &bool, _: &mut Cx<bool>| {
+                let mut p = Paint::themed(DirectionTheme::Lens, false, Density::Standard, 1.0);
+                p.layout.compact_nav = *compact;
+                SettingsShell::new("Cinema", el().grow(1.0)).style(ShellStyle::FlushHairline)
+                    .fill_body(true).header(false)
+                    .bottom_dock(row().key("transport").w_full().h(60.0))
+                    .build(p).instant_changes()
+            };
+            let spec = AppSpec::new("shell", (960.0, 640.0), bool::default, view);
+            let mut rt = App::new(spec).headless_runtime((960.0, 640.0), Env::new(false, 1.0));
+            rt.state = compact;
+            rt.frame(0.0);
+            assert_eq!(rt.find("transport"), Some((480.0, 610.0)));
+            assert_eq!(rt.find("backdrop"), Some((480.0, 320.0)));
+        }
+    }
 }
 
 /// A full-bleed content pane: no panel of its own, the window's ground is its page.
-fn bleed(p: Paint, style: ShellStyle) -> El {
+fn bleed(p: Paint, style: ShellStyle, docked: bool) -> El {
     let pane = col().key("panel").grow(1.0).shrink().min_w(0.0).min_h(0.0).clip_soft(0.0);
     // Flush, the page is a printed surface; beside an island it is the window ground, already printed.
-    if style == ShellStyle::FlushHairline { material::printed(pane, p.spec.material.panel, p.hair, 0.0) } else { pane }
+    if style == ShellStyle::FlushHairline && !docked { material::printed(pane, p.spec.material.panel, p.hair, 0.0) } else { pane }
 }
 
 fn panel(p: Paint) -> El {
