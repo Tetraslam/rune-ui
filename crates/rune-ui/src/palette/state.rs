@@ -11,9 +11,8 @@ pub const RECENT_LIMIT: usize = 4;
 pub const RECENT: &str = "Recent";
 /// Rows jumped per `PageUp` / `PageDown`.
 const PAGE_STEP: isize = 6;
-/// How far a parked pointer must travel, in points, before it takes the highlight again: more
-/// than a hand resting on a mouse drifts.
-pub const POINTER_SLOP: f32 = 1.5;
+pub use crate::behaviors::POINTER_SLOP;
+use crate::behaviors::PointerGate;
 
 /// One command.
 #[derive(Clone, Debug)]
@@ -157,20 +156,6 @@ pub enum PaletteKey {
     Close,
 }
 
-/// Whether the pointer over the rows may move the highlight.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Pointer {
-    /// Not seen over the rows since the palette opened: wherever it first turns up, it rests.
-    #[default]
-    Unseen,
-    /// Resting at this window point since the keyboard, a scroll or a new list last moved the
-    /// highlight: rows sliding under it leave the highlight alone until it travels
-    /// [`POINTER_SLOP`].
-    Parked([f32; 2]),
-    /// Moving, last at this window point: the row it moves over takes the highlight.
-    Tracking([f32; 2]),
-}
-
 /// The palette's state: open or not, the search, the highlighted row, drill-down stack, recent
 /// commands, and whether the pointer is steering the highlight.
 #[derive(Clone, Debug, Default)]
@@ -180,7 +165,7 @@ pub struct PaletteState {
     open: bool,
     recents: Vec<String>,
     steps: Vec<PaletteStep>,
-    pointer: Pointer,
+    pointer: PointerGate,
 }
 
 impl PaletteState {
@@ -212,14 +197,14 @@ impl PaletteState {
         self.query = TextEdit::default();
         self.query.focused = true;
         self.selected = 0;
-        self.pointer = Pointer::Unseen;
+        self.pointer = PointerGate::default();
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.steps.clear();
         self.query.focused = false;
-        self.pointer = Pointer::Unseen;
+        self.pointer = PointerGate::default();
     }
 
     pub fn toggle(&mut self) {
@@ -292,9 +277,7 @@ impl PaletteState {
     /// The keyboard, a scroll or a new list moved the rows: a pointer resting over them keeps
     /// its hands off the highlight until it really moves.
     pub fn park_pointer(&mut self) {
-        if let Pointer::Tracking(at) = self.pointer {
-            self.pointer = Pointer::Parked(at);
-        }
+        self.pointer.park();
     }
 
     /// The pointer is at `at` (window points) over row `index`. It takes the highlight only once
@@ -302,18 +285,7 @@ impl PaletteState {
     /// not be where it was (rows scrolling under a still pointer report it at the same point).
     /// Returns whether the highlight changed.
     pub fn pointer_over(&mut self, index: usize, at: [f32; 2]) -> bool {
-        let moved = match self.pointer {
-            Pointer::Unseen => {
-                self.pointer = Pointer::Parked(at);
-                return false;
-            }
-            Pointer::Parked(from) => (at[0] - from[0]).hypot(at[1] - from[1]) >= POINTER_SLOP,
-            Pointer::Tracking(from) => from != at,
-        };
-        if !moved {
-            return false;
-        }
-        self.pointer = Pointer::Tracking(at);
+        if !self.pointer.moved(at){return false;}
         let changed = self.selected != index;
         self.selected = index;
         changed
@@ -321,7 +293,7 @@ impl PaletteState {
 
     /// Whether the pointer, rather than the keyboard, is steering the highlight.
     pub fn pointer_steers(&self) -> bool {
-        matches!(self.pointer, Pointer::Tracking(_))
+        self.pointer.tracking()
     }
 
     pub fn recents(&self) -> &[String] {

@@ -3,7 +3,7 @@
 
 use rune::{Shortcut, TextEdit, Tx};
 use rune_ui::{
-    ChordState, ComposerState, CopyButtonState, Density, DirectionTheme, ListState, PaletteState, PickerState,
+    ComposerState, CopyButtonState, Density, DirectionTheme, ListState, PaletteState, PickerState,
     SearchBarState, ShellStyle, ShortcutRecorderState, SidebarState, SplitState, Toast, ToastHost,
 };
 
@@ -184,7 +184,7 @@ pub struct App {
     pub palette: PaletteState,
     pub toasts: ToastHost,
     pub dialog: Option<Dialog>,
-    pub chord: ChordState,
+    pub chord: rune_ui::behaviors::CommandRegistry<&'static str>,
     pub compose: Compose,
 
     pub threads: Vec<Thread>,
@@ -196,6 +196,7 @@ pub struct App {
     pub composer: ComposerState,
 
     pub run: usize,
+    pub sample: Option<usize>,
     pub run_filter: RunFilter,
     pub report: SplitState,
     pub copy_run: CopyButtonState,
@@ -224,7 +225,7 @@ impl Default for App {
             palette: PaletteState::default(),
             toasts: ToastHost::new(),
             dialog: None,
-            chord: ChordState::default(),
+            chord: crate::commands::navigation(),
             compose: Compose::default(),
             threads: data::threads(),
             split: Split::default(),
@@ -234,6 +235,7 @@ impl Default for App {
             reply_open: false,
             composer: ComposerState::new(""),
             run: 1,
+            sample: None,
             run_filter: RunFilter::default(),
             report: SplitState::new(436.0, 380.0, 600.0),
             copy_run: CopyButtonState::new(),
@@ -250,6 +252,7 @@ pub const SIDEBAR_W: f32 = 244.0;
 
 impl App {
     pub fn go(&mut self, view: View) {
+        self.chord.cancel();
         if self.view != view {
             self.list = ListState::new();
             self.reply_open = false;
@@ -422,6 +425,6 @@ impl App {
     }
 
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
-        self.toasts.tick(now, tx)
+        rune_ui::Tickable::tick(&mut rune_ui::TickGroup([&mut self.toasts, &mut self.chord]), now, tx)
     }
 }

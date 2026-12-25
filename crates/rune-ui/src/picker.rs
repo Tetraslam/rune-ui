@@ -27,8 +27,7 @@ mod state;
 
 pub use state::PickerOption;
 pub use state::PickerState;
-pub use state::TYPEAHEAD_RESET;
-pub(crate) use state::PointerGate;
+pub use crate::behaviors::TYPEAHEAD_RESET;
 
 use std::f32::consts::PI;
 use std::rc::Rc;
@@ -373,9 +372,11 @@ impl<'a, S: 'static> Picker<'a, S> {
         let (c, m) = (&p.k.c, p.m);
         let solid = crate::ornament::selection_is_solid(p);
         let wash = crate::ornament::highlight_wash(p);
-        let lead = option.icon.map(|glyph| icon(glyph, m.icon).key("icon").color(c.icon_base).a11y_hidden());
+        let ink = |base| if solid && look.highlighted { p.spec.select_ink } else { base };
+        let hover = |base| if solid { p.spec.select_ink } else { base };
+        let lead = option.icon.map(|glyph| icon(glyph, m.icon).key("icon").color(ink(c.icon_base)).group_color(hover(c.icon_base)).a11y_hidden());
         let detail = option.detail.clone().map(|copy| {
-            text(copy).key("detail").font(p.description()).color(p.faint()).shrink().truncate().a11y_hidden()
+            text(copy).key("detail").font(p.description()).color(ink(p.faint())).group_color(hover(p.faint())).shrink().truncate().a11y_hidden()
         });
         let check = el().key("check").size(CHECK_COLUMN, CHECK_COLUMN).center().a11y_hidden().children(
             look.selected.then(|| icon(p.k.glyph.check_small, GLYPH).key("mark").color(c.icon_accent)),
@@ -398,7 +399,8 @@ impl<'a, S: 'static> Picker<'a, S> {
                 text(option.label.clone())
                     .key("label")
                     .font(p.row_title())
-                    .color(if look.highlighted && solid { p.spec.select_ink } else { p.text() })
+                    .color(ink(p.text()))
+                    .group_color(hover(p.text()))
                     .grow(1.0)
                     .shrink()
                     .truncate()
@@ -414,8 +416,8 @@ impl<'a, S: 'static> Picker<'a, S> {
         }
         // While the keyboard steers, its highlight is the only one: a resting pointer's row
         // doesn't light up beside it.
-        if !look.keyboard && !solid {
-            row_el = row_el.hover(wash);
+        if !look.keyboard {
+            row_el = row_el.hover(wash).hover_group_pointer();
         }
         let (access, track) = (Rc::clone(&self.access), Rc::clone(&self.access));
         let choose = self.on_choose.clone();

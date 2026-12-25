@@ -22,7 +22,7 @@ fn the_panel_follows_the_sidebar() {
 
 #[test]
 fn the_collapsed_toggle_sits_past_the_lights_and_the_title_clears_it() {
-    assert_eq!(COLLAPSED_X, 101.0);
+    assert_eq!(COLLAPSED_X, if cfg!(target_os = "macos") { 101.0 } else { 16.0 });
     for profile in crate::theme::Density::ALL {
         let p = Paint::new(true, profile, 2.0);
         for style in ShellStyle::ALL {

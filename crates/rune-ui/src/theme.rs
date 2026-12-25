@@ -342,7 +342,8 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     } else {
         k.motion.hover_motion(Anim::INSTANT, Anim::INSTANT)
     };
-    k.motion = k.motion.press_motion(motion::POP_PRESS.enter, motion::POP_PRESS.exit);
+    let press = if spec.motion == MotionProfile::Instant { overlay } else { motion::POP_PRESS };
+    k.motion = k.motion.press_motion(press.enter, press.exit);
     k
 }
 

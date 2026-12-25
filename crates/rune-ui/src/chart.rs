@@ -178,10 +178,22 @@ pub struct LineChart {
     width: f32,
     height: f32,
     description: String,
+    inspected: Option<usize>,
+    inspector: Option<Inspector>,
 }
 
-/// The left margin the tick figures sit in, and the right one the series names sit in.
-const MARGIN_L: f32 = 26.0;
+type Inspector = Box<dyn FnOnce(El, usize) -> El>;
+
+fn sample_index(x: f32, width: f32, count: usize) -> Option<usize> {
+    if !x.is_finite() || width <= 0.0 || count == 0 { return None; }
+    Some(((x / width).clamp(0.0, 1.0) * (count - 1) as f32).round() as usize)
+}
+
+/// Shortest round-tripping decimal, switching to exponents for extreme ranges.
+fn tick_label(tick: f32) -> String {
+    if tick == 0.0 { return "0".into(); }
+    if !(0.0001..1e7).contains(&tick.abs()) { format!("{tick:e}") } else { tick.to_string() }
+}
 const MARGIN_R: f32 = 48.0;
 
 impl LineChart {
@@ -196,7 +208,23 @@ impl LineChart {
             width,
             height,
             description: String::new(),
+            inspected: None,
+            inspector: None,
         }
+    }
+
+    /// Scrub the shared time axis. The host can use the same sample in linked plots.
+    pub fn inspect<S: 'static>(mut self, sample: Option<usize>, set: fn(&mut S, Option<usize>)) -> Self {
+        self.inspected = sample;
+        self.inspector = Some(Box::new(move |area, total| {
+            area.on_pointer_move_local(move |s: &mut S, ev, tx| {
+                let next = sample_index(ev.x, ev.w, total);
+                if next == sample { tx.live_only(); } else { set(s, next); tx.instant(); }
+            }).on_hover_change(move |s: &mut S, over, _| {
+                if !over { set(s, None); }
+            })
+        }));
+        self
     }
 
     pub fn series(mut self, series: Series) -> Self {
@@ -239,7 +267,10 @@ impl LineChart {
         let longest = self.series.iter().map(|s| s.label.chars().count()).max().unwrap_or(0) as f32;
         let room = if style_of(p) == ChartStyle::RangeFrame { 6.0 } else { 0.0 };
         let margin_r = ((longest + room) * figure.size * 0.6 + 14.0).max(MARGIN_R);
-        let plot_w = (self.width - MARGIN_L - margin_r).max(40.0);
+        let labels: Vec<_> = self.y_ticks.iter().copied().map(tick_label).collect();
+        let measure = |s: &str| rune::text::measure(s, &[], figure, None).0.ceil();
+        let margin_l = labels.iter().map(|s| measure(s) + 8.0).fold(26.0, f32::max);
+        let plot_w = (self.width - margin_l - margin_r).max(40.0);
         let plot_h = self.height;
         let pad = 4.0;
         let y_of = |v: f32| pad + (1.0 - ((v - lo) / (hi - lo).max(f32::EPSILON)).clamp(0.0, 1.0)) * (plot_h - 2.0 * pad);
@@ -292,6 +323,24 @@ impl LineChart {
                     .stroke(vec![[x - 5.0, y - 5.0], [x + 5.0, y - 5.0], [x + 5.0, y + 5.0], [x - 5.0, y + 5.0], [x - 5.0, y - 5.0]], 1.0, p.spec.accent);
         }
 
+        if style == ChartStyle::Drafting && let [a, b, ..] = ends.as_slice() {
+            let x = (a.0.max(b.0) - 6.0).max(4.0);
+            shape = shape.stroke(vec![[x, a.1], [x, b.1]], hair, p.spec.accent);
+            for y in [a.1, b.1] {
+                shape = shape.stroke(vec![[x - 3.0, y], [x + 3.0, y]], hair, p.spec.accent);
+            }
+        }
+        let sample = self.inspected.filter(|&i| i < self.total);
+        if let Some(i) = sample {
+            let x = i as f32 * plot_w / (self.total - 1) as f32;
+            shape = shape.stroke(vec![[x, pad], [x, plot_h - pad]], hair, p.spec.accent);
+            for series in &self.series {
+                if let Some(&v) = series.values.get(i) {
+                    shape = shape.rounded_rect([x - 2.5, y_of(v) - 2.5, 5.0, 5.0], 2.5, series.color);
+                }
+            }
+        }
+
         // Names sit at the ends of their lines; two that would collide are nudged apart.
         ends.sort_by(|a, b| a.1.total_cmp(&b.1));
         let line = figure.line_height;
@@ -306,9 +355,10 @@ impl LineChart {
         );
         for (i, (x, top, s)) in placed.into_iter().enumerate() {
             plot = plot.child(
-                text(match (style, s.values.last()) {
+                text(match (style, sample, s.values.last()) {
+                    (_, Some(i), _) => s.values.get(i).map_or_else(|| "–".into(), |v| format!("{v:.3}")),
                     // Each line carries its own last figure; no legend, no rule to read it off.
-                    (ChartStyle::RangeFrame, Some(last)) => format!("{}  {last:.1}", s.label),
+                    (ChartStyle::RangeFrame, None, Some(last)) => format!("{}  {last:.1}", s.label),
                     _ => s.label.clone(),
                 })
                 .key(format!("name-{i}"))
@@ -320,18 +370,24 @@ impl LineChart {
             );
         }
 
-        let mut ticks = el().key("ticks").w(MARGIN_L).h(plot_h);
+        if let Some(wire) = self.inspector {
+            let area = el().key("inspect").absolute(0.0, 0.0).size(plot_w, plot_h);
+            plot = plot.child(wire(area, self.total));
+        }
+        let mut ticks = el().key("ticks").w(margin_l).h(plot_h);
         for (i, &tick) in self.y_ticks.iter().enumerate() {
             ticks = ticks.child(
-                row().key(format!("tick-{i}")).absolute(0.0, y_of(tick) - line / 2.0).w(MARGIN_L - 8.0).justify_end().child(
-                    text(format!("{tick:.0}")).font(figure).color(p.faint()).nowrap(),
+                row().key(format!("tick-{i}")).absolute(0.0, y_of(tick) - line / 2.0).w(margin_l - 8.0).justify_end().child(
+                    text(labels[i].clone()).font(figure).color(p.faint()).nowrap(),
                 ),
             );
         }
 
-        let mut axis = row().key("x-axis").w(plot_w).ml(MARGIN_L).pt(4.0).justify_between();
+        let mut axis = row().key("x-axis").w(plot_w).ml(margin_l).h(line + 4.0);
+        let steps = self.x_labels.len().max(2) - 1;
         for (i, label) in self.x_labels.iter().enumerate() {
-            axis = axis.child(text(label.clone()).key(format!("x-{i}")).font(figure).color(p.faint()).nowrap());
+            let x = plot_w * i as f32 / steps as f32 - measure(label) / 2.0;
+            axis = axis.child(text(label.clone()).key(format!("x-{i}")).absolute(x, 4.0).font(figure).color(p.faint()).nowrap());
         }
 
         col()
@@ -347,6 +403,19 @@ impl LineChart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrub_endpoints_and_empty_plot() {
+        assert_eq!(sample_index(0., 100., 0), None);
+        assert_eq!(sample_index(-1., 100., 7), Some(0));
+        assert_eq!(sample_index(50., 100., 7), Some(3));
+        assert_eq!(sample_index(110., 100., 7), Some(6));
+    }
+
+    #[test]
+    fn fractional_and_wide_ticks() {
+        assert_eq!([0., 0.25, 0.5, 1., -12345.5, 1e-8].map(tick_label), ["0", "0.25", "0.5", "1", "-12345.5", "1e-8"]);
+    }
     use crate::theme::{Density, DirectionTheme};
 
     #[test]

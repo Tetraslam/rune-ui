@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use rune::{El, Key, TextEdit, Tx, col, icon, row, text, text_input};
+use rune::{El, Key, TextEdit, Tx, icon, row, text, text_input};
 
 use crate::icons;
 use crate::surface;
@@ -109,6 +109,7 @@ impl<S: 'static> SearchBar<S> {
     pub fn build(self, p: Paint) -> El {
         let input_key = format!("{}-input", self.key);
         let active = self.always_open || self.state.is_active();
+        let access_focus = Rc::clone(&self.access);
         let access_open = Rc::clone(&self.access);
         let access_edit = Rc::clone(&self.access);
         let access_key = Rc::clone(&self.access);
@@ -118,13 +119,13 @@ impl<S: 'static> SearchBar<S> {
         let on_change_esc = self.on_change.clone();
         let on_change_clear = self.on_change.clone();
 
-        let field = if active {
+        if active {
             let has_text = !self.state.edit.text.is_empty();
             let mut input_row = surface::control_field(
-                row().key(self.key.clone()).w(self.width + 20.0).min_w(110.0).shrink().h(30.0).px(9.0).gap(7.0).center_y(),
+                row().key(self.key.clone()).w(self.width).min_w(110.0).shrink().h(30.0).px(9.0).gap(7.0).center_y(),
                 p,
                 p.m.radii.md,
-                true,
+                self.state.edit.focused,
             )
             .child(icon(&icons::SEARCH, 14.0).color(p.muted()).a11y_hidden())
             .child(
@@ -132,7 +133,8 @@ impl<S: 'static> SearchBar<S> {
                     .key(input_key)
                     .single_line()
                     .label(self.placeholder.clone())
-                    .placeholder(self.placeholder, p.faint())
+                    .placeholder(self.syntax_hint.filter(|_| self.state.open).unwrap_or(self.placeholder), p.faint())
+                    .on_focus_change(move |s: &mut S, focused, _| access_focus(s).open = focused)
                     .color(p.text())
                     .grow(1.0)
                     .min_w(0.0)
@@ -177,27 +179,19 @@ impl<S: 'static> SearchBar<S> {
         } else {
             let focus_key = input_key.clone();
             surface::control_field(
-                row().key(self.key.clone()).w(self.width).min_w(108.0).shrink().h(30.0).px(9.0).gap(7.0).center_y(),
+                row().key(self.key.clone()).w(self.width).min_w(110.0).shrink().h(30.0).px(9.0).gap(7.0).center_y(),
                 p,
                 p.m.radii.md,
                 false,
             )
+            .role("button").label(self.placeholder.clone()).focusable(true).hover_fill(p.k.c.hover)
+            .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 access_open(s).open_and_focus(&focus_key, tx);
             })
             .child(icon(&icons::SEARCH, 14.0).color(p.faint()).a11y_hidden())
             .child(text(self.placeholder).font(p.description()).color(p.faint()).grow(1.0).truncate())
             .child(surface::mini_caps(p, "search-hint", &[self.shortcut_hint], 18.0))
-        };
-
-        if let Some(hint) = self.syntax_hint.filter(|_| self.state.open && self.state.edit.text.trim().is_empty()) {
-            col()
-                .key("search-wrap")
-                .gap(4.0)
-                .child(field)
-                .child(text(hint).font(p.meta()).color(p.faint()).truncate())
-        } else {
-            field
         }
     }
 }

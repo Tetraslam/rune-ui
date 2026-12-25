@@ -366,7 +366,7 @@ impl ListRow {
         let lead_w = self.lead_width.unwrap_or(if self.compact { 108.0 } else { 136.0 });
         // A pointing cursor needs a gutter of its own before the row's mark.
         let lead_pad = if p.spec.idiom.selection == Selection::Cursor { px + 8.0 } else { px };
-        let mut r = row().key(self.key).h(row_h).mx(mx).pl(lead_pad).pr(px).center_y();
+        let mut r = row().key(self.key).role("option").a11y_selected(self.picked || self.selected).h(row_h).mx(mx).pl(lead_pad).pr(px).center_y();
         r = if self.selected {
             ornament::selected_gliding(r, p, radius, self.glide.as_deref())
         } else if self.picked {
@@ -413,7 +413,9 @@ impl ListRow {
             );
         }
         if let Some(press) = self.on_press {
-            r = r.on_press(press);
+            r = r.focusable(true)
+                .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, -1.0), crate::interact::ring(p).2)
+                .on_press(press);
         }
         if let Some(dbl) = self.on_double_press {
             r = r.on_double_press(dbl);

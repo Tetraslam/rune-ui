@@ -1,60 +1,10 @@
 //! A picker's options and the state the app keeps for it: open or not, the highlight, and the
 //! type-ahead query.
 
+use crate::behaviors::{Nav, RovingFocus};
 use rune::Icon;
 
-/// Typed characters within this many seconds of each other build one type-ahead query.
-pub const TYPEAHEAD_RESET: f64 = 0.8;
-/// How far a resting pointer must travel, in window points, before it takes the highlight back
-/// from the keyboard: more than a hand's tremor, less than any deliberate move.
-pub(crate) const POINTER_SLOP: f32 = 1.5;
-
-/// Whether the pointer over a list's rows may move its highlight. Rows the keyboard or a scroll
-/// slides under a resting pointer report it at the same window point, so only a pointer that
-/// really travels takes the highlight.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) enum PointerGate {
-    /// Not seen over the rows since the list opened.
-    #[default]
-    Unseen,
-    /// Resting at this window point since the keyboard or a scroll last moved the rows: it must
-    /// travel [`POINTER_SLOP`] to steer again.
-    Parked([f32; 2]),
-    /// Steering the highlight; last seen at this window point.
-    Tracking([f32; 2]),
-}
-
-// Points are kept only when finite, so equality is total.
-impl Eq for PointerGate {}
-
-impl PointerGate {
-    /// The keyboard or a scroll moved the rows: a pointer resting over them keeps still.
-    pub(crate) fn park(&mut self) {
-        if let Self::Tracking(at) = *self {
-            *self = Self::Parked(at);
-        }
-    }
-
-    /// The pointer is over the rows at window point `at`. Returns whether it really moved: a
-    /// parked pointer must travel [`POINTER_SLOP`], a tracking one must not be where it was.
-    pub(crate) fn moved(&mut self, at: [f32; 2]) -> bool {
-        if !(at[0].is_finite() && at[1].is_finite()) {
-            return false;
-        }
-        let moved = match *self {
-            Self::Unseen => false,
-            Self::Parked(from) => (at[0] - from[0]).hypot(at[1] - from[1]) >= POINTER_SLOP,
-            Self::Tracking(from) => from != at,
-        };
-        *self = match (*self, moved) {
-            (Self::Unseen, _) => Self::Parked(at),
-            (_, true) => Self::Tracking(at),
-            (unchanged, false) => unchanged,
-        };
-        moved
-    }
-}
-
+use crate::behaviors::{PointerGate,Typeahead};
 /// One choice in a [`Picker`].
 #[derive(Clone)]
 pub struct PickerOption {
@@ -97,8 +47,7 @@ impl PickerOption {
 pub struct PickerState {
     open: bool,
     highlighted: usize,
-    typeahead: String,
-    last_key_at: f64,
+    typeahead: Typeahead,
     keyboard: bool,
     pointer: PointerGate,
 }
@@ -128,7 +77,7 @@ impl PickerState {
         self.highlighted = chosen.or_else(|| first_enabled(options)).unwrap_or(0);
         self.open = true;
         self.keyboard = false;
-        self.pointer = PointerGate::Unseen;
+        self.pointer = PointerGate::default();
         self.typeahead.clear();
     }
 
@@ -141,14 +90,14 @@ impl PickerState {
     pub fn close(&mut self) {
         self.open = false;
         self.keyboard = false;
-        self.pointer = PointerGate::Unseen;
+        self.pointer = PointerGate::default();
         self.typeahead.clear();
     }
 
     /// The pointer is over option `index` at window point `at`. While the pointer steers, the
     /// highlight follows it quietly, so the next ↓ or Enter continues from the row under it.
     /// While the keyboard steers, it takes the highlight back only once it has really moved
-    /// ([`POINTER_SLOP`]). Returns whether what paints changed (the keyboard's highlight gave way
+    /// ([`crate::behaviors::POINTER_SLOP`]). Returns whether what paints changed (the keyboard's highlight gave way
     /// to the pointer's hover).
     pub fn pointer_over(&mut self, options: &[PickerOption], index: usize, at: [f32; 2]) -> bool {
         let moved = self.pointer.moved(at);
@@ -171,24 +120,25 @@ impl PickerState {
         if self.open { self.close() } else { self.open(options, current) }
     }
 
-    /// Moves to the next enabled option; stays on the last. Returns whether it moved.
-    pub fn select_next(&mut self, options: &[PickerOption]) -> bool {
-        let from = self.highlighted.saturating_add(1);
-        self.highlight((from..options.len()).find(|&i| enabled(options, i)))
+    fn navigate(&mut self, options: &[PickerOption], key: Nav) -> bool {
+        let mut focus = RovingFocus { current: Some(self.highlighted), ..Default::default() };
+        self.highlight(focus.navigate(key, options.len(), |i| enabled(options, i)))
     }
 
-    /// Moves to the previous enabled option; stays on the first. Returns whether it moved.
+    pub fn select_next(&mut self, options: &[PickerOption]) -> bool {
+        self.navigate(options, Nav::Down)
+    }
+
     pub fn select_prev(&mut self, options: &[PickerOption]) -> bool {
-        let to = self.highlighted.min(options.len());
-        self.highlight((0..to).rev().find(|&i| enabled(options, i)))
+        self.navigate(options, Nav::Up)
     }
 
     pub fn select_first(&mut self, options: &[PickerOption]) -> bool {
-        self.highlight(first_enabled(options))
+        self.navigate(options, Nav::Home)
     }
 
     pub fn select_last(&mut self, options: &[PickerOption]) -> bool {
-        self.highlight((0..options.len()).rev().find(|&i| enabled(options, i)))
+        self.navigate(options, Nav::End)
     }
 
     /// Type-ahead: adds `ch` (typed at `now`, in seconds) to the query and highlights the next
@@ -198,28 +148,15 @@ impl PickerState {
         if ch.is_control() || options.is_empty() {
             return false;
         }
-        if !(0.0..=TYPEAHEAD_RESET).contains(&(now - self.last_key_at)) {
-            self.typeahead.clear();
-        }
-        self.last_key_at = now;
-        self.typeahead.extend(ch.to_lowercase());
-        self.keyboard = true;
-        let mut letters = self.typeahead.chars();
-        let first = letters.next();
-        let (needle, start) = match first {
-            Some(f) if letters.all(|c| c == f) => (f.to_string(), self.highlighted + 1),
-            _ => (self.typeahead.clone(), self.highlighted),
-        };
-        let n = options.len();
-        let hit = (0..n)
-            .map(|step| (start + step) % n)
-            .find(|&i| enabled(options, i) && options[i].label.to_lowercase().starts_with(&needle));
+        let hit = self.typeahead.find(ch, now, self.highlighted, options.len(), |i| {
+            (!options[i].disabled).then_some(options[i].label.as_str())
+        });
         self.highlight(hit)
     }
 
     /// Whether a type-ahead query is in progress at `now` (a Space then extends it).
     pub fn typing(&self, now: f64) -> bool {
-        !self.typeahead.is_empty() && (0.0..=TYPEAHEAD_RESET).contains(&(now - self.last_key_at))
+        self.typeahead.typing(now)
     }
 
     /// The highlighted option, if it is enabled.

@@ -271,7 +271,7 @@ pub fn glide_spring(p: Paint) -> rune::Spring {
 /// Whether a selected row's mark travels between rows: only where the direction moves at all
 /// and the mark is one that can be seen through.
 pub fn row_glides(p: Paint) -> bool {
-    glides(p) && matches!(p.spec.idiom.selection, Selection::Cursor)
+    glides(p) && !selection_is_solid(p)
 }
 
 /// Whether this direction moves its selection or cuts to it.
@@ -362,8 +362,7 @@ pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> 
     };
     // Only a mark that can be seen through may travel: a solid block flying down a list blots
     // out every row it crosses, so those cut.
-    let sheer = matches!(s.idiom.selection, Selection::Cursor);
-    let flying = glide.filter(|_| glides(p) && sheer);
+    let flying = glide.filter(|_| row_glides(p));
     // Where the mark cuts, the row's inks cut with it: copy never fades through a block that
     // has already landed.
     let row = if flying.is_none() { row.motion(rune::Spring::NONE) } else { row };

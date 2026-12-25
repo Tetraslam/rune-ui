@@ -32,10 +32,6 @@ use crate::shortcut_recorder::problem;
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::{Paint, SECTION_LABEL_LINE, Tone};
 
-/// Narrower than this, a non-stacked row lets flex-wrap break controls below copy rather than
-/// squeezing the description to a word per line.
-const COPY_MIN_WIDTH: f32 = 120.0;
-
 /// Wires a row's toggle onto its [`Switch`] once the row is built (the row's state type is
 /// known only where the handler is given).
 type AttachSwitch = Box<dyn FnOnce(Switch) -> Switch>;
@@ -290,7 +286,7 @@ impl SettingsRow {
         if use_stack {
             copy = copy.w_full();
         } else {
-            copy = copy.w(COPY_MIN_WIDTH).min_w(COPY_MIN_WIDTH).grow(1.0);
+            copy = copy.min_w(0.0).grow(1.0).shrink();
         }
 
         let has_icon = self.icon.is_some();
@@ -301,7 +297,7 @@ impl SettingsRow {
                 if use_stack {
                     lead = lead.w_full();
                 } else {
-                    lead = lead.w(COPY_MIN_WIDTH + m.icon_lead).min_w(COPY_MIN_WIDTH + m.icon_lead).grow(1.0);
+                    lead = lead.min_w(m.icon_lead).grow(1.0).shrink();
                 }
                 let icon_ink = if self.disabled { p.k.c.icon_faint } else { p.k.c.icon_base };
                 let glyph = icon(glyph, m.icon).key("icon").color(icon_ink).a11y_hidden();
@@ -388,7 +384,7 @@ impl SettingsRow {
                 // the title and its explanation.
                 shell.gap(10.0).items_start().children(trailing.map(|check| check.mt(if described { 1.0 } else { 0.0 }))).child(lead)
             } else {
-                shell.gaps(8.0, m.row_gap).justify_between().flex_wrap().child(lead).children(trailing)
+                shell.gaps(8.0, m.row_gap).justify_between().child(lead).children(trailing)
             }
         };
 
@@ -487,7 +483,8 @@ impl SettingsCard {
             }
             let top = if index == 0 { radius } else { 0.0 };
             let bottom = if index == last { radius } else { 0.0 };
-            card = card.child(row.corners([top, top, bottom, bottom]).continuous_corners());
+            let row = row.corners([p.round(top), p.round(top), p.round(bottom), p.round(bottom)]);
+            card = card.child(if p.spec.continuous_corners { row.continuous_corners() } else { row });
         }
         card
     }

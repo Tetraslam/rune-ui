@@ -36,7 +36,7 @@ pub use state::MenuState;
 
 use std::rc::Rc;
 
-use rune::{Align, Anim, Curve, Easing, El, HasPopup, Key, KeyEvent, PointerEvent, Side, Tx, col, el, icon, row, text};
+use rune::{Align, El, HasPopup, Key, KeyEvent, PointerEvent, Side, Tx, col, el, icon, row, text};
 
 use crate::theme::Corners as _;
 use crate::color::WASH;
@@ -61,8 +61,7 @@ const ROW_PR: f32 = 6.0;
 const SEPARATOR_H: f32 = 9.0;
 /// The shortcut chips' height: the search field's miniature caps.
 const CAP_H: f32 = 18.0;
-/// How long a row's hover takes to let go.
-const HOVER_OUT: f32 = 0.10;
+
 
 type Access<S> = Rc<dyn Fn(&mut S) -> &mut MenuState>;
 type Choose<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
@@ -210,7 +209,7 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
                 if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
                     return false;
                 }
-                match key_access(s).key(&ev.key, &entries) {
+                match key_access(s).key_at(&ev.key, &entries, tx.clock()) {
                     MenuKey::Pass => false,
                     MenuKey::Stay | MenuKey::Close => true,
                     MenuKey::Moved(at) => {
@@ -307,8 +306,9 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
         let hover_entries = Rc::clone(entries);
         let choose = self.on_choose.clone();
         let id = item.id.clone();
+        let (enter, exit) = crate::interact::hover_curves(p);
         row_el
-            .hover_motion(Anim::INSTANT, Curve::tween(HOVER_OUT, Easing::EASE_OUT))
+            .hover_motion(enter, exit)
             // Only a pointer that really moves takes the highlight from the keyboard.
             .on_pointer_move_local(move |s: &mut S, ev: PointerEvent, tx: &mut Tx| {
                 if hover_access(s).pointer_over(&hover_entries, at, [ev.window_x, ev.window_y]) {

@@ -154,8 +154,7 @@ impl ModalPanel {
         }
     }
 
-    /// An urgent confirmation dialog (`role="alertdialog"`). Pair with
-    /// [`ModalSheet::click_outside`]`(false)` so accidental backdrop clicks don't dismiss it.
+    /// An urgent confirmation dialog (`role="alertdialog"`). Backdrop clicks never dismiss it.
     pub fn alert(key: impl Into<String>, title: impl Into<String>, width: ModalWidth) -> Self {
         Self { role: "alertdialog", ..Self::new(key, title, width) }
     }
@@ -330,7 +329,7 @@ fn caption_bar(p: Paint, title: &str) -> El {
 fn footer_band(p: Paint, lead: Option<El>, buttons: Vec<El>) -> El {
     let rail = p.m.card_edge() + p.m.row_px;
     let inset = surface::RIM;
-    let foot = MODAL_RADIUS - inset;
+    let foot = (p.round(MODAL_RADIUS) - inset).max(0.0);
     let tray = Color::BLACK.alpha(if p.dark() { TRAY.0 } else { TRAY.1 });
     let actions = row()
         .key("footer-actions")
@@ -344,12 +343,13 @@ fn footer_band(p: Paint, lead: Option<El>, buttons: Vec<El>) -> El {
             None => el().key("footer-space").grow(1.0),
         })
         .children(buttons);
-    col()
+    let band = col()
         .key("footer")
         .mx(inset)
         .mb(inset)
-        .corners([0.0, 0.0, foot, foot])
-        .continuous_corners()
+        .corners([0.0, 0.0, foot, foot]);
+    let band = if p.spec.continuous_corners && foot > 0.0 { band.continuous_corners() } else { band };
+    band
         .fill(tray)
         .child(el().key("footer-rule").w_full().h(p.hair.max(0.5)).fill(p.k.c.border_muted).a11y_hidden())
         .child(actions)
@@ -533,6 +533,7 @@ impl ModalSheet {
 
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
         let m = p.m;
+        let outside = self.click_outside && self.panel.role_name() != "alertdialog";
         let panel = surface::apply(self.panel, p, SurfaceLevel::Overlay, MODAL_RADIUS);
         // When the shell has collapsed its sidebar (< 800 pt), ContentInset spans the full window
         // so there is never an un-scrimmed phantom sidebar strip on the left.
@@ -562,7 +563,7 @@ impl ModalSheet {
             modal_panel = modal_panel.instant_changes();
         }
         modal_panel = match (self.close_disabled, self.close) {
-            (false, Some(close)) => modal_panel.modal_handler(self.click_outside, close),
+            (false, Some(close)) => modal_panel.modal_handler(outside, close),
             _ => modal_panel.modal_trap(),
         };
         if scoped {

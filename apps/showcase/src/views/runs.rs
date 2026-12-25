@@ -111,7 +111,7 @@ fn table(s: &App, p: Paint) -> El {
         .child(toolbar(s, p))
         .child(p.divider())
         .child(head(s, p))
-        .child(surface::well(rows.key("runs-scroll").scroll(ScrollSpec::default()), p).grow(1.0).min_h(0.0))
+        .child(surface::well(rows.key("runs-scroll").scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p)), p).grow(1.0).min_h(0.0))
 }
 
 fn run_row(s: &App, p: Paint, index: usize) -> El {
@@ -208,7 +208,7 @@ fn report(s: &App, p: Paint) -> El {
     let mut page = col().key("report-page").w_full().px(REPORT_PX).pt(26.0).pb(30.0);
     page = page.child(report_head(s, p, index, run, outcome));
     page = page.child(figures(p, run, outcome));
-    page = page.child(section(p, "validation", "Validation RMSE by step, cm", chart(p, run, inner)));
+    page = page.child(section(p, "validation", "Validation RMSE by step, cm", chart(p, run, inner, s.sample)));
     if let Some(groups) = data::station_groups(run).filter(|_| outcome == Outcome::Finished) {
         page = page.child(section(p, "groups", "By station group", group_table(p, run, &groups)));
     }
@@ -362,7 +362,7 @@ fn section(p: Paint, key: &str, title: &str, content: El) -> El {
     if surface::blocks(p) { surface::block(body, p, key.len()).mt(14.0) } else { body.pt(24.0) }
 }
 
-fn chart(p: Paint, run: &Run, width: f32) -> El {
+fn chart(p: Paint, run: &Run, width: f32, sample: Option<usize>) -> El {
     let base = RUNS.iter().find(|r| r.id == BASELINE);
     let lead_ink = match run.outcome {
         Outcome::Diverged { .. } => p.danger(),
@@ -378,7 +378,7 @@ fn chart(p: Paint, run: &Run, width: f32) -> El {
     if let Some(base) = base.filter(|b| b.id != run.id) {
         chart = chart.series(Series::new(BASELINE, base.curve(CURVE_N), p.faint()));
     }
-    chart.build(p)
+    chart.inspect(sample, |s: &mut App, i| s.sample = i).build(p)
 }
 
 fn group_table(p: Paint, run: &Run, groups: &[(&'static str, u32, f32, f32); 3]) -> El {
