@@ -15,12 +15,11 @@ use crate::theme::{Density, Radii};
 pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
     let d = ThemeDraft::new(dark);
     let draft = match theme {
-        // Warm stepped paper, states as ink overlays, one accent that means "yours", and an
-        // ordered-dither field on whatever takes input. The accent is viridian, not ember.
+        // Warm stepped paper, states as ink overlays, one accent that means "yours", and quiet unprinted fields.
         DirectionTheme::WarmPaper => (if dark {
-            d.surfaces(0x151310, 0x181613, 0x1d1a17, 0x24211d, 0x2c2824).inks(0xece5d8, 0x63cbb3)
+            d.surfaces(0x100e0d, 0x171513, 0x1d1a18, 0x26221e, 0x302b26).inks(0xece5d8, 0x63cbb3)
         } else {
-            d.surfaces(0xe9e4d9, 0xece8de, 0xf5f1e8, 0xfbf8f1, 0xfffdf8).inks(0x1f1b16, 0x0f6b5c)
+            d.surfaces(0xede9e1, 0xf2efe8, 0xfcfaf5, 0xfffdf9, 0xfffffc).inks(0x1f1b16, 0x0f6b5c)
         })
         .shadow(0x1a140c)
         .build_of(SurfaceStyle::StudioLit, 0.5, Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 13.0 }, true)
@@ -32,8 +31,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 15.5, 24.0),
         )
         .idiom(Idiom::new())
-        .ground(Texture::Grain, if dark { 0.10 } else { 0.07 })
-        .field(Texture::Dither, if dark { 0.10 } else { 0.07 })
+        .ground(Texture::Grain, if dark { 0.035 } else { 0.03 })
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 
         // A serif site with a sense of place: a sunlit terrace by day, lantern light by night.
@@ -99,7 +97,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(1.04),
         )
         .idiom(
-            Idiom::new().lead(Lead::Initial).nav(NavMark::Text)
+            Idiom::new().nav(NavMark::Text)
                 .selection(Selection::Rules)
                 .tab(TabStyle::Plain)
                 .label(LabelStyle::Rule, LabelInk::Muted)
@@ -128,14 +126,14 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(SERIF, 16.0, 25.0),
         )
         .idiom(
-            Idiom::new().quiet_marks().lead(Lead::Initial).nav(NavMark::Text)
+            Idiom::new().quiet_marks().nav(NavMark::Text)
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
-                .label(LabelStyle::Overline, LabelInk::Accent)
+                .label(LabelStyle::Plain, LabelInk::Accent)
                 .badge(BadgeStyle::Solid)
                 .divider(Divider::Thick)
                 .marker(Marker::Square)
-                .header(HeaderStyle::Overline),
+                .header(HeaderStyle::Plain),
         )
         .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),

@@ -607,7 +607,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Diamond)
                 .header(HeaderStyle::Striped),
         )
-        .ground(Texture::Checker, if dark { 0.16 } else { 0.14 })
+        .ground(Texture::Checker, 0.32)
         .sidebar_fade(0.55)
         .tight()
         .feel(MotionProfile::Instant, ShellStyle::FloatingPanel, Density::Compact),
@@ -617,7 +617,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         DirectionTheme::RetroWin95 => (if dark {
             d.surfaces(0x3a3a3a, 0x404040, 0x404040, 0x1c1c1c, 0x1c1c1c)
                 .inks(0xffffff, 0x9cc4ff)
-                .bevel(0x8a8a8a, 0x000000)
+                .bevel(0xa0a0a0, 0x000000)
                 .borders(0x000000, 0x5a5a5a)
                 .well(0x1c1c1c)
         } else {
@@ -662,7 +662,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .glow(0x7fe3ff)
                 .select(0x1b7fc4)
         } else {
-            d.surfaces(0xa9d8f4, 0xb4ddf5, 0xf2f9fd, 0xffffff, 0xffffff)
+            d.surfaces(0xa9d8f4, 0xb4ddf5, 0xe1f3fc, 0xeefaff, 0xf7fcff)
                 .inks(0x0f2a3d, 0x0f6fb0)
                 .backdrop(0x86c8f2, 0xdff2e2)
                 .glow(0xffffff)
@@ -677,9 +677,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 580.0, 0.0),
         )
         .idiom(Idiom::new().selection(Selection::Gloss).tab(TabStyle::Gloss))
-        // The list lies in the open; what is read is the one slab laid over it.
-        .reading_sheet()
-        .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Standard),
+        .ground(Texture::Pinstripe, if dark { 0.09 } else { 0.12 })
+        .feel(MotionProfile::Dreamy, ShellStyle::FloatingPanel, Density::Standard),
 
         // Y2K: brushed silver and lozenge controls by day, a gunmetal player with a luminous
         // green readout by night. Square compact lettering for what the machine names.

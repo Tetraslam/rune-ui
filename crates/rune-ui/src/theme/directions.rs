@@ -276,7 +276,7 @@ impl DirectionTheme {
 
     pub const fn summary(self) -> &'static str {
         match self {
-            Self::WarmPaper => "Stepped warm paper, ink-overlay states, viridian for what is yours, a dither field where you write.",
+            Self::WarmPaper => "Stepped warm paper, ink-overlay states, viridian for what is yours, clear fields where you write.",
             Self::IllustratedSerif => "A serif page with a sense of place: a sunlit terrace by day, lantern light by night.",
             Self::EditorialGrandeur => "A didone masthead over unprinted page. Hairlines, small capitals, no ornament.",
             Self::EditorialMagazine => "A hard grid, heavy serif headlines, condensed kickers in one section colour.",

@@ -226,11 +226,31 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
     }
     let mut el = p.corner(el, radius).fill(m.fill);
 
+    if solid && p.spec.idiom.header == crate::theme::HeaderStyle::Striped {
+        // Classic Mac controls have their own curved contour on otherwise square windows.
+        el = el.radius(radius).border(1.0, p.spec.ink);
+        return if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el };
+    }
+    if solid && p.theme == crate::DirectionTheme::BraunFunctionalism {
+        el = el.box_shadow(Shadow { y: 1.5, color: p.spec.shadow_color.alpha(0.45), ..Shadow::default() })
+            .box_shadow(Shadow { y: 1.0, inset: true, color: Color::WHITE.alpha(0.16), ..Shadow::default() });
+        if live && !p.reduced_motion {
+            el = el.press_offset(0.0, 1.5);
+        }
+    }
     if style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
         // A gel: light pooling at the top, the colour deepening toward the foot.
         let top = mix_srgb(m.fill, Color::WHITE, if p.dark() { 0.20 } else { 0.34 });
         let bot = mix_srgb(m.fill, Color::BLACK, if p.dark() { 0.16 } else { 0.08 });
-        el = el.gradient(top, bot);
+        let meniscus = rune::el()
+            .key("meniscus")
+            .pin(Some(2.0), Some(1.5), Some(2.0), None)
+            .h(9.0)
+            .radius(radius.min(6.0))
+            .inert()
+            .a11y_hidden()
+            .gradient(Color::WHITE.alpha(0.48), Color::WHITE.alpha(0.07));
+        el = el.gradient(top, bot).child(meniscus);
     }
 
     if bevelled {

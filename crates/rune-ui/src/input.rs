@@ -108,8 +108,12 @@ impl<S: 'static> TextField<S> {
         if let Some(lbl) = self.label {
             wrap = wrap.child(text(p.format_label(&lbl)).font(p.label()).color(p.muted()));
         }
-        wrap.child(col().w_full().child(field)
-            .child(field_error(p, format!("{}-err", self.key), self.error.as_deref())))
+        wrap.child(
+            col()
+                .w_full()
+                .child(field)
+                .child(field_error(p, format!("{}-err", self.key), self.error.as_deref())),
+        )
     }
 }
 

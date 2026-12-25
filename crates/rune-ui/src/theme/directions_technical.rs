@@ -33,10 +33,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // Oxide: a documented machine. Light type, mono capitals for field names, a cell grid in
         // the ground, and green only where something is live.
         DirectionTheme::HardwareSpecimen => (if dark {
-            d.surfaces(0x080f11, 0x0a1214, 0x0d1618, 0x121c1f, 0x182326)
+            d.surfaces(0x101315, 0x141819, 0x181c1e, 0x1d2224, 0x212729)
                 .inks(0xe7e9e8, 0x48d597)
                 .primary(0x48d597)
-                .borders(0x2e3b3e, 0x1c2729)
+                .borders(0x42494c, 0x2c3235)
         } else {
             d.surfaces(0xe3e6e4, 0xe9ebea, 0xf4f5f4, 0xfcfdfc, 0xffffff)
                 .inks(0x0b1416, 0x0b7a50)
@@ -49,7 +49,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .display(Family::Sans, 480.0, -0.3)
                 .display_scale(1.08)
                 .body(Family::Sans, 420.0, 540.0)
-                .label(Family::Mono, 500.0, 0.6)
+                .label(Family::Mono, 600.0, 0.85)
                 .label_upper()
                 .label_scale(0.88)
                 .meta(Family::Mono)
@@ -83,9 +83,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(Family::Sans, 500.0, 0.1)
                 .label_scale(0.94),
         )
-        // What is chosen is a black key, as the ET55's are; orange stays the one signal.
-        .select(if dark { 0xf0efe9 } else { 0x1c1c1a })
-        .idiom(Idiom::new().badge(BadgeStyle::Dot).selection(Selection::Invert))
+        // A selection sits one step above the chassis. Only the action key reverses.
+        .select(if dark { 0x373734 } else { 0xdeddd7 })
+        .idiom(Idiom::new().badge(BadgeStyle::Dot).selection(Selection::Bar))
         .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
 
         // Pierre: the page is a plain-text document. Markdown is the chrome; links are blue.
@@ -268,44 +268,45 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Compact),
 
         // NERV: a restrained operational screen so that a warning can take it over. Warm white
-        // for reading, emergency orange for structure, a heavy mincho for what is named.
+        // for reading, signal orange for structure, a heavy mincho for what is named.
         DirectionTheme::EvangelionNerv => (if dark {
-            d.surfaces(0x000000, 0x030302, 0x070605, 0x0f0c0a, 0x17120e)
-                .inks(0xf3ead9, 0xff7a1a)
-                .quiet_inks(0xc8ad88, 0x9b7a55)
-                .borders(0xa8500f, 0x3d2410)
+            d.surfaces(0x000000, 0, 0, 0, 0)
+                .inks(0xf6e3cc, 0xff8a1f)
+                .quiet_inks(0xff8a1f, 0xc8701f)
+                .select(0x000000)
+                .borders(0xc8701f, 0x4a2306)
                 .status(StatusPalette {
-                    success: role(0x7dffb9, 0x2fe08a),
-                    warning: role(0xffc46b, 0xffa51f),
-                    danger: role(0xff8a80, 0xff3b30),
-                    info: role(0xffb27a, 0xff7a1a),
+                    success: role(0x4dffbe, 0x4dffbe),
+                    warning: role(0xff8a1f, 0xff8a1f),
+                    danger: role(0xff8a1f, 0xff8a1f),
+                    info: role(0xffb27a, 0xff8a1f),
                 })
         } else {
             d.surfaces(0xe6e3dc, 0xebe8e2, 0xf6f4ef, 0xffffff, 0xffffff)
-                .inks(0x15110d, 0xd94a00)
+                .inks(0x15110d, 0xa43800)
                 .borders(0x8f8779, 0xd6cfc2)
         })
-        .primary(if dark { 0xff7a1a } else { 0xd94a00 })
+        .primary(if dark { 0xff8a1f } else { 0xa43800 })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
                 .display(MINCHO, 800.0, -0.2)
-                .display_scale(1.2)
+                .display_scale(1.08)
                 .body(Family::Sans, 440.0, 620.0)
-                .label(CONDENSED, 700.0, 1.2)
+                .label(CONDENSED, 800.0, -0.12)
                 .label_upper()
                 .label_scale(1.16)
-                .meta(Family::Mono)
+                .meta(Family::Sans)
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new().stacked_titles().quiet_marks()
+            Idiom::new().quiet_marks()
                 .selection(Selection::Outline)
                 .tab(TabStyle::Invert)
-                .label(LabelStyle::Rule, LabelInk::Muted)
+                .label(LabelStyle::Rule, LabelInk::Accent)
                 .badge(BadgeStyle::Solid)
                 .marker(Marker::Bar)
-                .header(HeaderStyle::Overline),
+                .header(HeaderStyle::Plain),
         )
         .accent_selection()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
@@ -361,7 +362,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label(LabelStyle::Plain, LabelInk::Ink)
                 .badge(BadgeStyle::Plain)
                 .marker(Marker::Square)
-                .header(HeaderStyle::Overline),
+                .header(HeaderStyle::Plain),
         )
         .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),

@@ -283,7 +283,10 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
             el = bevel(el, p, level != SurfaceLevel::Card);
         }
         SurfaceStyle::AquaGloss => {
-            let sheen = Color::WHITE.alpha(if p.dark() { 0.14 } else { 0.55 });
+            if matches!(level, SurfaceLevel::Card | SurfaceLevel::Panel) {
+                el = el.gradient(fill.alpha(0.93), mix_srgb(fill, p.spec.accent, 0.08).alpha(0.81));
+            }
+            let sheen = Color::WHITE.alpha(if p.dark() { 0.24 } else { 0.82 });
             el = el.box_shadow(Shadow {
                 y: 1.5,
                 blur: 3.0,
