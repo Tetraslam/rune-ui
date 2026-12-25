@@ -22,11 +22,14 @@ impl Appearance {
         self.mount::<App>(CASES[0], false)
     }
     pub fn mount<S: Demo>(self, c: Case, reduced: bool) -> Runtime<S> {
+        self.scene::<S>(c.scene(), reduced)
+    }
+    pub fn scene<S: Demo>(self, name: &str, reduced: bool) -> Runtime<S> {
         let env = Env::new(self.dark, self.scale);
         let spec = S::spec();
         let mut rt = S::app(spec).headless_runtime(self.size, env);
         rt.set_system_reduced_motion(reduced);
-        if let Some((_, scene)) = S::spec().scenes.iter().find(|(k, _)| *k == c.scene()) {
+        if let Some((_, scene)) = S::spec().scenes.iter().find(|(k, _)| *k == name) {
             scene(&mut rt.state)
         }
         rt
@@ -174,8 +177,89 @@ impl Demo for rune_ui_folio::Folio {
         }
     }
 }
+impl Demo for meridian::Meridian {
+    const CASES: &'static [Case] = &[
+        Case {
+            name: "unified-hunk-nav",
+            roi: "patch",
+            tape: &[(6, Char("n")), (54, Char("p"))],
+        },
+        Case {
+            name: "split-toggle",
+            roi: "views",
+            tape: &[(6, Tap("tab-split")), (52, Char("u")), (58, Leave)],
+        },
+        Case {
+            name: "inline-comment-reply",
+            roi: "thread-0",
+            tape: &[
+                (6, Char("c")),
+                (20, Char("Pinned to the tile origin.")),
+                (42, Enter),
+            ],
+        },
+        Case {
+            name: "merge-hold-guard",
+            roi: "confirm",
+            tape: &[
+                (6, Down("confirm")),
+                (30, Up("confirm")),
+                (64, Down("confirm")),
+                (132, Up("confirm")),
+                (196, Tap("toast-region/close")),
+                (208, Leave),
+            ],
+        },
+    ];
+    fn spec() -> rune::AppSpec<Self> {
+        meridian::spec()
+    }
+    fn verify(rt: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        let count = |text: &str| {
+            rt.elements()
+                .iter()
+                .filter(|e| !e.exiting && e.text.as_deref() == Some(text))
+                .count()
+        };
+        match (c.name, t) {
+            ("unified-hunk-nav", 12 | 60)
+                if count(if t == 12 { "Hunk 2 / 2" } else { "Hunk 1 / 2" }) == 0 =>
+            {
+                Some("hunk navigation failed")
+            }
+            ("split-toggle", 12 | 56)
+                if count("    let ink = p.spec.accent;") != if t == 12 { 2 } else { 1 } =>
+            {
+                Some("wrong diff columns")
+            }
+            ("inline-comment-reply", 12) if rt.presented_focus_key() != Some("reply-0") => {
+                Some("draft not focused")
+            }
+            ("inline-comment-reply", 48)
+                if !rt.elements().iter().any(|e| {
+                    !e.exiting
+                        && e.key.as_deref() == Some("message-0-0")
+                        && e.text.as_deref() == Some("Pinned to the tile origin.")
+                }) =>
+            {
+                Some("reply not posted")
+            }
+            ("merge-hold-guard", 50 | 132)
+                if rt.presented("confirm").is_none() || rt.presented("merged").is_some() =>
+            {
+                Some("early merge")
+            }
+            ("merge-hold-guard", 150) if rt.presented("merged").is_none() => {
+                Some("merge not committed")
+            }
+            _ => None,
+        }
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
+    HoverOnly(&'static str, f32, f32),
+    Enter,
     Move(&'static str),
     Leave,
     Down(&'static str),
@@ -277,7 +361,13 @@ const MEDIA: &[Case] = &[
     Case {
         name: "library",
         roi: "grid",
-        tape: &[(6, Next), (16, Right), (32, Move("film-2")), (64, Leave)],
+        tape: &[
+            (6, Next),
+            (16, Right),
+            (32, Move("film-2")),
+            (48, HoverOnly("film-2", 6., 4.)),
+            (64, Leave),
+        ],
     },
     Case {
         name: "filter",
@@ -382,11 +472,7 @@ const DESK: &[Case] = &[
     Case {
         name: "intake-dropzone-hover-stage",
         roi: "zone",
-        tape: &[
-            (6, Move("zone")),
-            (64, Tap("remove-1")),
-            (108, Leave),
-        ],
+        tape: &[(6, Move("zone")), (64, Tap("remove-1")), (108, Leave)],
     },
     Case {
         name: "scrub-history",
@@ -399,10 +485,24 @@ const DESK: &[Case] = &[
             (74, Tap("redo")),
         ],
     },
+    Case {
+        name: "optical-hover",
+        roi: "light",
+        tape: &[
+            (6, Move("light")),
+            (30, HoverOnly("light", -30., -24.)),
+            (31, HoverOnly("light", 30., 24.)),
+            (54, Leave),
+        ],
+    },
 ];
 impl Case {
     pub fn scene(self) -> &'static str {
         match self.name {
+            "optical-hover" => "optical",
+            "merge-hold-guard" => "merge-guard",
+            "inline-comment-reply" => "split",
+            "unified-hunk-nav" | "split-toggle" => "unified",
             "runs" => "running",
             "library" | "filter" | "inspector" | "transport-scrub" => "library",
             "queue" => "queue",
@@ -459,6 +559,11 @@ pub fn dispatch<S: Demo>(rt: &mut Runtime<S>, a: Action) -> Result {
             if matches!(a, Up(_) | Tap(_)) {
                 rt.pointer_up(x, y)
             }
+        }
+        Enter => key(rt, Key::Enter),
+        HoverOnly(k, dx, dy) => {
+            let (x, y) = center(rt, k)?;
+            rt.pointer_move(x + dx, y + dy);
         }
         Leave => rt.pointer_leave(),
         Char(c) => key(rt, Key::Text(c.into())),
@@ -527,6 +632,7 @@ mod tests {
     use super::*;
     #[test]
     fn tapes_reach_their_targets() {
+        exercise::<meridian::Meridian>();
         exercise::<App>();
         exercise::<kaleidoscope::Library>();
         exercise::<telemetry::App>();

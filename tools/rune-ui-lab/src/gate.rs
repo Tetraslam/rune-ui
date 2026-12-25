@@ -5,8 +5,39 @@ use rune::{
 };
 use std::collections::HashSet;
 
-pub fn check<S: Demo>(c: Case, a: Appearance) -> Result {
+pub fn inspect<S: 'static>(
+    rt: &Runtime<S>,
+    theme: rune_ui::DirectionTheme,
+    rest: bool,
+) -> Vec<String> {
+    let nodes = rt.elements();
+    let mut out = vec![];
+    crate::audit_layout::check(&nodes, &mut out);
+    crate::audit_text::check(&nodes, theme, &mut out);
+    if rest {
+        crate::audit_clip::check(&nodes, &mut out);
+    }
+    out
+}
+pub fn scenes<S: Demo>(a: Appearance, theme: rune_ui::DirectionTheme, out: &mut Vec<String>) {
+    for &(name, _) in S::spec().scenes {
+        let mut rt = a.scene::<S>(name, false);
+        rt.frame(0.);
+        rt.settle_all();
+        for _ in 0..4 {
+            rt.frame(1. / 120.);
+        }
+        out.extend(
+            inspect(&rt, theme, true)
+                .into_iter()
+                .map(|s| format!("{name}: {s}")),
+        );
+    }
+}
+pub fn check<S: Demo>(c: Case, a: Appearance, theme: rune_ui::DirectionTheme) -> Result {
     let mut problems = Vec::new();
+    // The mail-specific witnesses need Showcase state. Universal checks run
+    // in paired() regardless of application, including settings and overlays.
     if c.scene() == "view" && c.name != "settings" {
         match cell(c, a) {
             Ok(0) => (),
@@ -14,13 +45,13 @@ pub fn check<S: Demo>(c: Case, a: Appearance) -> Result {
             Err(e) => problems.push(e),
         }
     }
-    if let Err(e) = crate::motion_oracle::paired::<S>(c, a) {
+    if let Err(e) = crate::motion_oracle::paired::<S>(c, a, theme) {
         problems.push(e)
     }
     if problems.is_empty() {
         Ok(())
     } else {
-        Err(problems.join("; "))
+        Err(problems.join("\n"))
     }
 }
 pub fn idle<S: 'static>(rt: &Runtime<S>) -> Option<String> {
@@ -158,7 +189,6 @@ fn cell(c: Case, appearance: Appearance) -> Result<usize> {
     let mut seen = HashSet::new();
     // Run initializes the view at t=0; record that same instant as GPU frame zero.
     let dt = r.dt;
-    let mut settled_commits = 0;
     let mut swaps = HashSet::new();
     for tick in 0..=c.end() + 132 {
         r.dt = if tick == 0 { 0. } else { dt };
@@ -181,7 +211,8 @@ fn cell(c: Case, appearance: Appearance) -> Result<usize> {
                     swaps.insert((tick, kind, element));
                 }
                 if archiving
-                    && r.rt.state.theme.spec(appearance.dark).motion == rune_ui::MotionProfile::Instant
+                    && r.rt.state.theme.spec(appearance.dark).motion
+                        == rune_ui::MotionProfile::Instant
                     && before.split == after.split
                     && let Some((old, _)) = before.thread
                     && after.thread.is_some_and(|(new, _)| new != old)
@@ -221,24 +252,7 @@ fn cell(c: Case, appearance: Appearance) -> Result<usize> {
         audit(appearance.scale, &mut r, &mut seen);
         ink(&mut r, "direction-name");
         if tick == c.end() + 120 {
-            settled_commits = r.rt.stats.commits;
             r.quiet()
-        }
-        if tick > c.end() + 120
-            && r.rt.stats.commits != settled_commits
-            && seen.insert("commit".into())
-        {
-            r.assert_invariant(
-                "window",
-                false,
-                format!("idle commits {settled_commits} → {}", r.rt.stats.commits),
-            )
-        }
-        if tick > c.end() + 120
-            && let Some(reason) = idle(&r.rt)
-            && seen.insert("idle".into())
-        {
-            r.assert_invariant("window", false, reason)
         }
     }
     let mut findings = r.finish();
