@@ -147,7 +147,7 @@ impl AttachmentChip {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let mut chip = if crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
+        let mut chip = if p.theme == crate::DirectionTheme::TufteDataInk || crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
             // Where the direction writes instead of drawing, a file is a line of the text: its
             // name in the link ink, then its size, with a receipt's leaders between where
             // the direction rules its figures off that way.
@@ -166,7 +166,11 @@ impl AttachmentChip {
             line
         } else {
             let shell = row().key(self.key).h(26.0).pl(8.0).pr(8.0).gap(6.0).center_y();
-            let shell = if p.spec.sketch {
+            let shell = if p.theme == crate::DirectionTheme::RetroWin95 {
+                crate::surface::bevel(shell.fill(p.spec.bg_panel), p, true)
+            } else if p.theme == crate::DirectionTheme::FrutigerAero {
+                crate::surface::crystal_rim(p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(1., p.spec.border_strong), p)
+            } else if p.spec.sketch {
                 shell.fill(p.spec.bg_control).children(crate::sketch::frame(p, p.spec.border_strong))
             } else {
                 p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(p.spec.border_width.max(0.5), p.spec.border)

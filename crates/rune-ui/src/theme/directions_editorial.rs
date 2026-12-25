@@ -17,11 +17,12 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
     let draft = match theme {
         // Warm stepped paper, states as ink overlays, one accent that means "yours", and quiet unprinted fields.
         DirectionTheme::WarmPaper => (if dark {
-            d.surfaces(0x100e0d, 0x171513, 0x1d1a18, 0x26221e, 0x302b26).inks(0xece5d8, 0xd8a15d)
+            d.surfaces(0x140f0d, 0x1c1612, 0x241e19, 0x2d251f, 0x362d26).inks(0xece5d8, 0xd8a15d)
         } else {
             d.surfaces(0xede9e1, 0xf2efe8, 0xfcfaf5, 0xfffdf9, 0xfffffc).inks(0x1f1b16, 0x0f6b5c)
         })
         .shadow(0x1a140c)
+        .select(if dark { 0x393028 } else { 0xdce5da })
         .build_of(SurfaceStyle::StudioLit, 0.5, Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 13.0 }, true)
         .voice(
             TypeVoice::new()
@@ -30,7 +31,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label_scale(1.1)
                 .reading(SERIF, 15.5, 24.0),
         )
-        .idiom(Idiom::new())
+        .idiom(Idiom::new().selection(Selection::Bar))
         .ground(Texture::Grain, if dark { 0.035 } else { 0.03 })
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Standard),
 
@@ -92,7 +93,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .idiom(
             Idiom::new().chart(ChartStyle::RangeFrame).nav(NavMark::Text)
                 .selection(Selection::Rules)
-                .tab(TabStyle::Plain)
+                .tab(TabStyle::Underline)
                 .label(LabelStyle::Plain, LabelInk::Ink)
                 .badge(BadgeStyle::Plain),
         )
@@ -195,6 +196,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .primary(0xb23a2b)
         })
         .lift(0.0)
+        .select(if dark { 0x403832 } else { 0xd4dfe2 })
         .atmosphere(crate::theme::Atmosphere::Bokashi)
         .build_of(
             SurfaceStyle::PrintOutline,
@@ -272,7 +274,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .atmosphere(crate::theme::Atmosphere::Risograph)
         .ground(Texture::Grain, 0.06)
         .panel(Texture::Grain, 0.08)
-        .field(Texture::Overprint { dark }, 0.09)
+        .field(Texture::Overprint { dark }, 0.055)
         .sidebar_fade(0.6)
         .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),

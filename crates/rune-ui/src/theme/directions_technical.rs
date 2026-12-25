@@ -177,7 +177,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
             d.surfaces(0x000000, 0, 0, 0, 0)
                 .inks(0xf6e3cc, 0xff8a1f)
                 .quiet_inks(0xcb935a, 0xb77d47)
-                .select(0x000000)
+                .select(0x1f0e03)
                 .print_ink(0x281204)
                 .ground(Texture::Scanline, 0.04)
                 .panel(Texture::Scanline, 0.04)
@@ -189,14 +189,14 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                     info: role(0xffb27a, 0xff8a1f),
                 })
         } else {
-            d.surfaces(0xe6e8e6, 0xededeb, 0xf6f7f5, 0xffffff, 0xffffff)
+            d.surfaces(0xdde4e4, 0xe5ebea, 0xedf2f1, 0xfafcfc, 0xffffff)
                 .inks(0x0e0f10, 0xd84600)
-                .select(0xe1e5e4)
+                .select(0xd6e0df)
                 .borders(0x1a1c1e, 0xc7cac6)
                 .status(StatusPalette {
                     success: role(0x007a52, 0x007a52),
                     warning: role(0xd84600, 0xd84600),
-                    danger: role(0xd41610, 0xd41610),
+                    danger: role(0xcf1610, 0xcf1610),
                     info: role(0x0e4f78, 0x0e4f78),
                 })
         })
@@ -214,7 +214,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .scale(0.98),
         )
         .idiom(
-            Idiom::new().quiet_marks().chart(ChartStyle::Reticle)
+            Idiom::new().chart(ChartStyle::Reticle)
                 .selection(Selection::Brackets)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Tag, LabelInk::Accent)
@@ -330,6 +330,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         _ => d,
     };
     let mut spec = draft.build();
+    if matches!(theme, DirectionTheme::SwissTypographic | DirectionTheme::BraunFunctionalism) {
+        spec.status.info.signal = srgb(if dark { 0x80b6ff } else { 0x2856a1 });
+    }
     if theme == DirectionTheme::SwissTypographic {
         spec.focus = spec.ink;
         if dark {

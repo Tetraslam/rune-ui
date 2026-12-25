@@ -289,6 +289,7 @@ pub fn selected(row: El, p: Paint, radius: f32) -> El {
 /// `glide` id: when the selection moves, they fly from the old row to the new one instead of
 /// vanishing and reappearing. Directions that cut (and reduced motion) land at once.
 pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> El {
+    let row = if p.spec.idiom.selection == Selection::Brackets { row.pl(p.m.sidebar_px.max(13.)) } else { row };
     let shapes = selection_shapes(p, radius, |key| el().key(key).absolute(0., 0.).w_full().h_full().inert().a11y_hidden());
     // A standalone row does not know its position in a virtual list. Keep
     // its flight in place and paint the destination *before* all its peers.
@@ -308,11 +309,19 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
     let s = p.spec;
     let fill = s.select_fill;
     match s.idiom.selection {
+        Selection::Marker if p.theme == crate::DirectionTheme::LiveDither => vec![("select-grain", under("select-grain")
+            .fill(mix_srgb(s.bg_panel, s.accent, if p.dark() { 0.30 } else { 0.12 }))
+            .mask_fade_y(6., 6.).mask_fade_x(8., 8.).child(crate::surface::bayer(p, 0.14)))],
+        Selection::Marker if p.theme == crate::DirectionTheme::Painterly => vec![("select-pigment", under("select-pigment").mask_fade_x(12., 12.).mask_fade_y(6., 6.)
+            .fill(s.accent.alpha(if p.dark() { 0.13 } else { 0.08 }))
+            .child(crate::reactive_field::ink_in(p, p.renderer, 0.77).layer_opacity(0.26))
+            .child(el().pin(Some(2.), None, Some(2.), Some(5.)).h(p.hair).fill(s.accent.alpha(0.24))))],
         Selection::Wash => vec![("select-wash", p.corner(under("select-wash"), radius).fill(fill))],
         Selection::Invert => vec![("select-block", p.corner(under("select-block"), radius.min(s.radii.sm)).fill(fill))],
         Selection::Bar => vec![
             ("select-wash", under("select-wash").fill(fill)),
-            ("select-bar", under("select-bar").w(3.).fill(s.accent)),
+            ("select-bar", under("select-bar").child(el().absolute(0., 0.).h_full()
+                .w(if p.theme == crate::DirectionTheme::WarmPaper { 2. } else { 3. }).fill(s.accent))),
         ],
         Selection::Outline => {
             let bw = s.border_width.max(1.0);
@@ -336,6 +345,10 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
             "select-cursor",
             under("select-cursor").w(10.).center().child(pointer(s.ink)),
         )],
+        Selection::Marker if p.theme == crate::DirectionTheme::RisographZine => vec![("select-drums",
+            under("select-drums").py(3.).px(2.).child(el().w_full().h_full().fill(fill)
+                .box_shadow(Shadow { x: 1.2, y: 1.2, color: s.shadow_color, ..Shadow::default() })
+                .border_sides([0., 0., 1., 0.], crate::color::srgb(if p.dark() { 0xff85bd } else { 0x2d1678 }))))],
         Selection::Marker => vec![(
             "select-stroke",
             under("select-stroke").py(4.).px(2.).child(el().w_full().h_full().radius(3.0).fill(fill).rotate(TILT)),

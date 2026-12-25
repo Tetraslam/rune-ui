@@ -19,6 +19,7 @@ use super::sidebar::{self, Access, FADE_FLOOR, SidebarState, TRAFFIC_LIGHTS_END}
 use crate::color::mix_srgb;
 use crate::material::{self, Print, Texture};
 use crate::ornament;
+use crate::DirectionTheme;
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::{HEADER_H, HeaderStyle, PANEL_INSET, PANEL_RADIUS, Paint, SurfaceStyle};
 
@@ -295,8 +296,8 @@ impl SettingsShell {
         } else {
             pane_body(p, "body", self.body, Some(rule.clone()))
         };
-        let pane = pane
-            .children(shows_header(p, self.header).then(|| header(p, &self.title, self.actions, 0.0, &rule, self.fill_body)))
+        let (caption, heading) = split_header(p, self.header, &self.title, self.actions, 0., &rule, self.fill_body);
+        let pane = pane.children(surface::sheet_print(p)).children(heading)
             .child(body_el);
         cut(col(), p)
             .key("window")
@@ -304,6 +305,7 @@ impl SettingsShell {
             .fill(style.ground(p))
             .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
             .children(ornament::backdrop(p))
+            .children(caption)
             .child(bar)
             .child(pane)
             .children(self.bottom_dock)
@@ -345,7 +347,12 @@ impl SettingsShell {
         let inner = inner
             // The traffic lights and the toggle's slot, on the pane header's centre line.
             .child(el().key("sidebar-header").w_full().h(top).window_drag())
-            .children(self.head)
+            .children(self.head.into_iter().enumerate().map(|(i, head)| {
+                if i == 0 && p.theme == DirectionTheme::UkiyoeWoodblock && !p.dark() {
+                    head.fill(p.spec.bg_card).border(1., p.text())
+                        .box_shadow(rune::Shadow { spread: 2., inset: true, color: p.spec.bg_window, ..Default::default() })
+                } else { head }
+            }))
             .child(col().key("nav").role("list").focus_group().focus_follows().children(self.nav))
             .child(el().key("spacer").grow(1.0))
             .children(self.foot);
@@ -408,16 +415,20 @@ impl SettingsShell {
         let clearance = if self.toggle { clearance } else { 0.0 };
         let status = self.status.filter(|_| is_caption(p) && shows_header(p, self.header));
         let striped = p.spec.idiom.header == HeaderStyle::Striped;
-        let pane = pane
-            .motion(sidebar::spring(p))
-            .children(shows_header(p, self.header).then(|| header(p, &self.title, self.actions, clearance, &rule, self.fill_body)))
+        let (caption, heading) = split_header(p, self.header, &self.title, self.actions, clearance, &rule, self.fill_body);
+        // A floating panel's frame continues behind the caption. Its contents
+        // start below it, on the same rail as the sidebar.
+        let pane = if caption.is_some() && style == ShellStyle::FloatingPanel {
+            pane.mt(PANEL_INSET - CAPTION_H).pt(CAPTION_H)
+        } else { pane };
+        let pane = pane.motion(sidebar::spring(p)).children(surface::sheet_print(p)).children(heading)
             .children(status.clone().filter(|_| striped).map(|line| info_line(p, &line)))
             .child(body_el)
             .children(status.filter(|_| !striped).map(|line| status_bar(p, &line)));
         let toggle = self.toggle;
         let controls = self.controls.map(|controls| controls(p, style, toggle)).unwrap_or_default();
-        let docked = self.bottom_dock.is_some();
-        let window = cut(if docked { col() } else { row() }, p)
+        let stacked = caption.is_some() || self.bottom_dock.is_some();
+        let window = cut(if stacked { col() } else { row() }, p)
             .key("window")
             .role("window")
             .fill(style.ground(p))
@@ -425,8 +436,12 @@ impl SettingsShell {
             .h_full()
             .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
             .children(ornament::backdrop(p));
-        let window = if let Some(dock) = self.bottom_dock {
-            window.child(row().key("workspace").w_full().grow(1.0).shrink().min_h(0.0).child(sidebar).child(pane)).child(dock)
+        let window = if stacked {
+            let workspace = row().key("workspace").w_full().grow(1.).shrink().min_h(0.).child(sidebar).child(pane);
+            if let Some(bar) = caption {
+                return window.child(bar.paint_order(1)).child(workspace.children(controls)).children(self.bottom_dock);
+            }
+            window.child(workspace).children(self.bottom_dock)
         } else {
             window.child(sidebar).child(pane)
         };
@@ -503,6 +518,25 @@ mod dock_tests {
     use super::*;
     use crate::theme::{Density, DirectionTheme};
     use rune::{App, AppSpec, Cx, Env};
+
+    #[test]
+    fn classic_caption_spans_navigation_and_content() {
+        for compact in [false, true] {
+            let mut p = Paint::themed(DirectionTheme::RetroWin95, false, Density::Standard, 2.);
+            p.layout.compact_nav = compact;
+            let mut rt = rune::Runtime::new(p, |p, _| {
+                SettingsShell::new("Inbox", col().w_full()).header_idiomatic().fill_body(true).build(*p)
+            }, (960., 640.), Env::new(false, 2.));
+            rt.frame(0.);
+            assert_eq!(rt.presented("pane-header").unwrap().0, [0., 0., 960., CAPTION_H]);
+            let nav = rt.presented(if compact { "topbar" } else { "sidebar" }).unwrap().0;
+            assert!(nav[1] >= CAPTION_H);
+            for button in ["Minimize", "Maximize or restore", "Close"] {
+                let (x, y) = rt.find(button).unwrap();
+                assert!(x > 880. && y < CAPTION_H);
+            }
+        }
+    }
 
     #[test]
     fn flush_backdrop_spans_both_layouts_with_or_without_a_dock() {
@@ -652,6 +686,30 @@ fn header_title(p: Paint, title: &str) -> El {
             .child(label),
         _ => label.shrink().min_w(0.0),
     }
+}
+
+// Keep the caption outside the resizable workspace. Route close through the app’s veto.
+fn split_header(p: Paint, show: Option<bool>, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f32>, full: bool) -> (Option<El>, Option<El>) {
+    if !shows_header(p, show) { return (None, None); }
+    if p.theme != DirectionTheme::RetroWin95 { return (None, Some(header(p, title, actions, clearance, rule, full))); }
+    let ink = p.text();
+    let button = |label: &'static str, glyph: El, action: fn(&mut rune::Tx)| {
+        let face = row().key(label).role("button").label(label).focusable(true).size(20., 18.).center()
+            .fill(p.spec.bg_panel).press(p.spec.bevel_dark).on_press(rune::TxHandler::any(action));
+        surface::bevel(face, p, true).child(glyph.inert().a11y_hidden())
+    };
+    let icon = el().key("app-mark").size(16., 16.).a11y_hidden()
+        .child(el().absolute(0., 0.).size(13., 12.).border(1., rune::Color::BLACK).fill(crate::color::srgb(0x00baba)))
+        .child(el().absolute(3., 4.).size(13., 12.).fill(rune::Color::WHITE).border(1., rune::Color::BLACK))
+        .child(el().absolute(4., 5.).size(11., 3.).fill(p.spec.header_fill));
+    let cross = el().size(10., 10.).children([-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4].map(|a| el().absolute(-1., 4.).size(12., 2.).fill(ink).rotate(a)));
+    let bar = row().key("pane-header").window_drag().w_full().h(CAPTION_H).px(5.).gap(4.).center_y()
+        .fill(p.spec.bg_panel).children(header_dressing(p).0).child(icon).child(header_title(p, title).shrink().min_w(0.))
+        .child(el().grow(1.)).children(actions)
+        .child(button("Minimize", el().size(8., 2.).offset(-1., 3.).fill(ink), rune::Tx::minimize))
+        .child(button("Maximize or restore", el().size(10., 9.).border_sides([2., 1., 1., 1.], ink), rune::Tx::toggle_maximized))
+        .child(button("Close", cross, rune::Tx::request_user_close));
+    (Some(bar), None)
 }
 
 fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f32>, full_width: bool) -> El {
