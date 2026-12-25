@@ -13,6 +13,41 @@ use super::card_divider;
 use crate::motion;
 use crate::theme::Paint;
 
+// Enlarge the interactive root, leaving the painted track and thumb alone.
+pub(super) fn switch_slot(switch: El) -> El {
+    switch.min_w(28.0).h(28.0).center()
+}
+
+#[test]
+fn switch_target_surrounds_each_direction_face() {
+    use crate::{DirectionTheme, SettingsRow};
+    use rune::{Cx, Env, Runtime};
+    for &theme in DirectionTheme::VANGUARD {
+        let mut rt = Runtime::new(
+            (theme, false),
+            |s, _: &mut Cx<(DirectionTheme, bool)>| {
+                let p = Paint::themed(s.0, false, crate::Density::Standard, 1.);
+                col().child(
+                    SettingsRow::new("row", "Sync")
+                        .switch(s.1, |s: &mut (DirectionTheme, bool), next| s.1 = next)
+                        .build(p),
+                )
+            },
+            (460., 120.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.02);
+        let [x, y, w, h] = rt.presented("switch").unwrap().0;
+        assert!(w >= 28. && h >= 28., "{theme:?}: {w} × {h}");
+        rt.pointer_down(x + w / 2., y + 1.);
+        rt.pointer_up(x + w / 2., y + 1.);
+        rt.frame(0.03);
+        assert!(rt.state.1, "{theme:?}: {x}, {y} {w} × {h}");
+    }
+}
+
 /// The critically damped `0.26s` spring a disclosure folds open and shut on. One spring both
 /// ways, so reversing mid-fold keeps its velocity and never jolts.
 pub const DISCLOSURE_SPRING: Spring = Spring::new(0.26, 0.0);

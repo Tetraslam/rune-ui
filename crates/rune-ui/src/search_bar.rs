@@ -132,6 +132,7 @@ impl<S: 'static> SearchBar<S> {
                 crate::surface::caret(text_input(&self.state.edit, p.row_title()), p, p.row_title())
                     .key(input_key.clone())
                     .single_line()
+                    .h(28.0)
                     .label(self.placeholder.clone())
                     .placeholder(self.syntax_hint.filter(|_| self.state.open).unwrap_or(self.placeholder), p.faint())
                     .on_focus_change(move |s: &mut S, focused, _| access_focus(s).open = focused)
@@ -176,7 +177,10 @@ impl<S: 'static> SearchBar<S> {
                 input_row = input_row.child(hint);
             } else if has_text {
                 input_row = input_row.child(
-                    p.corner(row().key("search-clear").size(20.0, 20.0).center(), p.m.radii.xs)
+                    p.corner(row().key("search-clear").size(24.0, 24.0).center(), p.m.radii.xs)
+                        .role("button")
+                        .label("Clear search")
+                        .focusable(true)
                         .hover_fill(p.k.c.hover)
                         .on_press(move |s: &mut S, tx: &mut Tx| {
                             access_clear(s).clear_and_close(tx);
@@ -229,7 +233,10 @@ mod tests {
         assert!(rt.find("search-hint").is_none());
         rt.key(rune::KeyEvent { key: Key::Text("a".into()), mods: rune::Mods::default() });
         rt.frame(0.0);
-        assert!(rt.find("search-clear").is_some());
+        assert!(rt.presented("search-input").unwrap().0[3] >= 28.);
+        let [_, _, w, h] = rt.presented("search-clear").unwrap().0;
+        assert!(w >= 24. && h >= 24.);
+        assert!(rt.elements().iter().any(|e| e.role == "button" && e.label.as_deref() == Some("Clear search")));
         rt.click("search-clear");
         rt.frame(0.0);
         assert!(rt.find("search-hint").is_some());
