@@ -96,7 +96,7 @@ pub fn manifest(o: &Options, app: &str) -> Result {
         o.a,
         o.sheet,
         app,
-        &VANGUARD,
+        VANGUARD,
     )
 }
 fn assemble(
