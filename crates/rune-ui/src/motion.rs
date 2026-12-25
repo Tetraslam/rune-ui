@@ -68,6 +68,8 @@ pub(crate) fn underlay(shape: El, p: Paint) -> El {
     let shape = shape.inert().a11y_hidden().paint_order(-1).transition(Transition::none());
     if crate::ornament::glides(p) {
         shape.animated_changes().motion(LEAD).lead(LEAD, TRAIL)
+    } else if !p.reduced_motion {
+        shape.animated_changes().motion(LEAD).lead(LEAD, LEAD)
     } else {
         shape.instant_changes().motion(Spring::NONE)
     }
@@ -76,7 +78,7 @@ pub(crate) fn underlay(shape: El, p: Paint) -> El {
 /// One spring for the reader, slot and footer. Child content can change without
 /// interpolating the text or resizing the caret.
 pub fn fold(p: Paint) -> Spring {
-    if crate::ornament::glides(p) { FOLD } else { Spring::NONE }
+    if p.reduced_motion { Spring::NONE } else if crate::ornament::glides(p) { FOLD } else { LEAD }
 }
 
 /// Gives a pressable `el` the tactile press: it sinks to [`PRESS_SCALE`] on [`POP_PRESS`] while

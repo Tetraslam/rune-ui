@@ -503,7 +503,7 @@ pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
                         .box_shadow(Shadow { spread: 0.5, color: s.border, inset: true, ..Shadow::default() })
                         // The lip: the key's front face, seen from above.
                         .box_shadow(edge(1.0, 0.0, s.ink.alpha(if p.dark() { 0.0 } else { 0.10 }), false)),
-                    p.muted(),
+                    if p.dark() { mix_srgb(p.muted(), p.text(), 0.2) } else { p.muted() },
                 ),
                 KeyLook::Bevelled => (bevel(cap.fill(s.bg_panel), p, true), p.text()),
                 KeyLook::Gel => {

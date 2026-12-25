@@ -190,7 +190,7 @@ impl<S: 'static> SearchBar<S> {
                 access_open(s).open_and_focus(&focus_key, tx);
             })
             .child(icon(&icons::SEARCH, 14.0).color(p.faint()).a11y_hidden())
-            .child(text(self.placeholder).font(p.description()).color(p.faint()).grow(1.0).truncate())
+            .child(text(self.placeholder).key("search-label").font(p.description()).color(p.muted()).grow(1.0).truncate())
             .child(surface::mini_caps(p, "search-hint", &[self.shortcut_hint], 18.0))
         }
     }

@@ -416,6 +416,10 @@ pub fn threads() -> Vec<Thread> {
             "14 Dec",
             "It is on the shelf above rack 1, labelled, with the receipt taped to the box.",
         ),
+        one("tides", Inbox, "Last week", "Maya Okafor", "Spring tide observations", "Station 4 is back online.", "14 Dec", "Station 4 is back online. We have a week of overlapping observations from both gauges."),
+        one("pier", Inbox, "Last week", "Tomás Vega", "Access to the south pier", "The gate opens at six.", "13 Dec", "The gate opens at six. Ask for Jo at the harbour office and bring your visitor pass."),
+        one("floats", Inbox, "Last week", "Elif Demir", "Drifter locations", "All six floats reported overnight.", "13 Dec", "All six floats reported overnight. Two are already well outside the estuary."),
+        one("room", Inbox, "Last week", "Priya Raman", "Friday reading group", "We have the library until noon.", "12 Dec", "We have the library until noon. I left the papers by the door."),
         // Other mailboxes, enough to be worth opening.
         one(
             "draft-elif",

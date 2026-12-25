@@ -53,7 +53,7 @@ pub fn focus_ring(el: El, p: Paint, nudge: f32) -> El {
     el.focus_ring(width, ring_offset(p, nudge), color)
 }
 
-/// The curves a hover arrives and leaves on: at once in, a short decay out, and no decay at
+/// The curves a hover arrives and leaves on: a quick rise, a short decay out, and no decay at
 /// all in directions that cut or under Reduce Motion.
 pub fn hover_curves(p: Paint) -> (Anim, Anim) {
     let out = p.spec.motion.hover_out();
@@ -63,7 +63,7 @@ pub fn hover_curves(p: Paint) -> (Anim, Anim) {
     let arrive = match p.spec.motion {
         // Light takes a moment to pool.
         MotionProfile::Dreamy => Curve::tween(0.09, Easing::EASE_OUT).into(),
-        _ => Anim::INSTANT,
+        _ => Curve::tween(0.055, Easing::EASE_OUT).into(),
     };
     (arrive, Curve::tween(out, Easing::EASE_OUT).into())
 }
@@ -95,7 +95,10 @@ pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
         return p.corner(row, radius);
     }
     let s = p.spec;
-    let (arrive, leave) = hover_curves(p);
+    let (arrive, leave) = if !p.reduced_motion && p.spec.motion == MotionProfile::Instant {
+        let quick = Curve::tween(0.05, Easing::EASE_OUT).into();
+        (quick, quick)
+    } else { hover_curves(p) };
     // Hover is never the selection again at half strength: it is a mark of its own, and it
     // stands a point clear of its neighbours so a hovered row never joins a selected one.
     let under = |key: &str| el().key(key.to_owned()).pin(Some(0.0), Some(CLEAR), Some(0.0), Some(CLEAR)).a11y_hidden();

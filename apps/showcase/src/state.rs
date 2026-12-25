@@ -2,6 +2,7 @@
 //! reader has done to the mail and the runs.
 
 use rune::{Shortcut, TextEdit, Tx};
+use rune_ui::layers::{DismissReason, FocusReturn, Layer, LayerKind, LayerStack, ModalScope};
 use rune_ui::{
     ComposerState, CopyButtonState, Density, DirectionTheme, ListState, PaletteState, PickerState,
     SearchBarState, ShellStyle, ShortcutRecorderState, SidebarState, SplitState, Toast, ToastHost,
@@ -184,6 +185,7 @@ pub struct App {
     pub palette: PaletteState,
     pub toasts: ToastHost,
     pub dialog: Option<Dialog>,
+    layers: LayerStack,
     pub chord: rune_ui::behaviors::CommandRegistry<&'static str>,
     pub compose: Compose,
 
@@ -225,6 +227,7 @@ impl Default for App {
             palette: PaletteState::default(),
             toasts: ToastHost::new(),
             dialog: None,
+            layers: LayerStack::default(),
             chord: crate::commands::navigation(),
             compose: Compose::default(),
             threads: data::threads(),
@@ -355,6 +358,8 @@ impl App {
         if self.threads[i].mailbox == Mailbox::Archive {
             return;
         }
+        self.list.picked.remove(self.threads[i].id);
+        self.list.anchor = None;
         self.threads[i].mailbox = Mailbox::Archive;
         self.threads[i].unread = false;
         self.list.jump(self.list.selected, visible.len().saturating_sub(1));
@@ -403,9 +408,56 @@ impl App {
         self.toast(Toast::new("Sent"), tx);
     }
 
+    pub fn view_focus(&self) -> String {
+        match self.view {
+            View::Mail(_) if self.reply_open => "reply-body".into(),
+            View::Mail(_) if self.search.is_active() => "search-input".into(),
+            View::Mail(_) => "search".into(),
+            View::Runs => format!("tab-{}", self.run_filter.key()),
+            View::Settings => "change-direction".into(),
+        }
+    }
+
+    pub fn open_dialog(&mut self, dialog: Dialog) {
+        let trigger = match dialog {
+            Dialog::Compose => "compose",
+            Dialog::StopRun(_) => "stop-run",
+            Dialog::SignOut => "sign-out-button",
+            Dialog::Shortcuts if self.view == View::Settings => "all-shortcuts",
+            Dialog::Shortcuts => "direction-switcher",
+        };
+        let mut layer = Layer::new("dialog", LayerKind::Modal { scope: ModalScope::Window });
+        layer.focus_return = FocusReturn::Key(trigger.into());
+        if self.layers.push(None, layer).is_some() {
+            self.dialog = Some(dialog);
+        }
+    }
+
+    pub fn close_dialog(&mut self, tx: &mut Tx) {
+        let Some(dialog) = self.dialog.take() else { return };
+        let owner = self.layers.hit("dialog")
+            .map(|id| self.layers.close(id, DismissReason::Imperative, tx.clock()).focus)
+            .unwrap_or_default();
+        let target = match dialog {
+            // Confirming a stop replaces the trigger in the same commit.
+            Dialog::StopRun(i) if self.stopped.contains(&i) => "copy-run".into(),
+            _ => owner.resolve(|key| self.sidebar.open || !matches!(key, "compose" | "direction-switcher"))
+                .map(str::to_owned).unwrap_or_else(|| self.view_focus()),
+        };
+        let ring = tx.by_keys();
+        if matches!(target.as_str(), "compose" | "direction-switcher") {
+            // Compact windows have no sidebar tools, even if the desktop sidebar was open.
+            tx.read_layout(target.clone(), move |s: &mut App, rect, tx| {
+                tx.focus(if rect.is_some() { target } else { s.view_focus() }, ring);
+            });
+        } else {
+            tx.focus(target, ring);
+        }
+    }
+
     pub fn start_compose(&mut self, tx: &mut Tx) {
         self.palette.close();
-        self.dialog = Some(Dialog::Compose);
+        self.open_dialog(Dialog::Compose);
         tx.focus_when_shown("compose-to-input", false);
     }
 
@@ -415,7 +467,7 @@ impl App {
             return;
         }
         self.compose = Compose::default();
-        self.dialog = None;
+        self.close_dialog(tx);
         self.toast(Toast::new("Sent"), tx);
     }
 

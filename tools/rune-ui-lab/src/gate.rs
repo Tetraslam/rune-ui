@@ -5,10 +5,10 @@ use rune::{
 };
 use std::collections::HashSet;
 
-pub fn check(cases: &[Case]) -> Result {
+pub fn check(cases: &[Case], appearance: Appearance) -> Result {
     let mut failed = 0;
     for &c in cases {
-        match cell(c) {
+        match cell(c, appearance) {
             Ok(0) => println!("{} clean", c.name),
             result => {
                 failed += 1;
@@ -16,7 +16,14 @@ pub fn check(cases: &[Case]) -> Result {
                     Ok(n) => eprintln!("{}: {n} findings", c.name),
                     Err(e) => eprintln!("{}: {e}", c.name),
                 }
-                eprintln!("repro: cargo run -p rune-ui-lab -- gate {}", c.name);
+                let theme = appearance
+                    .theme
+                    .map_or(String::new(), |t| format!(" --theme {}", t.id()));
+                let dark = if appearance.dark { " --dark" } else { "" };
+                eprintln!(
+                    "repro: cargo run -p rune-ui-lab -- gate {}{theme}{dark}",
+                    c.name
+                );
             }
         }
     }
@@ -55,6 +62,23 @@ fn ink<S: 'static>(r: &mut Run<S>, key: &str) {
 }
 fn audit(r: &mut Run<rune_ui_showcase::App>, seen: &mut HashSet<String>) {
     let elements = r.rt.elements();
+    if let Some(thread) = r.rt.state.open_thread() {
+        let expected = format!("thread-{}", thread.id);
+        let tracks = format!("tracks-{}", r.rt.state.split.key());
+        for (parent, key) in [("reader-scroll", expected), ("mail-scroll", tracks)] {
+            let mut roots = elements.iter().filter(|e| {
+                e.opacity > 0.01
+                    && e.path
+                        .rsplit_once('/')
+                        .is_some_and(|(p, _)| p.ends_with(parent))
+            });
+            let valid = roots
+                .next()
+                .is_some_and(|e| !e.exiting && e.key.as_ref() == Some(&key))
+                && roots.next().is_none();
+            r.assert_invariant(parent, valid, format!("expected only {key}"));
+        }
+    }
     for e in &elements {
         let valid = |[x, y, w, h]: [f32; 4]| {
             [x, y, w, h].into_iter().all(f32::is_finite) && w >= 0. && h >= 0.
@@ -99,8 +123,41 @@ fn audit(r: &mut Run<rune_ui_showcase::App>, seen: &mut HashSet<String>) {
         }
     }
 }
-fn cell(c: Case) -> Result<usize> {
-    let mut r = Run::new(runtime(), 120.);
+// A tab replaces an entire collection, a thread replaces a document. Record only the
+// two exact roots involved in an input-driven exchange, never their siblings or children.
+#[derive(Clone, Copy)]
+struct Content {
+    split: &'static str,
+    thread: Option<(&'static str, bool)>,
+}
+impl Content {
+    fn read(rt: &Rt) -> Self {
+        Self {
+            split: rt.state.split.key(),
+            thread: rt.state.open_thread().map(|t| (t.id, t.unread)),
+        }
+    }
+    fn replacements(self, next: Self) -> Vec<(&'static str, String)> {
+        let mut expected = Vec::new();
+        if self.split != next.split {
+            expected.push(("pop-out", format!("mail-scroll/tracks-{}", self.split)));
+            expected.push(("pop-in", format!("mail-scroll/tracks-{}", next.split)));
+        }
+        if let (Some((old, unread)), Some((new, next_unread))) = (self.thread, next.thread)
+            && old != new
+        {
+            expected.push(("pop-out", format!("reader-scroll/thread-{old}")));
+            expected.push(("pop-in", format!("reader-scroll/thread-{new}")));
+            expected.push(("text-swap", "reply-bar/reply-label".into()));
+            if unread != next_unread {
+                expected.push(("text-swap", "l-1/hint".into()));
+            }
+        }
+        expected
+    }
+}
+fn cell(c: Case, appearance: Appearance) -> Result<usize> {
+    let mut r = Run::new(appearance.runtime(), 120.);
     println!(
         "{} theme={} dark={} 1280x800 @2x 120Hz",
         c.name,
@@ -118,17 +175,43 @@ fn cell(c: Case) -> Result<usize> {
     // Run initializes the view at t=0; record that same instant as GPU frame zero.
     let dt = r.dt;
     let mut settled_commits = 0;
+    let mut swaps = HashSet::new();
     for tick in 0..=c.end() + 132 {
         r.dt = if tick == 0 { 0. } else { dt };
         let mut actions = c.actions(tick, 120).peekable();
         if actions.peek().is_some() {
+            let navigating = matches!(
+                actions.peek(),
+                Some(Action::Next | Action::Tap("tab-notices" | "tab-people") | Action::Char("e"))
+            );
+            let before = Content::read(&r.rt);
             let mut result = Ok(());
             r.act(&format!("{}:{tick}", c.name), |rt| {
                 result = actions.try_for_each(|a| dispatch(rt, a))
             });
             result.map_err(|e| format!("@{tick} {e}"))?;
+            let after = Content::read(&r.rt);
+            if navigating {
+                for (kind, element) in before.replacements(after) {
+                    swaps.insert((tick, kind, element));
+                }
+            }
         } else {
             r.step()
+        }
+        if r.rt.state.dialog.is_some() && matches!(c.name, "button" | "modal") {
+            for key in ["compose-to-input", "compose-subject-input"] {
+                let target =
+                    r.rt.elements()
+                        .into_iter()
+                        .find(|e| !e.exiting && e.key.as_deref() == Some(key));
+                let height = target.map(|e| e.target[3]);
+                r.assert_invariant(
+                    key,
+                    height.is_some_and(|h| h >= 28.),
+                    format!("expected input height >= 28pt, got {height:?}"),
+                );
+            }
         }
         if let Some(reason) = c.checkpoint(&r.rt, tick) {
             r.assert_invariant(c.roi, false, reason)
@@ -156,7 +239,8 @@ fn cell(c: Case) -> Result<usize> {
             r.assert_invariant("window", false, reason)
         }
     }
-    let findings = r.finish();
+    let mut findings = r.finish();
+    findings.retain(|f| !swaps.remove(&(f.frame, f.kind, f.element.clone())));
     for f in &findings {
         let mut evidence = String::new();
         for t in r
@@ -190,6 +274,36 @@ fn cell(c: Case) -> Result<usize> {
 mod tests {
     use super::*;
     use rune::{Env, el, text};
+    #[test]
+    fn swaps_are_scoped_to_domain_roots() {
+        let a = Content {
+            split: "people",
+            thread: Some(("rack", false)),
+        };
+        assert!(a.replacements(a).is_empty());
+        let b = Content {
+            thread: Some(("skill", false)),
+            ..a
+        };
+        assert_eq!(
+            a.replacements(b),
+            vec![
+                ("pop-out", "reader-scroll/thread-rack".into()),
+                ("pop-in", "reader-scroll/thread-skill".into()),
+                ("text-swap", "reply-bar/reply-label".into()),
+            ]
+        );
+        assert_eq!(
+            a.replacements(Content {
+                split: "everything",
+                ..a
+            }),
+            vec![
+                ("pop-out", "mail-scroll/tracks-people".into()),
+                ("pop-in", "mail-scroll/tracks-everything".into()),
+            ]
+        );
+    }
     #[test]
     fn single_device_pixel() {
         assert_eq!(gutter([0., 0., 40., 10.], [2., 0., 35.5, 10.]), -1.);

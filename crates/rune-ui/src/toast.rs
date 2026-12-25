@@ -1,7 +1,7 @@
 //! Sonner-style stacked toasts built directly on [`rune_kit::ToastStack`]:
 //! collapsed deck with up to 3 peeking cards, smooth hover-spread expansion, automatic timer
 //! pause on hover / pointer-hold / window-hidden, repeat-pulse micro-interaction, and optional
-//! action buttons (e.g. Undo). Zero wall-clock calls: everything runs on `Tx::clock` / `Tx::wake_at`.
+//! action buttons (e.g. Undo). Zero wall-clock calls: everything runs on `Tx::clock` / `Tx::wake_at_key`.
 //! Each card is an [`SurfaceLevel::Overlay`] surface under the same overhead light as a modal,
 //! and rises from the bottom edge on [`motion::SETTLE`].
 
@@ -32,7 +32,7 @@ const PULSE_SPRING: Spring = Spring::new(0.16, 0.15);
 const ICON: f32 = 16.0;
 /// The action pill and the close button share one corner.
 const ACTION_H: f32 = 24.0;
-const CLOSE: f32 = 20.0;
+const CLOSE: f32 = 28.0;
 const CLOSE_GLYPH: f32 = 14.0;
 const CONTROL_RADIUS: f32 = 6.0;
 const ACTION_LABEL: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
@@ -127,10 +127,18 @@ impl Toast {
 }
 
 /// App-owned toast stack state backed by [`rune_kit::ToastStack`].
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ToastHost {
     stack: ToastStack<Toast>,
+    wake: Option<rune::WakeKey>,
     pulse: Option<(u64, u32, f64)>,
+}
+
+impl Clone for ToastHost {
+    fn clone(&self) -> Self {
+        // A copy owns its own timer; it cannot cancel the source host's wake.
+        Self { stack: self.stack.clone(), pulse: self.pulse, wake: None }
+    }
 }
 
 impl ToastHost {
@@ -155,7 +163,7 @@ impl ToastHost {
     }
 
     /// Shows `toast` at `tx.clock()`, coalescing with any existing toast sharing `toast.key`,
-    /// pulsing if it's already in front, and scheduling `tx.wake_at`. Returns the toast's id.
+    /// pulsing if it's already in front, and scheduling `tx.wake_at_key`. Returns the toast's id.
     pub fn push(&mut self, toast: Toast, tx: &mut Tx) -> u64 {
         let now = tx.clock();
         let key = toast.key.clone();
@@ -176,6 +184,8 @@ impl ToastHost {
         if id.is_none() || self.pulse.is_some_and(|(pulsing, _, _)| Some(pulsing) == id) {
             self.pulse = None;
         }
+        // External updates otherwise remove the card immediately, without its exit.
+        tx.animated();
         self.send(tx, |now| ToastEvent::Dismissed { id, now });
     }
 
@@ -220,28 +230,35 @@ impl ToastHost {
         }
         let effects = self.stack.step(ToastEvent::Tick { now });
         for effect in effects {
-            match effect {
-                ToastEffect::Closed(_) => changed = true,
-                ToastEffect::WakeAt(due) => tx.wake_at(due),
-                ToastEffect::Pulse(_) => {}
+            if let ToastEffect::Closed(id) = effect {
+                if self.is_pulsing(id) { self.pulse = None; }
+                changed = true;
             }
         }
+        self.schedule(tx);
         changed
+    }
+
+    // One deadline per host. A pulse can finish before the stack's next expiry.
+    fn schedule(&mut self, tx: &mut Tx) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x746f617374000000);
+        let due = self.stack.next_due().into_iter().chain(self.pulse.map(|p| p.2)).reduce(f64::min);
+        if let Some(due) = due {
+            let key = self.wake.get_or_insert_with(|| rune::WakeKey::new(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+            tx.wake_at_key(*key, due);
+        } else if let Some(key) = self.wake.take() {
+            tx.cancel_wake(key);
+        }
     }
 
     fn apply_effects(&mut self, effects: rune::machine::Effects<ToastEffect>, now: f64, tx: &mut Tx) {
         for effect in effects {
-            match effect {
-                ToastEffect::Pulse(id) => {
-                    let generation = self.pulse.map_or(1, |(_, g, _)| g.wrapping_add(1));
-                    let until = now + PULSE_SECS;
-                    self.pulse = Some((id, generation, until));
-                    tx.wake_at(until);
-                }
-                ToastEffect::WakeAt(due) => tx.wake_at(due),
-                ToastEffect::Closed(_) => {}
+            if let ToastEffect::Pulse(id) = effect {
+                let generation = self.pulse.map_or(1, |(_, g, _)| g.wrapping_add(1));
+                self.pulse = Some((id, generation, now + PULSE_SECS));
             }
         }
+        self.schedule(tx);
     }
 }
 
@@ -499,7 +516,7 @@ fn stack_spring(p: Paint, pulsing: bool) -> Spring {
 
 /// Slide a whole opaque card, or cut. A fade makes two sets of words compete.
 fn presence(p: Paint, inset: f32) -> Transition {
-    if !crate::ornament::glides(p) {
+    if p.reduced_motion {
         return Transition::none();
     }
     let mut slide = Transition::move_edge(Edge::Bottom).springs(motion::SETTLE);

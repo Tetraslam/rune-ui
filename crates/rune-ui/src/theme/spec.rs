@@ -126,7 +126,7 @@ impl MotionProfile {
         }
     }
 
-    /// How long a hover takes to leave, in seconds (it always arrives at once).
+    /// How long a hover takes to leave, in seconds.
     pub const fn hover_out(self) -> f32 {
         match self {
             Self::Studio => 0.10,
@@ -1038,9 +1038,10 @@ impl ThemeDraft {
         let surfaces = [bg_panel, bg_card, bg_sidebar, bg_window, well];
         let ink = rune_kit::legible_on_all(raw_ink, &surfaces, 7.0);
         let raw_muted = self.ink_muted.map(srgb).unwrap_or_else(|| mix_srgb(bg_panel, ink, if dark { 0.72 } else { 0.64 }));
-        let ink_muted = rune_kit::legible_on_all(raw_muted, &surfaces, 4.5);
+        // Faint is still small text. Keep a separate, stronger step for secondary copy.
+        let ink_muted = rune_kit::legible_on_all(raw_muted, &surfaces, 5.6);
         let raw_faint = self.ink_faint.map(srgb).unwrap_or_else(|| mix_srgb(bg_panel, ink, if dark { 0.54 } else { 0.48 }));
-        let ink_faint = rune_kit::legible_on_all(raw_faint, &surfaces, 3.1);
+        let ink_faint = rune_kit::legible_on_all(raw_faint, &surfaces, 4.65);
 
         let accent_signal = rune_kit::legible_on_all(accent, &[bg_panel, bg_card, bg_sidebar], 3.1);
         let accent_wash = mix_srgb(bg_card, accent_signal, crate::color::WASH);
@@ -1107,8 +1108,11 @@ impl ThemeDraft {
                 _ => accent,
             });
             let on = pick_on_color(fill, bg_panel, ink);
-            // Secondary copy on a solid selection stays close to its ink: it has to read at a glance.
-            (fill, on, rune_kit::legible_on_all(mix_srgb(fill, on, 0.86), &[fill], 4.5))
+            // Budget for the gel's highlight and shade, not just its flat middle.
+            let gloss = self.idiom.selection == Selection::Gloss;
+            let fill = if gloss { rune_kit::legible_on_all(fill, &[on], 6.5) } else { fill };
+            let floor = if gloss { 5.8 } else { 4.5 };
+            (fill, on, rune_kit::legible_on_all(mix_srgb(fill, on, 0.86), &[fill], floor))
         } else {
             let fill = match self.select_fill {
                 Some(rgb) => srgb(rgb),

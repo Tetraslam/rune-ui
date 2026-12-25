@@ -593,3 +593,95 @@ mod interaction {
         }
     }
 }
+
+fn live() -> Runtime<App> {
+    let mut rt = crate::app().headless_runtime(WINDOW, Env::new(false, 2.0));
+    rt.frame(0.);
+    rt
+}
+
+fn press(rt: &mut Runtime<App>, key: rune::Key) {
+    rt.key(rune::KeyEvent { key, mods: rune::Mods::NONE });
+    rt.frame(1. / 120.);
+}
+
+#[test]
+fn tabs_move_focus_and_selection_together() {
+    let mut rt = live();
+    rt.update(|_, tx| tx.focus("tab-people", true));
+    rt.frame(0.);
+    for (key, split) in [(rune::Key::Right, Split::Notices), (rune::Key::Right, Split::Everything), (rune::Key::Left, Split::Notices)] {
+        press(&mut rt, key);
+        assert_eq!(rt.state.split, split);
+        assert_eq!(rt.presented_focus_key(), Some(format!("tab-{}", split.key()).as_str()));
+    }
+}
+
+#[test]
+fn closing_overlays_returns_focus_to_live_controls() {
+    for (dialog, view, expected) in [
+        (Dialog::Compose, VIEWS[0], "compose"),
+        (Dialog::Shortcuts, VIEWS[0], "direction-switcher"),
+        (Dialog::Shortcuts, View::Settings, "all-shortcuts"),
+        (Dialog::SignOut, View::Settings, "sign-out-button"),
+        (Dialog::StopRun(0), View::Runs, "stop-run"),
+    ] {
+        let mut rt = live();
+        rt.update(|s, _| { s.go(view); s.run = 0; });
+        rt.frame(1.);
+        rt.update(|s, _| s.open_dialog(dialog));
+        rt.frame(0.01);
+        press(&mut rt, rune::Key::Escape);
+        rt.frame(1.);
+        assert_eq!(rt.presented_focus_key(), Some(expected), "{dialog:?}");
+        assert!(rt.state.dialog.is_none());
+    }
+    let mut rt = live();
+    press(&mut rt, rune::Key::Command('k'));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(1.);
+    assert_eq!(rt.presented_focus_key(), Some("direction-switcher"));
+    rt.click("compose");
+    rt.frame(0.01);
+    rt.frame(1.);
+    rt.click("dialog-cancel");
+    rt.frame(0.01);
+    rt.frame(1.);
+    assert_eq!(rt.presented_focus_key(), Some("compose"));
+}
+
+#[test]
+fn search_keeps_only_visible_picks() {
+    let mut rt = live();
+    rt.update(|s, _| { s.list.toggle_pick(0, "skill"); s.list.toggle_pick(1, "rack"); });
+    rt.frame(0.01);
+    press(&mut rt, rune::Key::Text("/".into()));
+    rt.paste("bathymetry");
+    rt.frame(0.01);
+    assert_eq!(rt.state.list.picked, ["skill".into()].into());
+    assert_eq!(rt.state.list.anchor, None);
+    rt.paste("zzzz");
+    rt.frame(0.01);
+    assert!(rt.state.list.picked.is_empty());
+}
+
+#[test]
+fn close_uses_a_live_fallback_when_the_trigger_disappears() {
+    let mut rt = live();
+    rt.update(|s, _| { s.go(View::Runs); s.run = 0; });
+    rt.frame(1.);
+    rt.click("stop-run");
+    rt.frame(0.01);
+    rt.frame(1.);
+    rt.click("confirm-stop");
+    rt.frame(0.01);
+    rt.frame(1.);
+    assert_eq!(rt.presented_focus_key(), Some("copy-run"));
+
+    let mut rt = crate::app().headless_runtime((640., 620.), Env::new(false, 2.0));
+    rt.frame(0.);
+    press(&mut rt, rune::Key::Text("c".into()));
+    press(&mut rt, rune::Key::Escape);
+    rt.frame(1.);
+    assert_eq!(rt.presented_focus_key(), Some("search"));
+}

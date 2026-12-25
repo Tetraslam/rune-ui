@@ -173,7 +173,7 @@ impl AttachmentChip {
                 .child(text(self.filename).font(p.k.ty.small_medium).color(p.text()).nowrap());
 
             if let Some(sz) = self.size_label {
-                chip = chip.child(text(sz).font(p.tabular(p.meta())).color(p.faint()).nowrap());
+                chip = chip.child(text(sz).key("file-size").font(p.tabular(p.meta())).color(rune_kit::legible_on_all(p.faint(), &[p.spec.bg_control], 4.6)).nowrap());
             }
             chip
         };

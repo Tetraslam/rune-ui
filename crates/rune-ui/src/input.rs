@@ -75,6 +75,8 @@ impl<S: 'static> TextField<S> {
         let mut input = crate::surface::caret(text_input(&self.value, p.row_title()), p, p.row_title())
             .key(format!("{}-input", self.key))
             .single_line()
+            .min_h(28.0)
+            .align_y(rune::Align::Center)
             .label(self.label.clone().unwrap_or_else(|| self.placeholder.clone()))
             .placeholder(self.placeholder, p.faint())
             .color(p.text())

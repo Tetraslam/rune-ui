@@ -352,8 +352,8 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
             ]
         }
         Selection::Gloss => {
-            let top = mix_srgb(fill, Color::WHITE, 0.26);
-            let bottom = mix_srgb(fill, Color::BLACK, 0.12);
+            let top = mix_srgb(fill, Color::WHITE, 0.08);
+            let bottom = mix_srgb(fill, Color::BLACK, 0.06);
             vec![(
                 "select-gel",
                 p.corner(under("select-gel"), radius)
@@ -377,6 +377,13 @@ pub struct SelectionTrack {
 impl SelectionTrack {
     pub fn new(rows: El) -> Self {
         Self { viewport: rows, rows: col().key("tracks").w_full().grid_columns(&[rune::GridTrack::new(0., 1.)]), next: 0 }
+    }
+
+    /// Keep row identities within one projection. A different tab replaces the collection.
+    pub fn projection(mut self, key: &str, p: Paint) -> Self {
+        self.rows = self.rows.key(format!("tracks-{key}")).transition(rune::Transition::none());
+        if !p.reduced_motion { self.rows = self.rows.animated_changes().motion(crate::motion::FOLD).child_exit_motion(rune::Curve::tween(0.05, rune::Easing::EASE_OUT)); }
+        self
     }
 
     pub fn push(mut self, row: El) -> Self {

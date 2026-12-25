@@ -52,9 +52,9 @@ fn every_direction_in_both_appearances_holds_wcag_and_polarity() {
             // 3. Muted & faint text floors on panel and card.
             for (name, bg) in [("panel", spec.bg_panel), ("card", spec.bg_card)] {
                 let muted = wcag(spec.ink_muted, bg);
-                assert!(muted >= 4.4, "{tag}: muted ink on {name} has contrast {muted:.2} < 4.4");
+                assert!(muted >= 4.5, "{tag}: muted ink on {name} has contrast {muted:.2} < 4.5");
                 let faint = wcag(spec.ink_faint, bg);
-                assert!(faint >= 3.0, "{tag}: faint ink on {name} has contrast {faint:.2} < 3.0");
+                assert!(faint >= 4.5, "{tag}: faint ink on {name} has contrast {faint:.2} < 4.5");
             }
 
             // 4. Accent ink on panel & card, and primary button ink on primary fill.

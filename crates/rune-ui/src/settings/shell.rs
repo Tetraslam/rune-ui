@@ -437,7 +437,7 @@ fn info_line(p: Paint, line: &str) -> El {
         .h(20.0)
         .center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.spec.border_strong)
-        .child(text(line.to_owned()).key("info").font(p.meta()).color(p.text()).truncate())
+        .child(text(line.to_owned()).key("info").w_full().align(rune::Align::Center).font(p.meta()).color(p.text()).truncate())
 }
 
 /// The status bar at the foot of a 1995 window: one sunken cell that runs the window's width.
@@ -455,7 +455,7 @@ fn status_bar(p: Paint, line: &str) -> El {
         // On the wells' own rails: a gutter in from each side and up from the window's foot.
         .px(PANEL_INSET)
         .pb(PANEL_INSET)
-        .child(cell.child(text(line.to_owned()).key("status").font(p.meta()).color(p.text()).truncate()))
+        .child(cell.child(text(line.to_owned()).key("status").w_full().font(p.meta()).color(p.text()).truncate()))
 }
 
 /// Whether the pane header is drawn: as asked, or (left to the direction) only where the
@@ -564,6 +564,9 @@ fn header_title(p: Paint, title: &str) -> El {
         .font(if is_caption(p) { p.strong() } else { p.title() })
         .color(if filled { s.header_ink } else { p.text() })
         .truncate();
+    let label = if s.idiom.header == HeaderStyle::TitleBar && s.surface_style == SurfaceStyle::BevelClassic {
+        label.fill(s.header_fill)
+    } else { label };
     match s.idiom.header {
         HeaderStyle::Cartouche => row()
             .key("title-cartouche")

@@ -193,6 +193,12 @@ impl ModalPanel {
         self
     }
 
+    /// Close with access to the same transaction, for example to hand focus back.
+    pub fn close_button_tx<S: 'static>(mut self, close: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.close = Some(TxHandler::new(close));
+        self
+    }
+
     /// Quiet content at the footer's start (a hint, a "Don't ask again" switch).
     pub fn footer_lead(mut self, lead: El) -> Self {
         self.footer_lead = Some(lead);
@@ -534,7 +540,7 @@ impl ModalSheet {
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
         let m = p.m;
         let outside = self.click_outside && self.panel.role_name() != "alertdialog";
-        let panel = surface::apply(self.panel, p, SurfaceLevel::Overlay, MODAL_RADIUS);
+        let panel = surface::apply_fill(self.panel, p, SurfaceLevel::Overlay, MODAL_RADIUS, SurfaceLevel::Overlay.fill(p).alpha(1.0));
         // When the shell has collapsed its sidebar (< 800 pt), ContentInset spans the full window
         // so there is never an un-scrimmed phantom sidebar strip on the left.
         let scoped = self.bounds == ScrimBounds::ContentInset && !p.layout.compact_nav;
@@ -547,12 +553,14 @@ impl ModalSheet {
 
         // Scrim is purely visual; Rune's `.modal_handler(...)` owns outside-click dismissal so
         // clicking the backdrop never double-invokes `close`.
+        let cut = motion::arrival(p) == motion::Arrival::Cut && !p.reduced_motion;
+        let scrim_motion = if cut { Transition::opacity().springs(motion::POP_PRESS) } else { motion::modal_scrim(p) };
         layer.push(
             pin(el().key(format!("{}-scrim", self.key)))
                 .role("none")
                 .rounded_for(p, radius)
                 .fill(scrim(p))
-                .transition(motion::modal_scrim(p))
+                .transition(scrim_motion)
                 .a11y_hidden(),
         );
 
@@ -579,15 +587,29 @@ impl ModalSheet {
         // and shrinks the panel about its own. Inside, every reflow (a field's error folding
         // open) moves on one spring, so the sheet's edges and what's in it travel together;
         // under Reduce Motion it lands at once.
+        let mut presence = motion::modal_panel(p);
+        if cut {
+            presence = Transition::scale(0.96).springs(motion::POP_PRESS);
+            presence.insertion.opacity = 1.0;
+        } else if !p.reduced_motion && presence.insertion.scale == 1.0 {
+            presence.insertion.scale = 0.96;
+        }
+        if !p.reduced_motion {
+            // A sheet can be dismissed as soon as the controls are usable. Finish the
+            // entrance before the slower glass profile would leave a partial reversal.
+            if presence.springs.enter.duration > motion::SWIFT.enter.duration {
+                presence.springs = motion::SWIFT;
+            }
+            presence.removal.reveal = Transition::reveal(rune::Edge::Top).removal.reveal;
+            presence = presence.fade_last(0.01);
+        }
         let sheet = pin(col().key(format!("{}-layer", self.key)))
             .role("none")
             .padding(MODAL.margin)
             .center()
-            .transition(motion::modal_panel(p))
+            .transition(presence)
             .child(modal_panel);
-        let cut = motion::arrival(p) == motion::Arrival::Cut;
-        let sheet = if cut { sheet.instant_changes() } else { sheet };
-        layer.push(sheet.motion(if p.reduced_motion || cut { Spring::NONE } else { motion::FOLD }));
+        layer.push(sheet.motion(if p.reduced_motion { Spring::NONE } else { motion::FOLD }));
     }
 }
 

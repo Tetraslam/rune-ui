@@ -104,7 +104,7 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) {
         "compose" => s.start_compose(tx),
         "reader" => s.reader.toggle(),
         "sidebar" => s.sidebar.toggle(),
-        "shortcuts" => s.dialog = Some(Dialog::Shortcuts),
+        "shortcuts" => s.open_dialog(Dialog::Shortcuts),
         "archive" => {
             if s.mailbox().is_none() {
                 s.go(View::Mail(Mailbox::Inbox));
