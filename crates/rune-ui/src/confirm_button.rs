@@ -380,16 +380,17 @@ impl<S: 'static> HoldButton<S> {
             else if self.state.progress > 0.0 { p.text() }
             else { p.danger() };
         let duration = self.duration;
-        let mut button = p.corner(row(), radius)
+        let mut button = button::dress(row(), p, ButtonTone::Danger, radius, true)
             .key(self.key).role("button").label(self.label.clone())
             .description(format!("Hold for {:.0} milliseconds to confirm. Escape cancels.", duration * 1000.0))
             .h(size.height(p)).px(size.padding_x()).center().instant_changes()
-            .fill(fill).border(1.0, if locked { fill } else { danger })
+            .fill(fill)
             .focusable(true)
             .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2);
         if self.state.progress > 0.0 && !locked {
             let f = self.state.progress;
-            let wash = row().key("wash").absolute(0.0, 0.0).w_full().h_full().clip_rounded(radius)
+            let edge = Some(if p.spec.surface_style == crate::theme::SurfaceStyle::BevelClassic { 2. } else { 1. });
+            let wash = row().key("wash").pin(edge, edge, edge, edge).clip_rounded((radius - 1.).max(0.))
                 .inert().a11y_hidden()
                 .child(el().grow(f).h_full().fill(danger.alpha(0.29)))
                 .child(el().key("front").w(1.0).h_full().fill(danger))

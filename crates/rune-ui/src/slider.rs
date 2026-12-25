@@ -28,9 +28,9 @@ impl ScrubberLook {
     pub(crate) fn geometry(self, size: f32) -> (f32, f32, f32) {
         let h = (size * 0.68).round();
         match self {
-            Self::Fader => (3., (h * 0.52).round(), h),
+            Self::Fader => (3., (h * 0.52).round(), h.min(12.)),
             Self::Needle => (2., 4., h),
-            Self::Scope => (5., 2., h),
+            Self::Scope => (5., 2., h.min(12.)),
             Self::Dot => (1., 6., 6.),
             Self::Square => (4., 10., 10.),
             Self::Written => (6., 7., 14.),
@@ -50,6 +50,9 @@ impl ScrubberLook {
 
     pub(crate) fn track(self, line: El, p: Paint, played: bool, signal: rune::Color) -> El {
         let ink = if played { signal } else { p.spec.border_strong };
+        if !played && p.theme == Theme::Blueprint {
+            return line.fill(ink.alpha(0.32));
+        }
         match self {
             Self::Bevel => crate::surface::bevel(line.fill(p.spec.bg_panel), p, false),
             Self::Gel if played => line.radius(2.5).gradient(crate::color::srgb(0x2a9bdf), crate::surface::sapphire(p))
@@ -66,7 +69,7 @@ impl ScrubberLook {
     pub(crate) fn scale(self, rail: El, p: Paint, hit: f32) -> El {
         match self {
             Self::Scope | Self::Fader => {
-                let marks = el().key("scale").absolute(0., hit / 2. + 5.).w_full().h(4.).inert().a11y_hidden();
+                let marks = el().key("scale").absolute(0., hit / 2. + 8.).w_full().h(4.).inert().a11y_hidden();
                 rail.child(pattern(marks, p.muted(), &TICKS, [20., 4.]))
             }
             Self::Written => {
@@ -249,7 +252,7 @@ impl Slider {
             ControlSize::ExtraLarge => 36.,
             _ => 24.,
         };
-        let hit = visual.max(24.);
+        let hit = visual.max(26.);
         let (bar, width, height) = look.geometry(visual);
         let width = if self.inner.is_knobless() { 0. } else { width };
         let footprint = if width > 0. && self.size == ControlSize::Mini {
@@ -265,7 +268,10 @@ impl Slider {
             GridTrack::fixed(footprint),
             GridTrack::new(0., 2. * (1. - f).max(0.)),
         ]);
-        let line = |key: &'static str, n| {
+        let line = |key: &'static str, n, played| {
+            let bar = if paint.is_some_and(|p| p.theme == Theme::Blueprint) {
+                if played { 3.5 } else { 1.5 }
+            } else { bar };
             el().key(key)
                 .grid_place(0, n, 0, 1)
                 .h(bar)
@@ -276,10 +282,10 @@ impl Slider {
             Some(p) => look.track(line, p, played, accent),
             None => line.fill(if played { accent } else { k.c.border_base }),
         };
-        rail = rail.child(track(line("track", 3), false));
+        rail = rail.child(track(line("track", 3, false), false));
         if let Some(p) = paint { rail = look.scale(rail, p, hit); }
         if !self.inner.is_mixed() {
-            rail = rail.child(track(line("fill", 2).mr(footprint / 2.), true));
+            rail = rail.child(track(line("fill", 2, true).mr(footprint / 2.), true));
             if width > 0. {
                 let knob = el().key("thumb").size(width, height).a11y_hidden();
                 let knob = match paint {
@@ -372,9 +378,14 @@ mod tests {
                     rune::Env::new(dark, 2.),
                 );
                 rt.frame(0.);
+                if matches!(theme, Theme::BraunFunctionalism | Theme::HardwareSpecimen) {
+                    let thumb = rt.presented("thumb").unwrap().0;
+                    let marks = rt.presented("scale").unwrap().0;
+                    assert!(marks[1] >= thumb[1] + thumb[3] + 2.);
+                }
                 for i in 0..5 {
                     let [_, _, w, h] = rt.presented(&i.to_string()).unwrap().0;
-                    assert!(w >= 24. && h >= 24., "{theme:?} {i} {h}");
+                    assert!(w >= 24. && h >= 26., "{theme:?} {i} {h}");
                 }
                 assert_eq!(
                     rt.presented("specular").is_some(),

@@ -177,16 +177,29 @@ impl TagInput {
         for tag in &self.tags {
             let token = tag.clone();
             let id = key.to_owned();
-            field = field.child(
-                Badge::new(tag)
-                    .key(format!("{key}-{tag}"))
-                    .on_remove(move |s: &mut S, tx: &mut Tx| {
-                        access(s).tags.retain(|t| *t != token);
-                        tx.focus(id.clone(), true)
-                    })
-                    .build(p)
-                    .label(format!("Remove {tag}")),
-            )
+            let remove = move |s: &mut S, tx: &mut Tx| {
+                access(s).tags.retain(|t| *t != token);
+                tx.focus(id.clone(), true)
+            };
+            let name = format!("{key}-{tag}");
+            use crate::theme::BadgeStyle;
+            let chip = match p.spec.idiom.badge {
+                BadgeStyle::Bracket => row().key(name).center_y()
+                    .child(text(format!("[{}", tag.to_uppercase())).font(p.tag()).color(p.text()).nowrap())
+                    .child(row().key("remove").role("button").label(format!("Remove {tag}"))
+                        .size(24., 24.).center().hover_fill(p.k.c.hover).on_press(remove)
+                        .child(text("×").font(p.row_title()).color(p.text()).a11y_hidden()))
+                    .child(text("]").font(p.tag()).color(p.text()).a11y_hidden()),
+                style => {
+                    let chip = Badge::new(tag).key(name).on_remove(remove).build(p);
+                    if matches!(style, BadgeStyle::Dot | BadgeStyle::Plain) {
+                        p.corner(chip.h(26.).pl(7.).pr(2.), p.m.radii.sm)
+                            .fill(crate::color::mix_srgb(p.spec.bg_control, p.text(), 0.06))
+                            .border(p.hair, p.spec.border_strong)
+                    } else { chip }
+                }
+            };
+            field = field.child(chip.label(format!("Remove {tag}")))
         }
         let input = text_input(&self.draft, p.row_title())
             .key(key.to_owned())

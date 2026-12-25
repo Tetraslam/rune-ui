@@ -342,26 +342,44 @@ impl Segmented {
 
     pub fn build(self, p: Paint) -> El {
         let c = &p.k.c;
-        let height = p.m.row_h_compact;
-        let inner_h = height - 2.0 * INSET;
+        let look = SegLook::of(p);
+        let height = p.m.row_h_compact.max(26.);
+        let inset_y = if look == SegLook::Ruled {
+            0.
+        } else {
+            INSET.min((height - 26.) / 2.)
+        };
+        let inner_h = height - 2.0 * inset_y;
         let inner_r = (p.m.radii.md - INSET).max(0.0);
         let pad = self.padding_x(p);
         let on: Rc<[bool]> = (0..self.labels.len()).map(|i| self.on(i)).collect();
         let knocked = crate::ornament::selection_is_solid(p) && p.spec.surface_style != crate::theme::SurfaceStyle::BevelClassic;
 
-        let mut groove = row().key(self.key.clone()).h(height).padding(INSET).grid_columns(&self.tracks(p));
+        let mut groove = row().key(self.key.clone()).h(height).px(INSET).py(inset_y).grid_columns(&self.tracks(p));
         groove = match self.width {
             Width::Points(w) => groove.w(w),
             Width::Fill => groove.w_full(),
             Width::Fit => groove,
         };
-        let look = SegLook::of(p);
         groove = recess(groove, p);
         if look == SegLook::Blocks {
             groove = groove.gap(6.0);
         }
         if let Some(sel) = self.selected {
-            let selection = pill(p, inner_h, inner_r).key(format!("{}-pill", self.key)).grid_place(sel, 1, 0, 1);
+            // The moving box tracks the full hit target. Keep a concentric
+            // groove around its painted face even at compact densities.
+            let selection = if look == SegLook::Tray && inset_y < INSET {
+                el().h(inner_h).py(INSET - inset_y).a11y_hidden()
+                    .child(pill(p, height - 2. * INSET, inner_r).w_full())
+            } else {
+                pill(p, inner_h, inner_r)
+            };
+            let selection = if p.reduced_motion || p.spec.motion == crate::theme::MotionProfile::Instant {
+                selection.motion(Spring::NONE)
+            } else {
+                selection.motion(motion::LEAD).lead(motion::LEAD, motion::TRAIL)
+            };
+            let selection = selection.key(format!("{}-pill", self.key)).grid_place(sel, 1, 0, 1);
             // A disabled control keeps its value visible, one step back from the light.
             groove = groove.child(p.k.disabled_dim_alpha(selection, self.disabled, DISABLED_DIM));
         }
@@ -542,7 +560,7 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
     let (contact, lift) = if dark { (0.34, 0.18) } else { (0.08, 0.06) };
     let base = el().h(h).a11y_hidden();
     let look = SegLook::of(p);
-    let pill = match (s.idiom.selection, s.surface_style) {
+    match (s.idiom.selection, s.surface_style) {
         _ if look == SegLook::Written => base,
         _ if look == SegLook::Blocks => {
             let d = 1.5 * s.lift.max(1.0);
@@ -585,7 +603,7 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
             el().pin(Some(2.0), Some(4.0), Some(2.0), Some(4.0)).radius(3.0).fill(s.select_fill).rotate(crate::ornament::TILT),
         ),
         (_, _) if look == SegLook::Ruled => {
-            base.child(el().pin(Some(6.0), None, Some(6.0), Some(1.0)).h(s.border_width.max(2.0)).fill(s.ink))
+            base.child(el().key("underline").pin(Some(6.0), None, Some(6.0), Some(0.0)).h(s.border_width.max(2.0)).fill(s.ink))
         }
         (_, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep) => {
             let d = 1.5 * s.lift;
@@ -603,11 +621,23 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
             .border_gradient(bw, top, bottom)
             .box_shadow(Shadow { y: 2.0, blur: 5.0, color: s.shadow_color.alpha(lift), ..Shadow::default() })
             .box_shadow(Shadow { y: 1.0, blur: 1.5, color: s.shadow_color.alpha(contact), ..Shadow::default() }),
-    };
-    if p.reduced_motion || s.motion == crate::theme::MotionProfile::Instant {
-        pill.motion(Spring::NONE)
-    } else {
-        pill.motion(motion::LEAD).lead(motion::LEAD, motion::TRAIL)
+    }
+}
+
+#[test]
+fn compact_rules_meet_the_rail_without_shrinking_targets() {
+    for theme in [crate::DirectionTheme::SwissTypographic, crate::DirectionTheme::HardwareSpecimen] {
+        let mut rt = rune::Runtime::new(theme, |theme, _| {
+            let p = Paint::themed(*theme, false, crate::Density::Compact, 1.);
+            rune::col().child(Segmented::new("view", &["ISO", "TOP"], Some(0)).build(p))
+        }, (300., 100.), rune::Env::new(false, 1.));
+        rt.frame(0.);
+        assert!(rt.presented("view-0").unwrap().0[3] >= 26.);
+        let bottom = |key| {
+            let rect = rt.presented(key).unwrap().0;
+            rect[1] + rect[3]
+        };
+        assert_eq!(bottom("view"), bottom("underline"));
     }
 }
 
