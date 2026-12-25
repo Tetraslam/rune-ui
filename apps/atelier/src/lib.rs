@@ -237,7 +237,7 @@ impl Atelier {
     }
     fn outliner_menu(&mut self, id: &str, mut pt: rune::PointerPress) {
         self.select(id);
-        pt.x = pt.x.clamp(6., (self.ws.sidebar.width - 200.).max(6.));
+        pt.x = pt.x.clamp(6., (self.ws.sidebar.width - 182.).max(6.));
         self.menu.open_for(id, pt);
     }
     fn activate(&mut self, t: Tool) {
