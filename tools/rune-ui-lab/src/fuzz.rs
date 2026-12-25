@@ -1,5 +1,6 @@
 use crate::{Result, tape::*};
-use rune::{Key, KeyEvent, Mods};
+use rune::{Key, KeyEvent, Mods, Runtime};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Event {
@@ -131,6 +132,12 @@ fn replay(a: Appearance, trace: &[Event]) -> Vec<Fault> {
                 });
                 Ok(())
             }
+            // Tab + arrows can navigate to Runs or another mailbox. The
+            // split filters only exist in Inbox; re-enter it via real input.
+            Filter if rt.state.mailbox().is_none_or(|m| m.key() != "inbox") => {
+                dispatch(&mut rt, Action::Tap("nav-inbox"))
+            }
+            Hover if rt.state.mailbox().is_none() => dispatch(&mut rt, Action::Move("nav-inbox")),
             // The bulk toolbar replaces tabs. Search still filters the selected set.
             Filter if !rt.state.list.picked.is_empty() => {
                 if !rt.state.search.open {
@@ -165,7 +172,7 @@ fn replay(a: Appearance, trace: &[Event]) -> Vec<Fault> {
         for _ in 0..if e == Wait { 240 } else { 1 } {
             rt.frame(1. / 120.);
         }
-        for (rule, detail) in audit(&rt, e == Wait) {
+        for (rule, detail) in audit(&mut rt, e == Wait) {
             faults.push(Fault {
                 index,
                 rule,
@@ -236,9 +243,12 @@ fn minimize<T: Copy>(mut trace: Vec<T>, fails: impl Fn(&[T]) -> bool) -> Vec<T> 
             let mut candidate = trace.clone();
             candidate.drain(i..i + size);
             if fails(&candidate) {
-                trace = candidate
+                trace = candidate;
+                if size == 1 {
+                    i = 0;
+                }
             } else {
-                i += 1
+                i += size
             }
         }
         size /= 2
@@ -296,80 +306,569 @@ fn trace(a: Appearance, raw: &str) -> Result {
         .collect::<Result<Vec<_>>>()?;
     diagnose(a, &events)
 }
-fn audit<S: 'static>(rt: &rune::Runtime<S>, wait: bool) -> Vec<(&'static str, String)> {
+fn audit<S: 'static>(rt: &mut Runtime<S>, wait: bool) -> Vec<(&'static str, String)> {
     let mut faults = rt
         .a11y_audit_with(&rune::A11yAuditOptions::all())
         .into_iter()
         .map(|x| ("a11y", format!("{:?} {:?} {}", x.key, x.rule, x.detail)))
         .collect::<Vec<_>>();
-    if wait && let Some(e) = crate::gate::idle(rt) {
-        faults.push(("idle", e))
+    // presented_focus_key alone silently omits exiting targets. A focus path
+    // may also belong to a live, unkeyed control.
+    if let Some(path) = rt.core().focused_key()
+        && rt.presented_focus_key().is_none()
+        && !rt.elements().iter().any(|e| e.focused && !e.exiting)
+    {
+        faults.push(("dead focus", path));
+    }
+    if wait {
+        let commits = rt.stats.commits;
+        for tick in 0..=12 {
+            if tick != 0 {
+                rt.frame(1. / 120.);
+            }
+            if let Some(e) = crate::gate::idle(rt) {
+                faults.push(("idle", e));
+                break;
+            }
+            if commits != rt.stats.commits {
+                faults.push((
+                    "idle commit",
+                    format!("+{} at tick {tick}", rt.stats.commits - commits),
+                ));
+                break;
+            }
+        }
     }
     faults
 }
+// Timings are part of the input: shrinking must not draw fresh jitter or
+// accidentally turn an early release into a completed hold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Input {
+    FileNext,
+    FilePrev,
+    Split,
+    Unified,
+    HunkNext,
+    HunkPrev,
+    Draft,
+    Write,
+    Post,
+    Resolve,
+    Labels,
+    Tag,
+    Add,
+    Remove,
+    Merge,
+    EarlyRelease,
+    AbortRewind,
+    Select,
+    Sketch,
+    Fillet,
+    Chamfer,
+    Array,
+    Measure,
+    Iso,
+    Top,
+    Front,
+    RightView,
+    Scrub,
+    Undo,
+    Redo,
+    Blueprint,
+    Left,
+    Right,
+    Visibility,
+    Lock,
+    Commands,
+    Search,
+    Escape,
+    Cancel,
+    Leave,
+    Tab,
+    Wait,
+    Tape(usize),
+}
+#[derive(Clone, Copy, Debug)]
+struct Step(Input, usize);
+
+struct Walk(u64);
+impl Walk {
+    fn draw(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 32) as usize % n
+    }
+    fn pick(&mut self, choices: &[Input]) -> Input {
+        choices[self.draw(choices.len())]
+    }
+    fn episode(&mut self, id: &str, c: Case) -> Vec<Step> {
+        use Input::*;
+        let mut steps = Vec::new();
+        if !matches!(id, "meridian" | "atelier") {
+            for i in 0..c.tape.len() {
+                steps.push(Step(Tape(i), 1 + self.draw(20)));
+                let interrupt = match self.draw(7) {
+                    0 => Cancel,
+                    1 => Tab,
+                    2 => Leave,
+                    3 => Escape,
+                    _ => continue,
+                };
+                steps.push(Step(interrupt, 1));
+            }
+        } else {
+            let mut event = if id == "meridian" {
+                self.pick(&[
+                    FileNext, FilePrev, Split, HunkNext, Draft, Labels, Merge, Commands,
+                ])
+            } else {
+                self.pick(&[
+                    Select, Sketch, Fillet, Chamfer, Array, Measure, Iso, Top, Front, RightView,
+                    Blueprint, Visibility, Lock, Commands,
+                ])
+            };
+            for _ in 0..12 {
+                let delay = match event {
+                    EarlyRelease => 1 + self.draw(12),
+                    Fillet | Scrub | Undo | Merge | Post | Add => 16 + self.draw(24),
+                    _ => 1 + self.draw(18),
+                };
+                steps.push(Step(event, delay));
+                event = match event {
+                    FileNext | FilePrev | Unified | Split | HunkNext | HunkPrev => self.pick(&[
+                        FilePrev, FileNext, Split, Unified, HunkNext, HunkPrev, Commands, Merge,
+                        Wait,
+                    ]),
+                    Draft => self.pick(&[Write, Write, Escape]),
+                    Write => self.pick(&[Escape, Post, Post]),
+                    Post => Resolve,
+                    Labels => Tag,
+                    Tag => Add,
+                    Add => Remove,
+                    Merge => self.pick(&[Escape, EarlyRelease]),
+                    // During the 140ms unwind Escape belongs to the button,
+                    // then the next Escape belongs to the sheet.
+                    EarlyRelease => AbortRewind,
+                    AbortRewind => Escape,
+                    Commands => self.pick(&[Search, Escape]),
+                    Search => Escape,
+                    Fillet => self.pick(&[Scrub, Scrub, Escape, Blueprint]),
+                    Scrub => self.pick(&[Undo, Escape]),
+                    Undo => self.pick(&[Redo, Escape]),
+                    Redo => Escape,
+                    Blueprint | Left | Right => self.pick(&[Left, Right, Right, Escape]),
+                    Visibility | Lock | Select | Sketch | Chamfer | Array | Measure | Iso | Top
+                    | Front | RightView => self.pick(&[
+                        Select, Sketch, Fillet, Chamfer, Array, Measure, Iso, Top, Front,
+                        RightView, Blueprint, Visibility, Lock, Commands, Escape,
+                    ]),
+                    _ => Wait,
+                };
+                if event == Wait {
+                    break;
+                }
+            }
+        }
+        steps.push(Step(Wait, 240));
+        steps
+    }
+}
+fn send<S: Demo>(rt: &mut Runtime<S>, c: Case, input: Input) -> Result {
+    use Action::{Char, Tap};
+    use Input::*;
+    let action = match input {
+        FileNext => Char("j"),
+        FilePrev => Char("k"),
+        Split => Char("s"),
+        Unified => Char("u"),
+        HunkNext => Char("n"),
+        HunkPrev => Char("p"),
+        Draft => Char("c"),
+        Write => Char("Check origin"),
+        Post | Add => Action::Enter,
+        Resolve => Tap("resolve-0"),
+        Labels => Tap("labels"),
+        Tag => Char("qa"),
+        Remove => Tap("remove-qa"),
+        Merge => Tap("merge"),
+        EarlyRelease | Scrub => {
+            let hold = input == EarlyRelease;
+            dispatch(
+                rt,
+                Action::Down(if hold { "confirm" } else { "cmd-radius-value" }),
+            )?;
+            for _ in 0..8 {
+                rt.frame(1. / 120.);
+            }
+            if hold {
+                Action::Up("confirm")
+            } else {
+                Action::DragBy(24., 0., true)
+            }
+        }
+        Select => Char("v"),
+        Sketch => Char("s"),
+        Fillet => Char("f"),
+        Chamfer => Char("c"),
+        Array => Char("a"),
+        Measure => Char("m"),
+        Iso => Char("1"),
+        Top => Char("2"),
+        Front => Char("3"),
+        RightView => Char("4"),
+        Undo => Tap("undo"),
+        Redo => Tap("redo"),
+        Blueprint => Char(" "),
+        Left => Action::Left,
+        Right => Action::Right,
+        Visibility => Tap("vis-base-flange"),
+        Lock => Tap("lock-boss-collar"),
+        Commands => {
+            key(rt, Key::Command('k'));
+            return Ok(());
+        }
+        Search => Char("fil"),
+        Escape | AbortRewind => Action::Escape,
+        Leave => Action::Leave,
+        Tab => {
+            key(rt, Key::Tab);
+            return Ok(());
+        }
+        Cancel => {
+            rt.cancel_pointer();
+            return Ok(());
+        }
+        Wait => return Ok(()),
+        Tape(i) => c.tape.get(i).ok_or("invalid tape index")?.1,
+    };
+    dispatch(rt, action)
+}
+
+#[derive(Debug)]
+struct Cad {
+    tool: atelier::Tool,
+    projection: atelier::geometry::Projection,
+    radius: f64,
+    gallery: Option<usize>,
+    palette: bool,
+    visible: bool,
+    locked: bool,
+}
+impl Cad {
+    fn read<S: Demo>(state: &S) -> Option<Self> {
+        let s = (state as &dyn std::any::Any).downcast_ref::<atelier::Atelier>()?;
+        Some(Self {
+            tool: s.tool,
+            projection: s.camera.proj,
+            radius: s.params().fillet,
+            gallery: s.blueprint_open.then_some(s.blueprint_sheet),
+            palette: s.ws.palette.is_open(),
+            visible: s.visible("base-flange"),
+            locked: s.locked("boss-collar"),
+        })
+    }
+    fn valid(&self, input: Input, next: &Self, card: bool) -> bool {
+        use Input::*;
+        use atelier::{Tool, geometry::Projection};
+        match input {
+            Select => next.tool == Tool::Select,
+            Sketch => next.tool == Tool::Sketch,
+            Fillet => next.tool == Tool::Fillet && card,
+            Chamfer => next.tool == Tool::Chamfer && card,
+            Array => next.tool == Tool::Array,
+            Measure => next.tool == Tool::Measure,
+            Iso => next.projection == Projection::Iso,
+            Top => next.projection == Projection::Top,
+            Front => next.projection == Projection::Front,
+            RightView => next.projection == Projection::Right,
+            Scrub | Redo => next.radius == 7.5,
+            Undo => next.radius == 4.5,
+            Escape if self.palette => !next.palette && self.tool == next.tool,
+            Escape if self.gallery.is_some() => next.gallery.is_none() && self.tool == next.tool,
+            Escape => next.radius == 4.5 && !card,
+            Blueprint => next.gallery == Some(0),
+            Left => next.gallery == self.gallery.map(|i| i.saturating_sub(1)),
+            Right => next.gallery == self.gallery.map(|i| (i + 1).min(2)),
+            Visibility => self.visible != next.visible,
+            Lock => self.locked != next.locked,
+            _ => true,
+        }
+    }
+}
+
+fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
+    use Input::*;
+    let mut faults = Vec::new();
+    let mut rt = a.mount::<S>(c, false);
+    rt.frame(0.);
+    let mut interrupted = false;
+    for (index, &Step(input, ticks)) in steps.iter().enumerate() {
+        let before = Cad::read(&rt.state);
+        let heading = |r: &Runtime<S>| {
+            r.elements()
+                .into_iter()
+                .filter(|e| !e.exiting)
+                .find_map(|e| {
+                    let text = e.text?;
+                    match input {
+                        FileNext | FilePrev if e.key.as_deref()?.starts_with("path-") => Some(text),
+                        HunkNext | HunkPrev if text.starts_with("Hunk ") => Some(text),
+                        _ => None,
+                    }
+                })
+        };
+        let old_heading = matches!(input, FileNext | FilePrev | HunkNext | HunkPrev)
+            .then(|| heading(&rt))
+            .flatten();
+        if let Err(detail) = send(&mut rt, c, input) {
+            // A prior interruption can remove the remainder of a recorded tape.
+            if !interrupted || !matches!(input, Tape(_)) {
+                faults.push(Fault {
+                    index,
+                    rule: "missing target",
+                    detail,
+                });
+            }
+        }
+        interrupted |= matches!(input, Cancel | Tab | Leave | Escape);
+        for tick in 0..ticks {
+            rt.frame(1. / 120.);
+            if tick == 0 && ticks > 1 && input != Wait {
+                // Check the dismissal frame before an exiting overlay disappears.
+                for (rule, detail) in audit(&mut rt, false) {
+                    faults.push(Fault {
+                        index,
+                        rule,
+                        detail,
+                    });
+                }
+            }
+        }
+        for (rule, detail) in audit(&mut rt, input == Wait) {
+            faults.push(Fault {
+                index,
+                rule,
+                detail,
+            });
+        }
+        let live = |k: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| !e.exiting && e.key.as_deref() == Some(k))
+        };
+        let ok = match input {
+            Commands => live("palette-search"),
+            Search => rt.presented_focus_key() == Some("palette-search"),
+            FileNext | FilePrev => heading(&rt).is_some_and(|h| Some(h) != old_heading),
+            HunkNext | HunkPrev => {
+                heading(&rt).is_some_and(|h| h.ends_with(" / 1") || Some(h) != old_heading)
+            }
+            Escape if S::ID == "meridian" => {
+                !live("palette-search") && !live("confirm") && !live("reply-0")
+            }
+            Draft => rt.presented_focus_key() == Some("reply-0"),
+            Post => live("message-0-0"),
+            Resolve => rt
+                .elements()
+                .iter()
+                .any(|e| !e.exiting && e.label.as_deref() == Some("Reopen thread")),
+            Add => live("remove-qa"),
+            Remove => !live("remove-qa"),
+            Merge | EarlyRelease | AbortRewind => live("confirm") && !live("merged"),
+            Split => live("split"),
+            Unified => live("unified"),
+            _ => true,
+        };
+        if !ok {
+            faults.push(Fault {
+                index,
+                rule: "transition",
+                detail: format!("{input:?}"),
+            });
+        }
+        if let Some(before) = before
+            && let Some(after) = Cad::read(&rt.state)
+            && !before.valid(input, &after, live("command-card"))
+        {
+            faults.push(Fault {
+                index,
+                rule: "atelier transition",
+                detail: format!("{input:?}: {before:?} -> {after:?}"),
+            });
+        }
+    }
+    faults
+}
+
+fn parse(c: Case, raw: &str) -> Result<Vec<Step>> {
+    use Input::*;
+    const NAMES: &[Input] = &[
+        FileNext,
+        FilePrev,
+        Split,
+        Unified,
+        HunkNext,
+        HunkPrev,
+        Draft,
+        Write,
+        Post,
+        Resolve,
+        Labels,
+        Tag,
+        Add,
+        Remove,
+        Merge,
+        EarlyRelease,
+        AbortRewind,
+        Select,
+        Sketch,
+        Fillet,
+        Chamfer,
+        Array,
+        Measure,
+        Iso,
+        Top,
+        Front,
+        RightView,
+        Scrub,
+        Undo,
+        Redo,
+        Blueprint,
+        Left,
+        Right,
+        Visibility,
+        Lock,
+        Commands,
+        Search,
+        Escape,
+        Cancel,
+        Leave,
+        Tab,
+        Wait,
+    ];
+    raw.split(',')
+        .map(|part| {
+            let (name, ticks) = part.split_once('@').ok_or("expected Input@ticks")?;
+            let input = NAMES
+                .iter()
+                .copied()
+                .chain((0..c.tape.len()).map(Tape))
+                .find(|e| format!("{e:?}") == name)
+                .ok_or_else(|| format!("unknown event {name}"))?;
+            let ticks = ticks
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=240).contains(n))
+                .ok_or("invalid timing")?;
+            Ok(Step(input, ticks))
+        })
+        .collect()
+}
 pub fn check<S: Demo>(o: &crate::Options, cases: &[Case]) -> Result {
-    if cases[0].scene() == "view" && o.name.is_none() {
+    println!("seed={} steps={}", o.seed, o.steps);
+    if S::ID == "showcase" && o.name.is_none() {
         return match &o.trace {
             Some(t) => trace(o.a, t),
             None => diagnose(o.a, &generate(o.seed, o.steps)),
         };
     }
-    if o.trace.is_some() {
-        return Err("--trace is for showcase layer events".into());
+    let mut rng = Walk(o.seed);
+    let mut seen = BTreeSet::new();
+    let mut count = 0;
+    let mut total = 0;
+    while count < o.steps {
+        let domain = matches!(S::ID, "meridian" | "atelier") && o.name.is_none();
+        let c = if domain {
+            cases[0]
+        } else {
+            cases[rng.draw(cases.len())]
+        };
+        let steps = if let Some(raw) = &o.trace {
+            parse(c, raw)?
+        } else {
+            let mut v = rng.episode(if domain { S::ID } else { "tape" }, c);
+            v.truncate(o.steps - count);
+            v
+        };
+        let faults = episode::<S>(o.a, c, &steps);
+        total += faults.len();
+        for f in faults {
+            let sig = |x: &Fault| {
+                (
+                    x.rule,
+                    if x.rule == "idle" {
+                        String::new()
+                    } else {
+                        x.detail.clone()
+                    },
+                )
+            };
+            if !seen.insert((c.name, sig(&f))) {
+                continue;
+            }
+            let small = minimize(steps[..=f.index].to_vec(), |t| {
+                let replay = episode::<S>(o.a, c, t);
+                replay.iter().any(|x| {
+                    sig(x) == sig(&f)
+                        && !replay.iter().any(|other| {
+                            other.index <= x.index
+                                && other.rule == "missing target"
+                                && f.rule != "missing target"
+                        })
+                })
+            });
+            let raw = small
+                .iter()
+                .map(|Step(i, t)| format!("{i:?}@{t}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            eprintln!(
+                "event {} {} {}\nrepro: cargo run --release -p rune-ui-lab -- fuzz --app {} {} --trace '{raw}'",
+                count + f.index,
+                f.rule,
+                f.detail,
+                S::ID,
+                c.name
+            );
+        }
+        count += steps.len();
+        if o.trace.is_some() {
+            break;
+        }
     }
-    println!("seed={} steps={}", o.seed, o.steps);
-    let mut seed = o.seed;
-    let mut faults = std::collections::BTreeSet::new();
-    for (i, c) in cases.iter().cycle().take(o.steps).enumerate() {
-        // A fresh scene gives the random walk reachable targets even after navigation.
-        let mut rt = o.a.mount::<S>(*c, false);
-        rt.frame(0.);
-        let mut interrupted = false;
-        for &(tick, action) in c.tape {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            if let Err(e) = dispatch(&mut rt, action) {
-                // A random Escape or Tab can legitimately remove the next
-                // target; the deterministic gate checks the full path.
-                if !interrupted {
-                    faults.insert(format!("{} step={i} @{tick}: {e}", c.name));
-                }
-                break;
-            }
-            for _ in 0..1 + (seed >> 32) % 20 {
-                rt.frame(1. / 120.);
-            }
-            for (_, e) in audit(&rt, false) {
-                faults.insert(format!("{}: {e}", c.name));
-            }
-            match seed % 7 {
-                0 => rt.cancel_pointer(),
-                1 => key(&mut rt, Key::Tab),
-                2 => rt.pointer_leave(),
-                3 => key(&mut rt, Key::Escape),
-                _ => continue,
-            }
-            interrupted = true;
-            rt.frame(1. / 120.);
-            for (_, e) in audit(&rt, false) {
-                faults.insert(format!("{}: {e}", c.name));
-            }
-        }
-        for _ in 0..240 {
-            rt.frame(1. / 120.);
-        }
-        for (rule, e) in audit(&rt, true) {
-            faults.insert(format!("{} {rule}: {e}", c.name));
-        }
-    }
-    if faults.is_empty() {
+    if total == 0 {
         Ok(())
     } else {
-        Err(faults.into_iter().collect::<Vec<_>>().join("\n"))
+        Err(format!(
+            "{total} violations ({} distinct) in {count} events",
+            seen.len()
+        ))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn domain_traces() {
+        fn exercise<S: Demo>(raw: &str) {
+            let c = S::CASES[0];
+            let steps = parse(c, raw).unwrap();
+            let a = Appearance {
+                dark: true,
+                ..Default::default()
+            };
+            if let Some(f) = episode::<S>(a, c, &steps).first() {
+                panic!("{raw} @{} {} {}", f.index, f.rule, f.detail);
+            }
+        }
+        exercise::<meridian::Meridian>("Merge@33,EarlyRelease@8,AbortRewind@4,Escape@18,Wait@240");
+        exercise::<meridian::Meridian>("Draft@6,Write@8,Post@22,Resolve@6,Wait@240");
+        exercise::<atelier::Atelier>("Chamfer@12,Commands@16,Escape@17,Escape@2,Wait@240");
+        exercise::<atelier::Atelier>("Fillet@24,Scrub@18,Undo@22,Redo@6,Escape@5,Wait@240");
+    }
     #[test]
     fn double_escape() {
         let empty = Layers {
