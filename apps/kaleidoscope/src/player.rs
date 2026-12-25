@@ -10,7 +10,7 @@ macro_rules! glyph {
         };
     };
 }
-glyph!(PLAY, "M6 3L21 12 6 21Z");
+glyph!(PLAY, "M7.5 3L22.5 12 7.5 21Z");
 glyph!(PAUSE, "M5 4H10V20H5ZM14 4H19V20H14Z");
 glyph!(PREV, "M4 5H7V19H4ZM19 5V19L8 12Z");
 glyph!(NEXT, "M17 5H20V19H17ZM5 5V19L16 12Z");
@@ -151,16 +151,17 @@ pub fn tick(s: &mut Library, now: f64, tx: &mut Tx) -> bool {
 fn timeline(s: &Library, p: Paint, w: f32) -> El {
     let len = duration(s.player.id);
     let x = w * s.position() / len;
-    let mut rail = el()
-        .key("timeline")
-        .role("slider")
+    let mut rail = Slider::new("timeline", s.position())
+        .range(0.0..=len)
+        .keyboard_step(10.)
+        .value_text(stamp(s.position()))
         .label("Seek")
-        .range_value(s.position() as f64, 0., len as f64)
-        .range_step(10.)
+        .hide_label()
+        .width(w)
+        .build_themed(p.with_reduced_motion(true))
+        .press_offset(0., 0.)
         .on_set_value(|s: &mut Library, v, _| s.seek(v as f32))
-        .focusable(true)
-        .focus_ring(1., 1., p.accent())
-        .size(w, 28.)
+        // Scrubbing owns pointer capture for chapter detents, precision and rollback.
         .on_drag(move |s: &mut Library, d: &mut Drag, tx: &mut Tx| s.scrub(d, tx, p.reduced_motion))
         .on_pointer_move_local(|s: &mut Library, ev: rune::PointerEvent, _: &mut Tx| {
             if !s.player.dragging {
@@ -183,34 +184,26 @@ fn timeline(s: &Library, p: Paint, w: f32) -> El {
                 _ => return false,
             }
             true
-        })
-        .child(
-            el().absolute(0., 12.)
-                .size(w, 4.)
-                .radius(2.)
-                .fill(p.text().alpha(0.23)),
-        )
-        .child(
-            el().absolute(0., 12.)
-                .size(x, 4.)
-                .radius(2.)
-                .fill(p.accent()),
-        );
-    for (_, v) in &CHAPTERS[1..] {
-        let tick = el()
-            .absolute(w * v - 1., 10.)
-            .size(2., 8.)
-            .fill(p.text().alpha(0.68));
-        // The played portion can invert the polarity of the rail.
-        rail = rail.child(if w * v < x {
-            tick.child(
-                el().absolute(0., 2.)
-                    .size(2., 4.)
-                    .fill(ornament::ink_on(p, p.accent())),
-            )
-        } else {
-            tick
         });
+    let thickness = if matches!(p.theme, DirectionTheme::Lens | DirectionTheme::WarmPaper) {
+        2.
+    } else {
+        4.
+    };
+    for (_, v) in &CHAPTERS[1..] {
+        let at = w * v;
+        if (at - x).abs() > 7. {
+            rail = rail.child(
+                el().absolute(at - 1., 12. - thickness / 2.)
+                    .size(2., thickness)
+                    .fill(if at < x {
+                        p.accent_on()
+                    } else {
+                        p.text().alpha(0.6)
+                    })
+                    .inert(),
+            );
+        }
     }
     if let Some(t) = s.player.hover {
         let name = CHAPTERS
@@ -219,14 +212,11 @@ fn timeline(s: &Library, p: Paint, w: f32) -> El {
             .find(|(_, at)| *at <= t)
             .map_or("", |v| v.0);
         rail = rail.child(
-            col()
+            surface::apply(col(), p, SurfaceLevel::Floating, p.round(7.))
                 .key("seek-preview")
                 .absolute((t * w - 70.).clamp(0., (w - 140.).max(0.)), -130.)
                 .w(140.)
                 .h(126.)
-                .radius(p.round(7.))
-                .fill(p.spec.bg_card)
-                .border(1., p.spec.border_strong)
                 .center()
                 .inert()
                 .child(
@@ -242,16 +232,13 @@ fn timeline(s: &Library, p: Paint, w: f32) -> El {
                 .child(text(name).font(p.meta()).color(p.muted())),
         )
     }
-    let r = 6. + s.player.hit.pulse * 2.;
-    rail.child(
-        el().key("seek-thumb")
-            .absolute(x - r, 14. - r)
-            .size(r * 2., r * 2.)
-            .radius(r)
-            .fill(p.accent())
-            .border(1., p.spec.bg_card),
-    )
+    rail
 }
+static GRIP: Icon = Icon {
+    name: "queue-grip",
+    view: 16.,
+    body: r#"<path fill="currentColor" d="M5 2h2v2H5zM9 2h2v2H9zM5 7h2v2H5zM9 7h2v2H9zM5 12h2v2H5zM9 12h2v2H9z"/>"#,
+};
 fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
     let mut list = col()
         .w_full()
@@ -275,10 +262,11 @@ fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
             .w_full()
             .child(
                 el().key(format!("reorder-{id}"))
-                    .size(16., 40.)
+                    .size(24., 40.)
+                    .cursor(rune::Cursor::Grab)
                     .center()
                     .label("Reorder")
-                    .child(icon(&icons::LAYERS, 13.).color(p.muted()))
+                    .child(icon(&GRIP, 16.).color(p.muted()))
                     .on_drag(move |s: &mut Library, d: &mut Drag, _: &mut Tx| {
                         if matches!(d.phase, Phase::Down) {
                             d.data = index as f32;
@@ -316,8 +304,8 @@ fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
                             .truncate(),
                     )
                     .child(
-                        text(format!("{}  ·  {} min", FILMS[id].year, FILMS[id].minutes))
-                            .font(p.meta())
+                        text(format!("{} · {} min", FILMS[id].year, FILMS[id].minutes))
+                            .font(p.tabular(p.meta()))
                             .color(p.muted()),
                     ),
             )
@@ -342,17 +330,57 @@ fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
                 true
             })
             .child(
-                view::tool(p, "Remove", &icons::CLOSE).on_press(move |s: &mut Library| {
-                    s.queue.retain(|i| *i != id);
-                    s.refresh()
-                }),
+                view::tool(p, "Remove", &icons::CLOSE)
+                    .key(format!("remove-{id}"))
+                    .label(format!("Remove {}", s.editions[id].title))
+                    .on_press(move |s: &mut Library| {
+                        s.queue.retain(|i| *i != id);
+                        s.refresh()
+                    }),
             );
         list = list.child(item)
     }
-    Popover::new("up-next")
-        .title(format!("Up Next   ·   {}", s.queue.len()))
-        .width(336.)
-        .surface_fill(p.spec.bg_card)
+    let minutes: usize = s.queue.iter().map(|&id| FILMS[id].minutes).sum();
+    let mut header = row().w_full().center_y().child(
+        col()
+            .grow(1.)
+            .child(text("Up Next").font(p.strong()).color(p.text()))
+            .child(
+                text(format!(
+                    "{} {} · {}h {:02}m",
+                    s.queue.len(),
+                    if s.queue.len() == 1 {
+                        "title"
+                    } else {
+                        "titles"
+                    },
+                    minutes / 60,
+                    minutes % 60
+                ))
+                .font(p.tabular(p.meta()))
+                .color(p.muted()),
+            ),
+    );
+    if !s.queue.is_empty() {
+        header = header.child(
+            Button::new("Clear")
+                .key("clear-queue")
+                .label("Clear queue")
+                .tone(ButtonTone::Ghost)
+                .size(ButtonSize::Small)
+                .on_press(|s: &mut Library| {
+                    s.queue.clear();
+                    s.refresh()
+                })
+                .build(p),
+        );
+    }
+    let start = layer.len();
+    let trigger = Popover::new("up-next")
+        .label("Up Next")
+        .placement(popover::Placement::TopEnd)
+        .width(350.)
+        .child(header)
         .non_blocking_dismiss(true)
         .trigger(
             row()
@@ -374,7 +402,9 @@ fn queue(s: &Library, p: Paint, layer: &mut Vec<El>) -> El {
         .child(list)
         .open(s.layers.hit("queue").is_some())
         .on_close(|s: &mut Library| s.close("queue"))
-        .build(p.k, layer)
+        .build(p.k, layer);
+    view::float_surfaces(p, &mut layer[start..]);
+    trigger
 }
 pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
     let id = s.player.id;
@@ -417,66 +447,74 @@ pub fn dock(s: &Library, p: Paint, width: f32, layer: &mut Vec<El>) -> El {
             .color(p.muted())
             .nowrap()
     };
-    let mut volume = p.k.clone();
-    volume.c.knob = p.accent();
-    volume.c.bg_accent = p.accent();
-    volume.c.border_base = p.spec.bg_card;
-    volume.c.layer_03 = p.text().alpha(0.23);
-    volume.elevation.knob = Default::default();
-    row()
-        .key("transport")
-        .h(84.)
-        .w_full()
-        .px(20.)
-        .gap(if compact { 4. } else { 10. })
-        .center_y()
-        .fill(p.spec.bg_card)
-        .child(
-            el().absolute(0., 0.)
-                .w_full()
-                .h(p.hair)
-                .fill(p.spec.border_strong),
-        )
-        .child(info)
-        .child(
-            view::tool(p, "Previous chapter", &PREV).on_press(|s: &mut Library| s.chapter(false)),
-        )
-        .child(
-            button::dress(
-                el().key("play-pause")
-                    .label(if playing { "Pause" } else { "Play" })
-                    .size(40., 40.)
-                    .center(),
-                p,
-                ButtonTone::Primary,
-                p.round(20.),
-                true,
-            )
-            .focusable(true)
-            .on_press(Library::toggle)
-            .child(icon(if playing { &PAUSE } else { &PLAY }, 21.).color(p.spec.primary_ink)),
-        )
-        .child(view::tool(p, "Next chapter", &NEXT).on_press(|s: &mut Library| s.chapter(true)))
-        .child(el().grow(1.))
-        .child(clock(s.position()))
-        .child(timeline(s, p, w))
-        .child(clock(duration(id)))
-        .child(el().grow(1.))
-        .child(
-            view::tool(p, if s.player.mute { "Unmute" } else { "Mute" }, &SOUND)
-                .on_press(|s: &mut Library| s.player.mute = !s.player.mute),
-        )
-        .child(
-            Slider::new("volume", if s.player.mute { 0. } else { s.player.volume })
-                .control_size(rune_kit::ControlSize::Mini)
-                .label("Volume")
-                .hide_label()
-                .width(if compact { 68. } else { 94. })
-                .on_change(|s: &mut Library, v, _| {
-                    s.player.volume = v;
-                    s.player.mute = false
-                })
-                .build(&volume),
-        )
-        .child(queue(s, p, layer))
+    let signal = !matches!(
+        p.spec.surface_style,
+        SurfaceStyle::BevelClassic | SurfaceStyle::PixelStep | SurfaceStyle::HardOffset
+    );
+    let play = button::dress(
+        el().key("play-pause")
+            .role("button")
+            .label(if playing { "Pause" } else { "Play" })
+            .size(40., 40.)
+            .center(),
+        p,
+        ButtonTone::Primary,
+        p.round(20.),
+        true,
+    );
+    let play = if signal {
+        play.fill(p.accent_fill())
+    } else {
+        play
+    };
+    let opacity = match p.spec.surface_style {
+        SurfaceStyle::SoftBloom => 0.64,
+        SurfaceStyle::BevelClassic | SurfaceStyle::PixelStep | SurfaceStyle::HardOffset => 1.,
+        _ => 0.84,
+    };
+    surface::apply_fill(
+        row(),
+        p,
+        SurfaceLevel::Panel,
+        0.,
+        p.spec.bg_panel.alpha(opacity),
+    )
+    .key("transport")
+    .h(84.)
+    .w_full()
+    .px(20.)
+    .gap(if compact { 4. } else { 10. })
+    .center_y()
+    .child(info)
+    .child(view::tool(p, "Previous chapter", &PREV).on_press(|s: &mut Library| s.chapter(false)))
+    .child(play.focusable(true).on_press(Library::toggle).child(
+        icon(if playing { &PAUSE } else { &PLAY }, 21.).color(if signal {
+            p.accent_on()
+        } else {
+            p.spec.primary_ink
+        }),
+    ))
+    .child(view::tool(p, "Next chapter", &NEXT).on_press(|s: &mut Library| s.chapter(true)))
+    .child(el().grow(1.))
+    .child(clock(s.position()))
+    .child(timeline(s, p, w))
+    .child(clock(duration(id)))
+    .child(el().grow(1.))
+    .child(
+        view::tool(p, if s.player.mute { "Unmute" } else { "Mute" }, &SOUND)
+            .on_press(|s: &mut Library| s.player.mute = !s.player.mute),
+    )
+    .child(
+        Slider::new("volume", if s.player.mute { 0. } else { s.player.volume })
+            .label("Volume")
+            .hide_label()
+            .width(if compact { 68. } else { 94. })
+            .on_change(|s: &mut Library, v, _| {
+                s.player.volume = v;
+                s.player.mute = false
+            })
+            .build_themed(p.with_reduced_motion(true))
+            .press_offset(0., 0.),
+    )
+    .child(queue(s, p, layer))
 }
