@@ -853,6 +853,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-ui-synth"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-kit",
+ "rune-ui",
+]
+
+[[package]]
 name = "rune-unicode"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=080b6271e3f0d3e15b2d7c0a718265217a6a8084#080b6271e3f0d3e15b2d7c0a718265217a6a8084"
