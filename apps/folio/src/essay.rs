@@ -239,14 +239,22 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, cx: &Cx<Folio>, layers: &mut 
         surface::well(page, p).grow(1.).min_h(0.)
     } else if p.spec.detail_sheet {
         let radius = p.round(p.m.radii.md);
-        surface::apply(
-            col().grow(1.).min_h(0.).mx(SHEET_INSET).my(SHEET_INSET),
-            p,
-            SurfaceLevel::Panel,
-            radius,
-        )
-        .clip_rounded(radius)
-        .child(page)
+        let sheet = col()
+            .key("reading-sheet")
+            .grow(1.)
+            .min_h(0.)
+            .mx(SHEET_INSET)
+            .my(SHEET_INSET);
+        let panel = SurfaceLevel::Panel;
+        let sheet = if p.theme == DirectionTheme::Lens {
+            // Lens normally uses opaque panels. Let the window light through
+            // here without bringing the wallpaper into focus behind the type.
+            surface::apply_fill(sheet, p, panel, radius, panel.fill(p).alpha(0.9))
+                .backdrop_blur(10.)
+        } else {
+            surface::apply(sheet, p, panel, radius)
+        };
+        sheet.clip_rounded(radius).child(page)
     } else {
         page
     }

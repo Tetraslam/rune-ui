@@ -128,18 +128,45 @@ fn list_pane(s: &App, p: Paint, cx: &Cx<App>) -> El {
     if visible.is_empty() {
         rows = rows.push(nothing(s, p));
     }
-    // Headers occupy the same track as a message. Keep the viewport fixed
-    // across tab changes and archives, even when a whole group disappears.
+    // Count headers as tracks, but never spend the final visible track on a header.
     let well = p.spec.bg_well.is_some();
     let stride = list::row_height(p);
     let chrome = TOOLBAR_H + ornament::divider_height(p) + 4.0
         + if well { 2.0 * surface::WELL_INSET + 4.0 } else { 20.0 };
-    let trim = cx.layout_with("mail-list", move |r| (r[3] - chrome).max(0.0) % stride).unwrap_or_default();
+    let available = cx.layout_with("mail-list", move |r| (r[3] - chrome).max(0.0)).unwrap_or_default();
+    let trim = available % stride;
+    let capacity = (available / stride).floor() as usize;
+    // Keep the scrollport fixed across tab changes. If a group would start
+    // on the last track, borrow one track from the preceding header spacing
+    // so its first message fits. Round cumulative shares to whole points.
+    let mut tracks = 0;
+    let mut borrow = 0;
+    if s.settings.group_by_day {
+        for (i, group) in visible.chunk_by(|&a, &b| s.threads[a].day == s.threads[b].day).enumerate() {
+            if tracks + 1 == capacity {
+                borrow = i + 1;
+                break;
+            }
+            tracks += 1 + group.len();
+        }
+    }
+    let mut headers = 0;
     let mut day = "";
     for (pos, &ti) in visible.iter().enumerate() {
         let t = &s.threads[ti];
         if s.settings.group_by_day && t.day != day {
-            rows = rows.push(ListSectionHeader::new(format!("day-{}", t.day), t.day).first(day.is_empty()).build(p).h(stride));
+            headers += 1;
+            let mut header = ListSectionHeader::new(format!("day-{}", t.day), t.day).first(day.is_empty()).build(p).h(stride);
+            if headers <= borrow {
+                let share = |n: usize| (stride * n as f32 / borrow as f32).round();
+                let height = stride - share(headers) + share(headers - 1);
+                if stride - (stride / borrow as f32).ceil() >= p.label().line_height + 4.0 {
+                    header = header.h(height).pb(4.0);
+                } else if headers == borrow {
+                    header = header.mt(stride);
+                }
+            }
+            rows = rows.push(header);
             day = t.day;
         }
         let click_ids = Rc::clone(&ids);
@@ -267,8 +294,9 @@ fn reader(s: &App, p: Paint, cx: &Cx<App>) -> El {
             col().key("reader-scroll").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(20.0).pb(p.reading().line_height)
                 .child(page).motion(motion::fold(p)).mb(if p.spec.bg_well.is_some() { 0.0 } else { 8.0 })
                 .scroll(ScrollSpec::default())
-                // Prose dissolves under the head and above the reply; it is never cut mid-line.
-                .scroll_fade(surface::edge_fade(p)),
+                // The footer already snaps to a line boundary. Feather just the
+                // raster edge so the last complete line retains its full ink.
+                .scroll_fade(surface::edge_fade(p).with_end(rune::ScrollFade::strength(3.0).linear())),
             p,
         ).grow(1.0).min_h(0.0).motion(motion::fold(p)))
         .child(reply(s, t, &people, p, reply_height(cx, t, p, s.reply_open)))
@@ -433,6 +461,12 @@ fn reader_opens_on_a_whole_line_before_any_input() {
         let mut rt = crate::app().headless_runtime(crate::state::WINDOW, rune::Env::new(false, 2.));
         rt.state.set_theme(theme);
         rt.frame(0.0);
+        let [_, top, _, height] = rt.presented("mail-scroll").unwrap().0;
+        let last = rt.elements().into_iter().filter(|e| {
+            e.path.contains("/mail-scroll/") && e.rect[1] < top + height &&
+                e.key.as_deref().is_some_and(|k| k.starts_with("day-") || k.starts_with("row-"))
+        }).max_by(|a, b| a.rect[1].total_cmp(&b.rect[1])).unwrap();
+        assert!(last.key.as_deref().unwrap().starts_with("row-"), "{theme:?}: {}", last.path);
         let [_, y, _, h] = rt.presented("reader-scroll").unwrap().0;
         for e in rt.elements().into_iter().filter(|e| e.path.contains("/reader-scroll/") && e.text.is_some()) {
             let exposed = y + h - e.rect[1];
