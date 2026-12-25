@@ -152,9 +152,23 @@ pub fn perf(runs: usize) -> Result {
     }
     Ok(())
 }
-pub fn loupe(c: Case, out: &Path, key: Option<&str>, zoom: usize) -> Result {
+pub fn loupe(
+    c: Case,
+    out: &Path,
+    key: Option<&str>,
+    zoom: usize,
+    appearance: Appearance,
+) -> Result {
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let mut s = app().headless_stepper(config(120))?;
+    let state = appearance.state();
+    let cfg = config(120).dark(state.is_dark());
+    let mut s = app().init(move || state).headless_stepper(cfg)?;
+    println!(
+        "{} theme={} dark={}",
+        c.name,
+        s.runtime().state.theme.id(),
+        s.runtime().state.is_dark()
+    );
     let at = match c.name {
         "button" => 23,
         "hover" => 28,

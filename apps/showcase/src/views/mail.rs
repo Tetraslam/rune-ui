@@ -67,7 +67,12 @@ fn toolbar(s: &App, p: Paint) -> El {
     let search = SearchBar::new("search", &s.search, |s: &mut App| &mut s.search)
         .placeholder("Search mail")
         .width(168.0)
-        .on_change(|s: &mut App, _| s.list.selected = 0)
+        .on_change(|s: &mut App, _| {
+            let visible = s.visible();
+            s.list.picked.retain(|id| visible.iter().any(|&i| s.threads[i].id == id));
+            s.list.anchor = None;
+            s.list.selected = 0;
+        })
         .build(p);
     row()
         .key("mail-toolbar")
@@ -87,9 +92,9 @@ fn list_pane(s: &App, p: Paint) -> El {
     let ids: Vec<String> = visible.iter().map(|&i| s.threads[i].id.to_owned()).collect();
     let peek = s.reader.open;
 
-    // The list re-lays at once: another filter is another list, and a row that stops being
-    // selected drops its inks in the frame the mark leaves it. Hover keeps its own curve.
-    let mut rows = ornament::SelectionTrack::new(col().key("mail-rows").w_full().pt(4.0).pb(10.0).instant_changes());
+    // A tab owns its collection. Within it, surviving rows close the gap after an archive.
+    let mut rows = ornament::SelectionTrack::new(col().key("mail-rows").w_full().pt(4.0).pb(10.0).instant_changes())
+        .projection(s.split.key(), p);
     if visible.is_empty() {
         rows = rows.push(nothing(s, p));
     }
@@ -170,13 +175,14 @@ fn reader(s: &App, p: Paint) -> El {
             .child(text("No thread selected").font(p.description()).color(p.faint()));
     };
     let people = t.people();
-    let mut page = col().key("reader-page").w_full().instant_changes();
+    let mut page = col().key(format!("thread-{}", t.id)).w_full().transition(rune::Transition::none()).instant_changes();
     page = page.child(head(t, &people, p, (s.reader.width - 2.0 * READER_PX).min(MEASURE)));
     for (i, m) in t.messages.iter().enumerate() {
         page = page.child(message(i, m, p));
     }
     col()
         .key("reader")
+        .animated_changes()
         .w_full()
         .h_full()
         .min_w(0.0)
@@ -217,8 +223,8 @@ fn message(index: usize, m: &Message, p: Paint) -> El {
         who = who.child(ornament::marker(p, if p.spec.idiom.quiet_marks { p.spec.ink } else { p.spec.accent }, true).w(12.0));
     }
     who = who
-        .child(text(m.from).font(p.strong()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0))
-        .child(text(m.when).font(p.tabular(p.meta())).color(p.faint()).nowrap());
+        .child(text(m.from).key("sender").font(p.strong()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0))
+        .child(text(m.when).key("received").font(p.tabular(p.meta())).color(p.faint()).nowrap());
     if p.spec.idiom.catalogue {
         // A catalogue records a letter as it records an object: numbered, attributed, dated.
         let files = match m.files.len() {
@@ -269,10 +275,10 @@ fn reply(s: &App, t: &Thread, people: &[&str], p: Paint) -> El {
             .label(format!("Reply to {to}"))
             .on_press(|s: &mut App, tx: &mut Tx| s.open_reply(tx))
             .child(icon(&icons::REPLY, 15.0).color(p.muted()).a11y_hidden())
-            .child(text(format!("Reply to {to}")).font(p.row_title()).color(p.faint()).truncate().grow(1.0).shrink().min_w(0.0))
+            .child(text(format!("Reply to {to}")).key("reply-label").font(p.row_title()).color(p.muted()).truncate().grow(1.0).shrink().min_w(0.0))
             .child(surface::mini_caps(p, "reply-key", &["R"], 17.0))
     };
-    let body = if ornament::glides(p) {
+    let body = if !p.reduced_motion {
         // Clear the outgoing label before the incoming text becomes visible.
         body.transition(rune::Transition::opacity())
             .transition_motion(rune::Curve::tween(0.085, rune::Easing::EASE_OUT), rune::Curve::tween(0.045, rune::Easing::EASE_OUT))

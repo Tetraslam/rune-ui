@@ -4,8 +4,30 @@ use rune_ui_showcase::{App, app};
 pub type Rt = Runtime<App>;
 pub const SCALE: f32 = 2.;
 pub const SIZE: (f32, f32) = (1280., 800.);
+#[derive(Clone, Copy, Default)]
+pub struct Appearance {
+    pub theme: Option<rune_ui::DirectionTheme>,
+    pub dark: bool,
+}
+impl Appearance {
+    pub fn state(self) -> App {
+        let mut state = App::default();
+        if let Some(theme) = self.theme {
+            state.set_theme(theme);
+        }
+        if self.dark {
+            state.dark = Some(true);
+        }
+        state
+    }
+    pub fn runtime(self) -> Rt {
+        let state = self.state();
+        let env = Env::new(state.is_dark(), SCALE);
+        app().init(move || state).headless_runtime(SIZE, env)
+    }
+}
 pub fn runtime() -> Rt {
-    app().headless_runtime(SIZE, Env::new(App::default().is_dark(), SCALE))
+    Appearance::default().runtime()
 }
 
 #[derive(Clone, Copy, Debug)]

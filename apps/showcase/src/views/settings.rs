@@ -138,7 +138,7 @@ fn keys(s: &App, p: Paint) -> El {
                 .key("all-shortcuts")
                 .size(ButtonSize::Small)
                 .tone(ButtonTone::Ghost)
-                .on_press(|s: &mut App| s.dialog = Some(Dialog::Shortcuts))
+                .on_press(|s: &mut App| s.open_dialog(Dialog::Shortcuts))
                 .build(p),
         )
         .row(
@@ -185,7 +185,7 @@ fn account(s: &App, p: Paint) -> El {
                     Button::new("Sign out")
                         .key("sign-out-button")
                         .size(ButtonSize::Small)
-                        .on_press(|s: &mut App| s.dialog = Some(Dialog::SignOut))
+                        .on_press(|s: &mut App| s.open_dialog(Dialog::SignOut))
                         .build(p),
                 )
                 .build(p),

@@ -127,7 +127,7 @@ impl KeyHintBar {
                 .gap(5.0)
                 .center_y()
                 .child(surface::mini_caps(p, &format!("{prefix}-cap-{idx}"), &h.keys, 17.0))
-                .child(text(h.label).font(p.meta()).color(p.muted()).nowrap())
+                .child(text(h.label).key("hint").font(p.meta()).color(p.muted()).nowrap())
         };
         let mut bar = row()
             .key(self.key)

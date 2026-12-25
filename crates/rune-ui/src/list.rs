@@ -309,7 +309,7 @@ impl ListRow {
     /// Add this row to a persistent cursor track, sharing the row geometry
     /// even when a section heading or compact row interrupts the rhythm.
     pub fn append(self, mut track: ornament::SelectionTrack, p: Paint) -> ornament::SelectionTrack {
-        if self.selected {
+        if self.selected && !ornament::selection_is_solid(p) {
             track = track.selection(p, self.glide.as_deref().unwrap_or("cursor"), row_inset(p).0);
         }
         track.push(self.build_inner(p, true))
@@ -356,7 +356,7 @@ impl ListRow {
         let has_snippet = self.snippet.as_deref().is_some_and(|s| !s.is_empty());
         let mut mid = row().key("mid").grow(1.0).shrink().min_w(0.0).gap(10.0).center_y();
         if let Some(sec) = self.secondary {
-            let mut sec_el = text(sec).font(p.row_title()).color(subject_color).truncate().min_w(0.0);
+            let mut sec_el = text(sec).key("subject").font(p.row_title()).color(subject_color).truncate().min_w(0.0);
             // With a snippet beside it the subject keeps its own width and the snippet gives way.
             let leaders = p.spec.idiom.leaders && !has_snippet;
             sec_el = if has_snippet {
@@ -388,20 +388,29 @@ impl ListRow {
             crate::interact::hover_row(r.fill(surface::tint(p, 0.07, 0.045)), p, radius)
         } else {
             // An unselected row drops its selected inks in the same frame the mark leaves it.
-            crate::interact::hover_row(if ornament::row_glides(p) { r } else { r.motion(rune::Spring::NONE) }, p, radius)
+            crate::interact::hover_row(r, p, radius)
         };
+        if knocked && tracked {
+            // Inverted ink must never wait for a travelling plate to catch it.
+            let fill = p.spec.select_fill;
+            r = p.corner(r, radius.min(p.spec.radii.sm)).fill(fill);
+            if p.spec.idiom.selection == Selection::Gloss {
+                r = r.gradient(crate::color::mix_srgb(fill, Color::WHITE, 0.08), crate::color::mix_srgb(fill, Color::BLACK, 0.06));
+            }
+        }
         r = r
             .child(mark)
             .child(
                 // How many messages a thread holds is said beside who it is with, where it cannot
                 // be taken for a count of files.
                 row()
+                    .key("lead")
                     .w(lead_w)
                     .pr(12.0)
                     .gap(6.0)
                     .items_baseline()
                     .shrink()
-                    .child(text(self.primary).font(primary_font).color(primary_color).truncate().shrink().min_w(0.0))
+                    .child(text(self.primary).key("sender").font(primary_font).color(primary_color).truncate().shrink().min_w(0.0))
                     .children(self.count.filter(|&n| n > 1).map(|n| text(n.to_string()).key("row-count").font(p.tabular(p.meta())).color(faint).nowrap())),
             )
             .child(mid);
@@ -422,9 +431,10 @@ impl ListRow {
         if let Some(trail) = self.trailing {
             r = r.child(
                 row()
+                    .key("trail")
                     .w(self.trailing_width.unwrap_or(52.0))
                     .justify_end()
-                    .child(text(trail).font(p.tabular(p.meta())).color(if self.unread || knocked { muted } else { faint }).nowrap()),
+                    .child(text(trail).key("time").font(p.tabular(p.meta())).color(if self.unread || knocked { muted } else { faint }).nowrap()),
             );
         }
         if let Some(press) = self.on_press {
@@ -434,6 +444,9 @@ impl ListRow {
         }
         if let Some(dbl) = self.on_double_press {
             r = r.on_double_press(dbl);
+        }
+        if tracked && !p.reduced_motion {
+            r = r.motion(rune::Spring::NONE).frame_motion(crate::motion::FOLD);
         }
         r
     }

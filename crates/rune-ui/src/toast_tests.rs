@@ -130,3 +130,28 @@ fn the_stack_fans_out_on_the_cards_own_spring() {
     assert_eq!(stack_spring(p, false), presence(p, 20.0).springs.enter);
     assert_eq!(stack_spring(p.with_reduced_motion(true), true), Spring::NONE);
 }
+
+#[test]
+fn dismissing_or_pausing_one_host_preserves_other_wakes() {
+    let mut rt = rune::Runtime::new([ToastHost::new(), ToastHost::new()], |_, _| rune::el(), (120., 80.), rune::Env::default());
+    rt.frame(0.);
+    rt.update(|hosts, tx| {
+        hosts[0].push(Toast::new("First").duration(1.), tx);
+        hosts[1].push(Toast::new("Second").duration(2.), tx);
+    });
+    rt.frame(0.);
+    assert_eq!(rt.wake_deadline(), Some(1.));
+    rt.update(|hosts, tx| hosts[0].pointer_over(tx));
+    rt.frame(0.);
+    assert_eq!(rt.wake_deadline(), Some(2.));
+    rt.update(|hosts, tx| {
+        hosts[0].pointer_left(tx);
+        hosts[0].push(Toast::new("First"), tx);
+        hosts[0].dismiss(None, tx);
+    });
+    rt.frame(0.);
+    assert_eq!(rt.wake_deadline(), Some(2.));
+    rt.update(|hosts, tx| hosts[1].dismiss(None, tx));
+    rt.frame(0.);
+    assert_eq!(rt.wake_deadline(), None);
+}

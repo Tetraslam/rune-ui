@@ -10,8 +10,8 @@ use tape::*;
 
 type Result<T = ()> = std::result::Result<T, String>;
 const HELP: &str = "cargo run -p rune-ui-lab --
-  gate CASE | --all
-  loupe CASE --out DIR [--zoom 4|8] [--key SELECTOR]
+  gate CASE | --all [--theme ID] [--dark]
+  loupe CASE [--theme ID] [--dark] --out DIR [--zoom 4|8] [--key SELECTOR]
   filmstrip CASE --out FILE.png [--frames N] [--fps N]
   fuzz [--seed N] [--steps N] | --trace Compose,Esc
   perf [--runs N]
@@ -48,7 +48,12 @@ fn cli() -> Result {
         (714u64, 128, 1, 12, 120, 4);
     let mut trace = None;
     let (mut out, mut key) = (None, None);
+    let mut appearance = Appearance::default();
     while let Some(flag) = args.next() {
+        if flag == "--dark" && matches!(cmd.as_str(), "gate" | "loupe") {
+            appearance.dark = true;
+            continue;
+        }
         let value = args
             .next()
             .ok_or_else(|| format!("missing value for {flag}"))?;
@@ -60,6 +65,12 @@ fn cli() -> Result {
                 .ok_or_else(|| format!("{flag} expects 1..={max}"))
         };
         match (cmd.as_str(), flag.as_str()) {
+            ("gate" | "loupe", "--theme") => {
+                appearance.theme = Some(
+                    rune_ui::DirectionTheme::from_id(&value)
+                        .ok_or_else(|| format!("unknown theme {value}"))?,
+                )
+            }
             ("loupe" | "filmstrip", "--out") => out = Some(PathBuf::from(value)),
             ("loupe", "--key") => key = Some(value),
             ("loupe", "--zoom") if matches!(value.as_str(), "4" | "8") => zoom = n(8)?,
@@ -74,13 +85,13 @@ fn cli() -> Result {
     }
     let output = || out.as_deref().ok_or("missing --out");
     match cmd.as_str() {
-        "gate" => gate::check(&cases),
+        "gate" => gate::check(&cases, appearance),
         "fuzz" => match trace {
             Some(t) => fuzz::trace(&t),
             None => fuzz::check(seed, steps),
         },
         "perf" => gpu::perf(runs),
-        "loupe" => gpu::loupe(cases[0], output()?, key.as_deref(), zoom),
+        "loupe" => gpu::loupe(cases[0], output()?, key.as_deref(), zoom, appearance),
         "filmstrip" => gpu::filmstrip(&cases, output()?, frames, fps),
         _ => Err(HELP.into()),
     }

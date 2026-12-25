@@ -117,6 +117,7 @@ impl NavItem {
             (true, Selection::Wash) => p.corner(pill, look.radius).fill(look.selected_fill),
             (true, _) => ornament::selected(pill, p, look.radius),
         };
+        let pill = if knocked { p.corner(pill, look.radius).fill(p.spec.select_fill) } else { pill };
         let mut pill = pill
             .children(match if compact { crate::theme::NavMark::Icon } else { p.spec.idiom.nav } {
                 crate::theme::NavMark::Icon => Some(icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden()),

@@ -35,6 +35,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.is_command('k') && bare {
         if s.dialog.is_none() {
             s.palette.toggle();
+            if !s.palette.is_open() { tx.focus(s.view_focus(), true); }
             tx.instant();
         }
         return true;
@@ -83,7 +84,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.set_dark(Some(next), tx);
             }
             "," => s.go(View::Settings),
-            "?" => s.dialog = Some(Dialog::Shortcuts),
+            "?" => s.open_dialog(Dialog::Shortcuts),
             "c" => s.start_compose(tx),
             "/" if s.mailbox().is_some() => s.search.open_and_focus("search-input", tx),
             "v" if s.mailbox().is_some() => s.reader.toggle(),
@@ -191,7 +192,7 @@ pub fn spec() -> AppSpec<App> {
                 s.palette.push_step(commands::theme_step(s.theme));
             }),
             ("compose", |s| {
-                s.dialog = Some(Dialog::Compose);
+                s.open_dialog(Dialog::Compose);
                 s.compose.to = rune::TextEdit::new("Elif Demir");
                 s.compose.subject = rune::TextEdit::new("Room for the surge talk");
                 s.compose.body = rune_ui::ComposerState::new(
@@ -201,7 +202,7 @@ pub fn spec() -> AppSpec<App> {
             ("stop-run", |s| {
                 s.view = View::Runs;
                 s.run = 0;
-                s.dialog = Some(Dialog::StopRun(0));
+                s.open_dialog(Dialog::StopRun(0));
             }),
             ("running", |s| {
                 s.view = View::Runs;
@@ -211,7 +212,7 @@ pub fn spec() -> AppSpec<App> {
                 s.view = View::Runs;
                 s.run = 2;
             }),
-            ("shortcuts", |s| s.dialog = Some(Dialog::Shortcuts)),
+            ("shortcuts", |s| s.open_dialog(Dialog::Shortcuts)),
             ("toast", |s| {
                 let mut tx = Tx::default();
                 s.toasts.push(

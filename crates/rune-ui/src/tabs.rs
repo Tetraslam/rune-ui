@@ -51,11 +51,8 @@ impl TabItem {
     }
 }
 
-type MoveWire = Box<dyn FnOnce(El, Vec<String>) -> El>;
-
 /// Horizontal tab / filter bar suited for pane headers and list toolbars.
 pub struct TabBar {
-    on_move: Option<MoveWire>,
     key: String,
     items: Vec<TabItem>,
     active: String,
@@ -64,21 +61,11 @@ pub struct TabBar {
 
 impl TabBar {
     pub fn new(key: impl Into<String>, items: Vec<TabItem>, active: impl Into<String>) -> Self {
-        Self { key: key.into(), items, active: active.into(), on_pick: None, on_move: None }
+        Self { key: key.into(), items, active: active.into(), on_pick: None }
     }
 
     pub fn on_pick<S: 'static>(mut self, f: impl Fn(&mut S, &str) + 'static) -> Self {
         let f = std::rc::Rc::new(f);
-        let moved = f.clone();
-        self.on_move = Some(Box::new(move |strip, ids| {
-            strip.focus_group().focus_group_axis(rune::FocusGroupAxis::Horizontal)
-                .on_focus_group_move(move |s: &mut S, item, tx| {
-                    if let Some(id) = ids.get(item.index) {
-                        moved(s, id);
-                        if let Some(key) = item.key { tx.scroll_into_view(key); }
-                    }
-                })
-        }));
         self.on_pick = Some(Box::new(move |id: String| {
             let f = std::rc::Rc::clone(&f);
             TxHandler::new(move |s: &mut S, _: &mut Tx| f(s, &id))
@@ -126,10 +113,6 @@ impl TabBar {
             .scroll_x_wheel(true)
             .scroll_fade(surface::edge_fade(p));
 
-        if let Some(wire) = self.on_move {
-            strip = wire(strip, self.items.iter().map(|t| t.id.clone()).collect())
-                .focus_group_active(format!("tab-{}", self.active));
-        }
         let mut actions = Vec::new();
         let mut left = STRIP_PAD;
         for item in self.items {
@@ -138,8 +121,10 @@ impl TabBar {
             let quiet = (p.muted(), p.faint());
             let (fg, count_fg) = match (on, style) {
                 (false, _) => quiet,
-                (true, TabStyle::Invert | TabStyle::Slab) => (spec.primary_ink, spec.primary_ink.alpha(0.8)),
-                (true, TabStyle::Gloss) => (spec.select_ink, spec.select_muted),
+                (true, TabStyle::Invert | TabStyle::Slab) => (spec.primary_ink, spec.primary_ink),
+                (true, TabStyle::Boxed) if spec.surface_style == SurfaceStyle::HardOffset => (spec.primary_ink, spec.primary_ink),
+                (true, TabStyle::Boxed) => (spec.select_ink, spec.select_muted),
+                (true, TabStyle::Gloss) => (spec.select_ink, spec.select_ink),
                 (true, _) => (p.text(), p.muted()),
             };
             let px = tab_px(style);
@@ -161,9 +146,11 @@ impl TabBar {
                 .instant_changes()
                 .motion(rune::Spring::NONE);
 
-            // One persistent sibling behind the whole strip, never a matched overlay.
-            let plate = el().key("tab-underlay").absolute(left, STRIP_PAD).size(width, h);
-            let plate = match (on, style) {
+            // Knockout ink and its ground must arrive together, even during a reversal.
+            // Only low-contrast indicators travel under neighbouring labels.
+            let fixed = matches!(style, TabStyle::Invert | TabStyle::Slab | TabStyle::Gloss | TabStyle::Boxed)
+                || (!ornament::glides(p) && style == TabStyle::Folder);
+            let dress = |plate: El| match (on, style) {
                 (true, TabStyle::Pill) => p.corner(plate, radius).fill(surface::tint(p, 0.11, 0.07)),
                 (true, TabStyle::Underline) if spec.sketch => plate.children(crate::sketch::underline(p, "tab-rule", spec.accent)),
                 (true, TabStyle::Underline) => plate.absolute(left, STRIP_PAD + h - 2.).h(2.).fill(spec.accent),
@@ -187,7 +174,7 @@ impl TabBar {
                     let fill = spec.select_fill;
                     p.corner(plate, h / 2.0)
                         .fill(fill)
-                        .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
+                        .gradient(mix_srgb(fill, Color::WHITE, 0.08), mix_srgb(fill, Color::BLACK, 0.06))
                         .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
                         .box_shadow(Shadow { y: 1.0, blur: 2.0, color: spec.shadow_color.alpha(0.25), ..Shadow::default() })
                 }
@@ -205,22 +192,19 @@ impl TabBar {
                 }
                 _ => plate,
             };
-            left += width + gap;
-            if on && !matches!(style, TabStyle::Plain | TabStyle::Bracket) {
-                strip = strip.child(crate::motion::underlay(plate, p));
+            if on && fixed {
+                tab = dress(tab);
+            } else if on && !matches!(style, TabStyle::Plain | TabStyle::Bracket) {
+                let plate = el().key("tab-underlay").absolute(left, STRIP_PAD).size(width, h);
+                strip = strip.child(crate::motion::underlay(dress(plate), p));
             }
+            left += width + gap;
             tab = match (on, style) {
                 (false, TabStyle::Folder) => tab.border_sides([0.0, 0.0, 1.0, 0.0], spec.border_strong),
                 (false, TabStyle::Gloss) => p.corner(tab, h / 2.0).hover_fill(p.k.c.hover),
                 (false, TabStyle::Pill | TabStyle::Invert | TabStyle::Boxed) => p.corner(tab, radius).hover_fill(p.k.c.hover),
                 _ => tab,
             };
-            let fg = if on && style == TabStyle::Boxed && spec.surface_style == SurfaceStyle::HardOffset { spec.primary_ink } else { fg };
-            // A count in a filled tab is the tab's own ink a step back, never the page's grey.
-            let filled = matches!(style, TabStyle::Invert | TabStyle::Slab | TabStyle::Gloss)
-                || style == TabStyle::Boxed && spec.surface_style == SurfaceStyle::HardOffset;
-            let count_fg = if on && filled { fg.alpha(0.82) } else { count_fg };
-
             if let Some(glyph) = item.icon {
                 tab = tab.child(icon(glyph, 13.0).color(fg).a11y_hidden());
             }
@@ -250,6 +234,7 @@ impl TabBar {
         strip.on_focus_group_move_handler(move |state, mv, tx| {
             if let Some(action) = actions.get(mv.index) {
                 action.call(state, tx);
+                if let Some(key) = mv.key { tx.scroll_into_view(key); }
             }
         })
     }

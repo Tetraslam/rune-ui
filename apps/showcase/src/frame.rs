@@ -48,7 +48,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     if s.palette.is_open() {
         CommandPalette::new(&s.palette, commands::items(s), |s: &mut App| &mut s.palette, commands::run)
             .placeholder("Go to a view, change direction, or run a command")
-            .focus_return("direction-switcher")
+            .focus_return(if p.layout.compact_nav || !s.sidebar.open { s.view_focus() } else { "direction-switcher".into() })
+            .restore_focus_on_run(true)
             .mount(p, &mut layer);
     }
     ToastOverlay::new(&s.toasts, |s: &mut App| &mut s.toasts)
@@ -78,7 +79,7 @@ fn switcher(s: &App, p: Paint) -> El {
     let appearance = if p.dark() { "Dark" } else { "Light" };
     p.corner(row().key("direction-switcher").w_full().h(44.0).px(p.m.sidebar_px).gap(10.0).center_y(), p.m.radii.md)
         .role("button")
-        .label("Change direction")
+        .label(format!("{} {} · {appearance}, change direction", s.theme.label(), s.theme.category().short()))
         .focusable(true)
         .focus_ring(2.0, 0.0, p.k.c.border_focus)
         .hover(p.k.c.hover)
@@ -164,6 +165,7 @@ fn nav(s: &App, p: Paint) -> Vec<El> {
             .on_press(move |s: &mut App| s.go(View::Mail(m)))
             .trailing_opt(count(p, n, on))
             .build(p)
+            .label(if n > 0 { format!("{} {n}", m.title()) } else { m.title().to_owned() })
     };
     vec![
         mailbox(Mailbox::Inbox, &icons::INBOX),

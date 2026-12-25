@@ -51,7 +51,16 @@ fn plate<const MODE: u8>(
 ) -> Result<RgbaFrame> {
     let mut cfg = spec();
     cfg.view = probe::<MODE>;
-    let mut other = app_with_spec(cfg).headless_stepper_with_gpu(s.gpu().clone(), config(120))?;
+    // Recreate the initial projection, not the already-dispatched state being sampled.
+    let current = &s.runtime().state;
+    let state = Appearance {
+        theme: Some(current.theme),
+        dark: current.is_dark(),
+    }
+    .state();
+    let mut other = app_with_spec(cfg)
+        .init(move || state)
+        .headless_stepper_with_gpu(s.gpu().clone(), config(120).dark(current.is_dark()))?;
     for t in 0..=tick {
         step(&mut other, c, t, 120)?;
     }

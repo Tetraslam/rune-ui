@@ -248,7 +248,7 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
             .key("stop-run")
             .size(ButtonSize::Small)
             .tone(ButtonTone::Neutral)
-            .on_press(move |s: &mut App| s.dialog = Some(Dialog::StopRun(index)))
+            .on_press(move |s: &mut App| s.open_dialog(Dialog::StopRun(index)))
             .build(p),
         _ => CopyButton::new("copy-run", run.id, &s.copy_run, |s: &mut App| &mut s.copy_run)
             .label("Copy ID")

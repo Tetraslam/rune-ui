@@ -11,24 +11,23 @@ use crate::state::{App, Dialog, PRIMARY};
 
 pub fn mount(s: &App, p: Paint, layer: &mut Vec<El>) {
     let Some(dialog) = s.dialog else { return };
-    let (panel, focus_return) = match dialog {
-        Dialog::StopRun(index) => (stop_run(p, index), "stop-run"),
-        Dialog::SignOut => (sign_out(p), "sign-out-button"),
-        Dialog::Shortcuts => (shortcuts(s, p), "all-shortcuts"),
-        Dialog::Compose => (compose(s, p), "compose"),
+    let panel = match dialog {
+        Dialog::StopRun(index) => stop_run(p, index),
+        Dialog::SignOut => sign_out(p),
+        Dialog::Shortcuts => shortcuts(s, p),
+        Dialog::Compose => compose(s, p),
     };
     ModalSheet::new("dialog", panel)
         // A sheet takes the whole window: nothing beside it stays lit while you write in it.
         .bounds(rune_ui::modal::ScrimBounds::Window)
-        .on_close(|s: &mut App| s.dialog = None)
+        .on_close_tx(App::close_dialog)
         .shell(s.shell)
         .sidebar(&s.sidebar)
-        .focus_return(focus_return)
         .mount(p, layer);
 }
 
 fn cancel(p: Paint, label: &str) -> El {
-    Button::new(label).key("dialog-cancel").on_press(|s: &mut App| s.dialog = None).build(p)
+    Button::new(label).key("dialog-cancel").on_press_tx(App::close_dialog).build(p)
 }
 
 fn stop_run(p: Paint, index: usize) -> El {
@@ -50,8 +49,8 @@ fn stop_run(p: Paint, index: usize) -> El {
                 .key("confirm-stop")
                 .tone(ButtonTone::Danger)
                 .on_press(move |s: &mut App, tx: &mut Tx| {
-                    s.dialog = None;
                     s.stopped.push(index);
+                    s.close_dialog(tx);
                     s.toast(Toast::new(format!("Stopped {}", RUNS[index].id)).description("Checkpoint kept at step 18,000."), tx);
                 })
                 .build(p),
@@ -68,7 +67,7 @@ fn sign_out(p: Paint) -> El {
                 .key("confirm-sign-out")
                 .tone(ButtonTone::Primary)
                 .on_press(|s: &mut App, tx: &mut Tx| {
-                    s.dialog = None;
+                    s.close_dialog(tx);
                     s.toast(Toast::new("Signed out"), tx);
                 })
                 .build(p),
@@ -170,7 +169,7 @@ fn shortcuts(s: &App, p: Paint) -> El {
         body = body.child(column);
     }
     ModalPanel::new("shortcuts-dialog", "Keys", ModalWidth::Wide)
-        .close_button(|s: &mut App| s.dialog = None)
+        .close_button_tx(App::close_dialog)
         .body(body)
         .build(p)
 }
