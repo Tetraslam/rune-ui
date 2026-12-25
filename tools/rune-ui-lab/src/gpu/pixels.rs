@@ -119,16 +119,16 @@ fn plate<S: Demo, const MODE: u8>(
     other.finish()?;
     Ok(frame)
 }
+pub(super) fn linear(x: u8) -> f64 {
+    let x = x as f64 / 255.;
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
+    }
+}
 fn luma(p: &[u8]) -> f64 {
-    let channel = |x: u8| {
-        let x = x as f64 / 255.;
-        if x <= 0.04045 {
-            x / 12.92
-        } else {
-            ((x + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * channel(p[0]) + 0.7152 * channel(p[1]) + 0.0722 * channel(p[2])
+    0.2126 * linear(p[0]) + 0.7152 * linear(p[1]) + 0.0722 * linear(p[2])
 }
 fn contrast(a: &[u8], b: &[u8]) -> f64 {
     let (x, y) = (luma(a), luma(b));
@@ -223,18 +223,14 @@ pub(super) fn inspect<S: Demo>(
 ) -> Result {
     let zoom = o.zoom;
     let mut failed = false;
-    let vector = plate::<S, 3>(o.a, s, c, tick, regions)?;
-    let vector_black = plate::<S, 4>(o.a, s, c, tick, regions)?;
-    let vector_white = plate::<S, 5>(o.a, s, c, tick, regions)?;
-    let bg = plate::<S, 0>(o.a, s, c, tick, regions)?;
-    let black = plate::<S, 1>(o.a, s, c, tick, regions)?;
-    let white = plate::<S, 2>(o.a, s, c, tick, regions)?;
-    if [&vector, &vector_black, &vector_white, &bg, &black, &white]
-        .iter()
-        .any(|p| p.size() != frame.size())
-    {
-        return Err("plate dimensions changed".into());
-    }
+    let Plates {
+        vector,
+        vector_black,
+        vector_white,
+        bg,
+        black,
+        white,
+    } = Plates::render(o.a, s, c, tick, frame, regions)?;
     // Otherwise the scan would classify the glyphs of an icon as seams.
     let structural = |j: usize| vector_black.bytes[j..j + 4] == vector_white.bytes[j..j + 4];
     let stride = frame.width as usize * 4;
@@ -378,6 +374,568 @@ fn split(l: &[u8], a: &[u8], b: &[u8], r: &[u8]) -> bool {
             a[i].abs_diff(l[i]) > 24 && b[i].abs_diff(r[i]) > 24 && a[i].abs_diff(b[i]) > 24
         })
 }
+use rune_ui::{DirectionTheme, Selection, Texture};
+type Bounds = [usize; 4];
+struct Plates {
+    vector: RgbaFrame,
+    vector_black: RgbaFrame,
+    vector_white: RgbaFrame,
+    bg: RgbaFrame,
+    black: RgbaFrame,
+    white: RgbaFrame,
+}
+impl Plates {
+    fn render<S: Demo>(
+        a: Appearance,
+        s: &Stepper<S>,
+        c: Case,
+        tick: usize,
+        frame: &RgbaFrame,
+        regions: &[(&str, Rect)],
+    ) -> Result<Self> {
+        let vector = plate::<S, 3>(a, s, c, tick, regions)?;
+        let vector_black = plate::<S, 4>(a, s, c, tick, regions)?;
+        let vector_white = plate::<S, 5>(a, s, c, tick, regions)?;
+        let bg = plate::<S, 0>(a, s, c, tick, regions)?;
+        let black = plate::<S, 1>(a, s, c, tick, regions)?;
+        let white = plate::<S, 2>(a, s, c, tick, regions)?;
+        if [&vector, &vector_black, &vector_white, &bg, &black, &white]
+            .iter()
+            .any(|p| p.size() != frame.size())
+        {
+            return Err("plate dimensions changed".into());
+        }
+        Ok(Self {
+            vector,
+            vector_black,
+            vector_white,
+            bg,
+            black,
+            white,
+        })
+    }
+    fn index(&self, x: usize, y: usize) -> usize {
+        4 * (y * self.bg.width as usize + x)
+    }
+    fn structural(&self, i: usize) -> bool {
+        self.vector_black.bytes[i..i + 4] == self.vector_white.bytes[i..i + 4]
+            && self.bg.bytes[i + 3] == 255
+    }
+    fn median(&self, bounds: Bounds) -> Option<[u8; 3]> {
+        let mut hist = [[0usize; 256]; 3];
+        let mut n = 0;
+        for (x, y) in coords(bounds) {
+            let i = self.index(x, y);
+            if self.structural(i) {
+                n += 1;
+                for (c, bins) in hist.iter_mut().enumerate() {
+                    bins[self.bg.bytes[i + c] as usize] += 1;
+                }
+            }
+        }
+        (n > 0).then(|| {
+            hist.map(|bins| {
+                let mut count = 0;
+                for (v, k) in bins.into_iter().enumerate() {
+                    count += k;
+                    if count > n / 2 {
+                        return v as u8;
+                    }
+                }
+                0
+            })
+        })
+    }
+    fn glyphs(&self, frame: &RgbaFrame, bounds: Bounds) -> Option<f64> {
+        let mut scores = vec![];
+        for (x, y) in coords(bounds) {
+            let i = self.index(x, y);
+            if core(&self.white, &self.black, i) {
+                scores.push(contrast(&frame.bytes[i..], &self.bg.bytes[i..]));
+            }
+        }
+        percentiles(&mut scores).map(|p| p[0])
+    }
+    fn selection(&self, frame: &RgbaFrame, row: Row, kind: Selection, scale: f32) -> Vec<String> {
+        let Row {
+            bounds: [l, t, r, b],
+            parent: [pl, pt, pr, pb],
+            has_vector,
+        } = row;
+        let mut errors = vec![];
+        let mut count = 0;
+        let mut bad = 0;
+        let mut worst = 21_f64;
+        let floor = if kind == Selection::Invert { 4.5 } else { 3.5 };
+        for (x, y) in coords(row.bounds) {
+            let i = self.index(x, y);
+            if core(&self.vector_white, &self.vector_black, i) {
+                count += 1;
+                let ratio = contrast(&frame.bytes[i..], &self.vector.bytes[i..]);
+                worst = worst.min(ratio);
+                bad += usize::from(ratio < floor);
+            }
+        }
+        if count == 0 && has_vector {
+            errors.push("[SELECTED_ICON_WCAG] vector present without an opaque core".into());
+        } else if bad > 0 {
+            errors.push(format!(
+                "[SELECTED_ICON_WCAG] {bad}/{count} below {floor}:1, worst={worst:.2}"
+            ));
+        }
+        let px = |v: f32| (v * scale).round().max(1.) as usize;
+        let dy = px(4.).min((b - t - 1) / 2);
+        let dx = px(6.).min((r - l - 1) / 2);
+        let interior = self.median([l + dx, t + dy, r - dx, b - dy]);
+        // Never cross the viewport. Prefer a full 5-pixel sample, then a narrower
+        // strip when the selected row abuts the viewport boundary.
+        let x0 = (l + dx).max(pl);
+        let x1 = (r - dx).min(pr);
+        let above = t.saturating_sub(px(4.));
+        let below = b + px(4.);
+        let ground = [
+            (pt.max(above.saturating_sub(5)), above),
+            (below, pb.min(below + 5)),
+            (pt.max(t.saturating_sub(5)), t),
+            (b, pb.min(b + 5)),
+        ]
+        .into_iter()
+        .find_map(|(lo, hi)| self.median([x0, lo, x1, hi]));
+        let (Some(fill), Some(base)) = (interior, ground) else {
+            errors.push(
+                "[SELECTION_INVISIBLE] unproven: no structural interior or enclosing ground".into(),
+            );
+            return errors;
+        };
+        let ratio = contrast(&fill, &base);
+        let hit = |x, y, ref_color: &[u8], floor| {
+            let i = self.index(x, y);
+            self.structural(i) && contrast(&self.bg.bytes[i..], ref_color) >= floor
+        };
+        let invisible = match kind {
+            Selection::Rules => {
+                if ratio > 1.15 {
+                    errors.push(format!("[SELECTION_BRICK_VIOLATION] {ratio:.2}:1 > 1.15"));
+                }
+                let band = px(2.).min(b - t);
+                ![t, b - band].into_iter().any(|y| {
+                    (y..y + band).any(|y| {
+                        (l + dx..r - dx).filter(|&x| hit(x, y, &base, 2.)).count() * 2
+                            >= r - l - 2 * dx
+                    })
+                })
+            }
+            Selection::Bar => {
+                let width = px(4.).min(r - l);
+                ratio < 1.20
+                    && coords([l, t, l + width, b])
+                        .filter(|&(x, y)| hit(x, y, &base, 2.8))
+                        .count()
+                        * 5
+                        < 3 * width * (b - t)
+            }
+            _ => {
+                ratio < 1.25
+                    && (0..3)
+                        .map(|i| f64::from(fill[i].abs_diff(base[i])).powi(2))
+                        .sum::<f64>()
+                        < 14. * 14.
+            }
+        };
+        if invisible {
+            errors.push(format!(
+                "[SELECTION_INVISIBLE] {kind:?} {ratio:.2}:1 {fill:?} vs {base:?}"
+            ));
+        }
+        if ratio >= 1.25
+            && let Some(x) = (l + px(4.)..r.saturating_sub(px(4.))).find(|&x| {
+                (t + dy..b - dy).filter(|&y| hit(x, y, &fill, 1.30)).count() * 10
+                    >= 7 * (b - t - 2 * dy)
+            })
+        {
+            errors.push(format!("[SELECTION_GUIDE_GASH] x={x}"));
+        }
+        errors
+    }
+}
+struct Row {
+    bounds: Bounds,
+    parent: Bounds,
+    has_vector: bool,
+}
+fn coords([l, t, r, b]: Bounds) -> impl Iterator<Item = (usize, usize)> {
+    (t..b).flat_map(move |y| (l..r).map(move |x| (x, y)))
+}
+fn core(white: &RgbaFrame, black: &RgbaFrame, i: usize) -> bool {
+    (i..i + 3).all(|j| white.bytes[j].saturating_sub(black.bytes[j]) >= 220)
+}
+fn fade(top: Option<f64>, bottom: Option<f64>) -> Result {
+    if let Some(top) = top
+        && bottom.is_none_or(|v| v < 0.80 * top)
+    {
+        return Err(format!(
+            "[SPURIOUS_SCROLL_FADE] bottom={bottom:?} vs top={top:.2}:1"
+        ));
+    }
+    Ok(())
+}
+
+/// One resting frame and six shared probes per distinct scene. The app host
+/// must set RUNE_THEME before mount, just as for the gallery cells.
+#[allow(dead_code)] // Called by the audit-gpu command at integration.
+pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: DirectionTheme) -> Result {
+    let app = S::spec().title;
+    let mode = if a.dark { "dark" } else { "light" };
+    let mut seen = std::collections::HashSet::new();
+    let scenes: Vec<_> = cases
+        .iter()
+        .copied()
+        .filter(|c| seen.insert(c.scene()))
+        .collect();
+    let mut errors = vec![];
+    sequence::<S>(a, &scenes, 120, false, |s, c| {
+        for t in 0..=4 {
+            step(s, c, t, 120)?;
+        }
+        let report = |selector: &str, error: &str| {
+            let (id, detail) = error.split_once(' ').unwrap_or((error, ""));
+            format!(
+                "{id} {app} {} {mode} {} {selector}: {detail}",
+                theme.id(),
+                c.scene()
+            )
+        };
+        let frame = s.read_rgba_buffer()?;
+        let rt = s.runtime();
+        let elements = rt.elements();
+        let tree = &rt.core().tree;
+        let spec = theme.spec(a.dark);
+        let visible = |i: usize| {
+            let e = &elements[i];
+            !e.exiting && e.opacity > 0.01 && e.visible[2] > 0. && e.visible[3] > 0.
+        };
+        let ancestors =
+            |i: usize| std::iter::successors(elements[i].parent, |&p| elements[p].parent);
+        // ElementInfo.selected is selected *text*. The independent boolean
+        // selection lives on AccessKit's proxy, e.g. list options and tabs.
+        let accessible: std::collections::HashSet<_> = tree
+            .walk_present_nodes()
+            .filter(|(_, n)| {
+                n.a11y
+                    .more
+                    .as_deref()
+                    .is_some_and(|m| m.proxy.selected == Some(true))
+            })
+            .map(|(_, n)| n.path.as_str())
+            .collect();
+        let selected: Vec<_> = elements
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                visible(*i)
+                    && e.visible[3] >= 14.
+                    && (e.item_selected || accessible.contains(e.path.as_str()))
+                    && matches!(
+                        e.role,
+                        "treeitem" | "listitem" | "option" | "tab" | "gridcell"
+                    )
+            })
+            .collect();
+        let regions: Vec<_> = selected
+            .iter()
+            .map(|(_, e)| (e.path.as_str(), e.rect))
+            .collect();
+        let plates = Plates::render(a, s, c, 4, &frame, &regions)?;
+        println!("{} selected={}", c.scene(), selected.len());
+        let vectors: std::collections::HashSet<_> = tree
+            .walk_present_nodes()
+            .filter(|(_, n)| n.vis.has_shape() || n.vis.cold.icon.is_some())
+            .map(|(_, n)| n.path.as_str())
+            .collect();
+        let bounds = |i: usize| crop(elements[i].visible, &frame, 0., a.scale);
+        for (i, e) in selected {
+            let row = bounds(i)?;
+            let parent = ancestors(i)
+                .find_map(|j| {
+                    let area = bounds(j).ok()?;
+                    // Skip identity wrappers but never leave an enclosing clip.
+                    (elements[j].clips || area[1] < row[1] || area[3] > row[3]).then_some(area)
+                })
+                .unwrap_or(row);
+            let has_vector = elements.iter().enumerate().any(|(k, v)| {
+                !v.exiting
+                    && vectors.contains(v.path.as_str())
+                    && (k == i || ancestors(k).any(|j| j == i))
+            });
+            for error in plates.selection(
+                &frame,
+                Row {
+                    bounds: row,
+                    parent,
+                    has_vector,
+                },
+                spec.idiom.selection,
+                a.scale,
+            ) {
+                errors.push(report(&e.path, &error));
+            }
+        }
+        for (i, vp) in elements
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| visible(*i) && e.scroll_axes[1])
+        {
+            let slot = tree
+                .find_present_slot(|n| n.path.as_str() == vp.path)
+                .ok_or("missing scrollport")?;
+            if spec.surface_style == rune_ui::SurfaceStyle::PrintOutline
+                && tree.node(slot).scroll_edges.fade != 0.
+            {
+                errors.push(report(
+                    &vp.path,
+                    "[SPURIOUS_SCROLL_FADE] PrintOutline requires zero fade",
+                ));
+            }
+            if rt.core().scroll_overflow(slot) > 1. {
+                continue;
+            }
+            let mut rows: Vec<_> = elements
+                .iter()
+                .enumerate()
+                .filter(|(j, e)| {
+                    visible(*j)
+                        && matches!(
+                            e.role,
+                            "treeitem" | "listitem" | "option" | "row" | "gridcell"
+                        )
+                        && ancestors(*j).find(|&k| elements[k].scroll_axes[1]) == Some(i)
+                })
+                .map(|(j, _)| j)
+                .collect();
+            rows.sort_by(|&j, &k| elements[j].visible[1].total_cmp(&elements[k].visible[1]));
+            if let [top, .., bottom] = rows.as_slice()
+                && let Err(e) = fade(
+                    plates.glyphs(&frame, bounds(*top)?),
+                    plates.glyphs(&frame, bounds(*bottom)?),
+                )
+            {
+                errors.push(report(&vp.path, &e));
+            }
+        }
+        let controls = elements
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                visible(*i)
+                    && (e.focusable
+                        || e.rect[2] <= 2.
+                        || e.rect[3] <= 2.
+                        || matches!(
+                            e.role,
+                            "button" | "textbox" | "slider" | "switch" | "tab" | "checkbox"
+                        ))
+            })
+            .map(|(_, e)| e.visible);
+        if let Err(e) = ground_audit(&plates, a, theme, controls) {
+            errors.extend(e.lines().map(|line| report("ground", line)));
+        }
+        Ok(())
+    })?;
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
+// Sample logical points (not device pixels). Never count chrome transitions
+// toward the atmospheric variance: compare samples on the same ground only.
+fn ground_audit(
+    p: &Plates,
+    a: Appearance,
+    theme: DirectionTheme,
+    controls: impl Iterator<Item = Rect>,
+) -> Result {
+    use DirectionTheme::*;
+    let spec = theme.spec(a.dark);
+    let atmospheric = spec.atmosphere != rune_ui::theme::Atmosphere::None
+        || spec.material.backdrop.is_some()
+        || matches!(
+            theme,
+            LiveDither
+                | Lens
+                | Painterly
+                | FrutigerAero
+                | RisographZine
+                | Blueprint
+                | IlluminatedManuscript
+        );
+    let organic = matches!(
+        theme,
+        UkiyoeWoodblock | Painterly | IlluminatedManuscript | WarmPaper | RisographZine
+    ) && !matches!(
+        spec.material.ground.texture,
+        Texture::Dots | Texture::Grid | Texture::Scanline | Texture::Pinstripe
+    );
+    if !atmospheric && !organic {
+        return Ok(());
+    }
+    let (w, h) = (a.size.0 as usize, a.size.1 as usize);
+    let mut mask = vec![false; w * h];
+    for [x, y, width, height] in controls {
+        // Do not discard the ground of a focusable pane or scrollport.
+        if width * height > a.size.0 * a.size.1 * 0.15 {
+            continue;
+        }
+        for (x, y) in coords([
+            x as usize,
+            y as usize,
+            ((x + width).ceil() as usize).min(w),
+            ((y + height).ceil() as usize).min(h),
+        ]) {
+            mask[y * w + x] = true;
+        }
+    }
+    let sample = |x: usize, y: usize| {
+        if mask[y * w + x] {
+            return None;
+        }
+        let i = p.index(
+            (((x as f32 + 0.5) * a.scale) as usize).min(p.bg.width as usize - 1),
+            (((y as f32 + 0.5) * a.scale) as usize).min(p.bg.height as usize - 1),
+        );
+        p.structural(i)
+            .then(|| [p.bg.bytes[i], p.bg.bytes[i + 1], p.bg.bytes[i + 2]])
+    };
+    let mut failures = vec![];
+    if atmospheric {
+        let margin: Vec<_> = coords([0, 0, w, h])
+            .filter(|&(x, y)| (3..=10).contains(&x.min(w - 1 - x).min(y.min(h - 1 - y))))
+            .filter_map(|(x, y)| sample(x, y))
+            .collect();
+        if let Err(e) = atmosphere(&margin) {
+            failures.push(e);
+        }
+    }
+    if organic {
+        let (pw, ph) = (w.min(512), h.min(256));
+        let mut patch = vec![f64::NAN; pw * ph];
+        let mut best = 0;
+        for (l, t) in [(0, 0), ((w - pw) / 2, (h - ph) / 2), (w - pw, h - ph)] {
+            let pixels: Vec<_> = coords([l, t, l + pw, t + ph])
+                .map(|(x, y)| sample(x, y))
+                .collect();
+            let Some(base) = dominant(&pixels.iter().flatten().copied().collect::<Vec<_>>()) else {
+                continue;
+            };
+            let mut n = 0;
+            let values: Vec<_> = pixels
+                .into_iter()
+                .map(|pixel| match pixel {
+                    Some(rgb) if near(rgb, base) => {
+                        n += 1;
+                        luma(&rgb)
+                    }
+                    _ => f64::NAN,
+                })
+                .collect();
+            if n > best {
+                best = n;
+                patch = values;
+            }
+        }
+        if let Err(e) = tiling(&patch, pw, ph) {
+            failures.push(e);
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
+}
+fn dominant(samples: &[[u8; 3]]) -> Option<[u8; 3]> {
+    let mut bins = [0usize; 4096];
+    for &[r, g, b] in samples {
+        bins[(r as usize >> 4) * 256 + (g as usize >> 4) * 16 + (b as usize >> 4)] += 1;
+    }
+    let (i, &n) = bins.iter().enumerate().max_by_key(|&(_, n)| n)?;
+    (n > 0).then(|| [8, 4, 0].map(|shift| (((i >> shift) & 15) * 16 + 8) as u8))
+}
+fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+    (0..3).all(|i| a[i].abs_diff(b[i]) <= 18)
+}
+fn atmosphere(samples: &[[u8; 3]]) -> Result {
+    let base = dominant(samples).ok_or("[ATMOSPHERE_BLACKOUT] no visible ground")?;
+    let mut sum = [0.; 3];
+    let mut sq = [0.; 3];
+    let mut n = 0.;
+    for &rgb in samples.iter().filter(|&&rgb| near(rgb, base)) {
+        n += 1.;
+        for c in 0..3 {
+            let v = f64::from(rgb[c]);
+            sum[c] += v;
+            sq[c] += v * v;
+        }
+    }
+    let sigma = (0..3)
+        .map(|c| (sq[c] / n - (sum[c] / n).powi(2)).sqrt())
+        .fold(0., f64::max);
+    if sigma < 1.2 {
+        return Err(format!(
+            "[ATMOSPHERE_BLACKOUT] ground σ={sigma:.2} < 1.2 n={n}"
+        ));
+    }
+    Ok(())
+}
+
+// Remove slow gradients and panel offsets with a symmetric high-pass filter.
+// Masked pairs never contribute, including to either normalization term.
+fn tiling(patch: &[f64], w: usize, h: usize) -> Result {
+    for (axis, len, lines, stride, step) in [("x", w, h, 1, w), ("y", h, w, w, 1)] {
+        let mut detail = vec![f64::NAN; len * lines];
+        for line in 0..lines {
+            for x in 2..len.saturating_sub(2) {
+                let i = line * step + x * stride;
+                detail[line * len + x] =
+                    2. * patch[i] - patch[i - 2 * stride] - patch[i + 2 * stride];
+            }
+        }
+        let correlation = |lag: usize| {
+            let (mut product, mut aa, mut bb, mut n) = (0., 0., 0., 0usize);
+            for line in detail.chunks_exact(len) {
+                for (&a, &b) in line.iter().zip(line.iter().skip(lag)) {
+                    if a.is_finite() && b.is_finite() {
+                        product += a * b;
+                        aa += a * a;
+                        bb += b * b;
+                        n += 1;
+                    }
+                }
+            }
+            if n < 256 || aa * bb <= 0. {
+                0.
+            } else {
+                product / (aa * bb).sqrt()
+            }
+        };
+        let r: Vec<_> = (63..=241).map(correlation).collect();
+        if let Some((i, peak)) = r
+            .windows(3)
+            .enumerate()
+            .filter(|(_, v)| v[1] > 0.45 && v[1] > v[0] && v[1] >= v[2])
+            .max_by(|a, b| a.1[1].total_cmp(&b.1[1]))
+        {
+            return Err(format!(
+                "[TEXTURE_TILING_PEAK] {axis} R({}pt)={:.3}",
+                64 + i,
+                peak[1]
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,5 +969,169 @@ mod tests {
         assert!((contrast(&[0; 3], &[255; 3]) - 21.).abs() < 1e-6);
         assert!(contrast(&[118; 3], &[255; 3]) > 4.5);
         assert!(contrast(&[119; 3], &[255; 3]) < 4.5)
+    }
+    fn fixture(fill: u8) -> Plates {
+        let mut bg = RgbaFrame::new(60, 60, vec![255; 60 * 60 * 4]);
+        for (x, y) in coords([5, 15, 55, 45]) {
+            let i = (60 * y + x) * 4;
+            bg.bytes[i..i + 3].fill(fill);
+        }
+        Plates {
+            vector: bg.clone(),
+            vector_black: bg.clone(),
+            vector_white: bg.clone(),
+            black: bg.clone(),
+            white: bg.clone(),
+            bg,
+        }
+    }
+    fn check(p: &Plates, kind: Selection, has_vector: bool) -> String {
+        p.selection(
+            &p.bg,
+            Row {
+                bounds: [5, 15, 55, 45],
+                parent: [0, 0, 60, 60],
+                has_vector,
+            },
+            kind,
+            1.,
+        )
+        .join(" ")
+    }
+    #[test]
+    fn selection_uses_parent_ground_and_edge_idiom() {
+        let mut p = fixture(255);
+        assert!(check(&p, Selection::Wash, false).contains("[SELECTION_INVISIBLE]"));
+        assert!(check(&p, Selection::Rules, false).contains("[SELECTION_INVISIBLE]"));
+        for x in 5..55 {
+            let i = p.index(x, 15);
+            p.bg.bytes[i..i + 3].fill(0);
+        }
+        assert!(check(&p, Selection::Rules, false).is_empty());
+        assert!(check(&p, Selection::Bar, false).contains("[SELECTION_INVISIBLE]"));
+        for (x, y) in coords([5, 15, 8, 45]) {
+            let i = p.index(x, y);
+            p.bg.bytes[i..i + 3].fill(0);
+        }
+        assert!(check(&p, Selection::Bar, false).is_empty());
+        assert!(
+            check(&fixture(50), Selection::Rules, false).contains("[SELECTION_BRICK_VIOLATION]")
+        );
+    }
+    #[test]
+    fn gash_excludes_vectors_and_invert_is_stricter() {
+        let mut p = fixture(0);
+        assert!(check(&p, Selection::Invert, false).is_empty());
+        assert!(check(&p, Selection::Invert, true).contains("[SELECTED_ICON_WCAG]"));
+        for y in 15..45 {
+            let i = p.index(20, y);
+            p.bg.bytes[i..i + 3].fill(110);
+        }
+        assert!(check(&p, Selection::Invert, false).contains("[SELECTION_GUIDE_GASH]"));
+        for y in 15..45 {
+            let i = p.index(20, y);
+            p.vector_white.bytes[i..i + 3].fill(220);
+        }
+        assert!(check(&p, Selection::Wash, true).is_empty());
+        assert!(check(&p, Selection::Invert, true).contains("[SELECTED_ICON_WCAG]"));
+    }
+    #[test]
+    fn glyph_cores_and_missing_ink() {
+        let mut p = fixture(0);
+        let mut frame = p.bg.clone();
+        let i = p.index(20, 20);
+        p.white.bytes[i..i + 3].fill(255);
+        frame.bytes[i..i + 3].fill(255);
+        let top = p.glyphs(&frame, [5, 15, 55, 24]);
+        assert_eq!(top, Some(21.));
+        assert!(
+            fade(top, None)
+                .unwrap_err()
+                .contains("[SPURIOUS_SCROLL_FADE]")
+        );
+        assert!(fade(Some(10.), Some(8.)).is_ok());
+        assert!(fade(Some(10.), Some(7.9)).is_err());
+    }
+    #[test]
+    fn blackout_ignores_solid_chrome() {
+        let mut flat = vec![[32; 3]; 100];
+        flat.extend([[255; 3]; 20]);
+        assert!(
+            atmosphere(&flat)
+                .unwrap_err()
+                .contains("[ATMOSPHERE_BLACKOUT]")
+        );
+        flat.extend([[36; 3]; 100]);
+        assert!(atmosphere(&flat).is_ok());
+    }
+    #[test]
+    fn catches_either_axis_without_flagging_a_gradient() {
+        let (w, h) = (280, 256);
+        for axis in [0, 1] {
+            let patch: Vec<_> = coords([0, 0, w, h])
+                .map(|(x, y)| {
+                    let i = [x, y][axis] % 160;
+                    ((i * i * 31 + i * 11) % 113) as f64
+                })
+                .collect();
+            let error = tiling(&patch, w, h).unwrap_err();
+            assert!(
+                error.contains("[TEXTURE_TILING_PEAK]") && error.contains("160pt"),
+                "{error}"
+            );
+        }
+        let ramp: Vec<_> = (0..w * h).map(|i| i as f64).collect();
+        assert!(tiling(&ramp, w, h).is_ok());
+    }
+    struct Fixture;
+    impl Demo for Fixture {
+        const CASES: &'static [Case] = &CASES;
+        fn spec() -> rune::AppSpec<Self> {
+            rune::AppSpec {
+                scenes: &[("view", |_| {})],
+                ..rune::AppSpec::new(
+                    "audit",
+                    (180., 100.),
+                    || Fixture,
+                    |_, _| {
+                        rune::el()
+                            .size(180., 100.)
+                            .fill(Color::WHITE)
+                            .child(
+                                rune::el()
+                                    .absolute(10., 10.)
+                                    .size(160., 28.)
+                                    .key("aria")
+                                    .role("option")
+                                    .a11y_selected(true),
+                            )
+                            .child(
+                                rune::el()
+                                    .absolute(10., 55.)
+                                    .size(160., 28.)
+                                    .key("focus")
+                                    .role("treeitem")
+                                    .focus_selected(true),
+                            )
+                    },
+                )
+            }
+        }
+    }
+    #[test]
+    #[ignore = "requires headless GPU"]
+    fn gpu_auto_discovers_proxy_and_focus_selection() {
+        let error = audit_selections::<Fixture>(
+            &CASES[..2],
+            Appearance {
+                size: (180., 100.),
+                scale: 1.25,
+                dark: false,
+            },
+            DirectionTheme::BraunFunctionalism,
+        )
+        .unwrap_err();
+        assert_eq!(error.matches("[SELECTION_INVISIBLE]").count(), 2, "{error}");
+        assert!(error.contains("aria") && error.contains("focus"), "{error}");
     }
 }
