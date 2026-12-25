@@ -127,6 +127,6 @@ fn collapsed_cards_behind_the_front_show_only_their_shell() {
 #[test]
 fn the_stack_fans_out_on_the_cards_own_spring() {
     let p = paint(true);
-    assert_eq!(stack_spring(p, false), presence(p).springs.enter);
+    assert_eq!(stack_spring(p, false), presence(p, 20.0).springs.enter);
     assert_eq!(stack_spring(p.with_reduced_motion(true), true), Spring::NONE);
 }

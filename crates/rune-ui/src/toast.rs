@@ -493,7 +493,7 @@ fn stack_spring(p: Paint, pulsing: bool) -> Spring {
     } else if pulsing {
         PULSE_SPRING
     } else {
-        p.spec.motion.overlay_springs().enter
+        motion::SETTLE.enter
     }
 }
 
