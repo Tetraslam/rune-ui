@@ -366,7 +366,20 @@ impl Segmented {
             groove = groove.gap(6.0);
         }
         if let Some(sel) = self.selected {
-            let selection = pill(p, inner_h, inner_r).key(format!("{}-pill", self.key)).grid_place(sel, 1, 0, 1);
+            // The moving box tracks the full hit target. Keep a concentric
+            // groove around its painted face even at compact densities.
+            let selection = if look == SegLook::Tray && inset_y < INSET {
+                el().h(inner_h).py(INSET - inset_y).a11y_hidden()
+                    .child(pill(p, height - 2. * INSET, inner_r).w_full())
+            } else {
+                pill(p, inner_h, inner_r)
+            };
+            let selection = if p.reduced_motion || p.spec.motion == crate::theme::MotionProfile::Instant {
+                selection.motion(Spring::NONE)
+            } else {
+                selection.motion(motion::LEAD).lead(motion::LEAD, motion::TRAIL)
+            };
+            let selection = selection.key(format!("{}-pill", self.key)).grid_place(sel, 1, 0, 1);
             // A disabled control keeps its value visible, one step back from the light.
             groove = groove.child(p.k.disabled_dim_alpha(selection, self.disabled, DISABLED_DIM));
         }
@@ -547,7 +560,7 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
     let (contact, lift) = if dark { (0.34, 0.18) } else { (0.08, 0.06) };
     let base = el().h(h).a11y_hidden();
     let look = SegLook::of(p);
-    let pill = match (s.idiom.selection, s.surface_style) {
+    match (s.idiom.selection, s.surface_style) {
         _ if look == SegLook::Written => base,
         _ if look == SegLook::Blocks => {
             let d = 1.5 * s.lift.max(1.0);
@@ -608,11 +621,6 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
             .border_gradient(bw, top, bottom)
             .box_shadow(Shadow { y: 2.0, blur: 5.0, color: s.shadow_color.alpha(lift), ..Shadow::default() })
             .box_shadow(Shadow { y: 1.0, blur: 1.5, color: s.shadow_color.alpha(contact), ..Shadow::default() }),
-    };
-    if p.reduced_motion || s.motion == crate::theme::MotionProfile::Instant {
-        pill.motion(Spring::NONE)
-    } else {
-        pill.motion(motion::LEAD).lead(motion::LEAD, motion::TRAIL)
     }
 }
 

@@ -592,7 +592,7 @@ impl Button {
 
         if !self.caps.is_empty() {
             let caps = if tone == ButtonTone::Primary || (m.fill.a == 1. && m.ink != p.text()) {
-                face_caps(p, &self.caps, m.ink)
+                face_caps(p, &self.caps, m)
             } else {
                 crate::surface::mini_caps(p, "shortcut", &self.caps, 18.)
             };
@@ -634,7 +634,18 @@ impl Button {
     }
 }
 
-fn face_caps(p: Paint, keys: &[String], ink: Color) -> El {
+fn cap_wash(m: ButtonMaterial) -> Color {
+    // On a midtone primary the label can have little contrast to spare.
+    let wash = m.ink.alpha(0.10);
+    if crate::color::wcag(m.ink, rune_kit::over(wash, m.fill)) >= 4.5 {
+        wash
+    } else {
+        Color::TRANSPARENT
+    }
+}
+
+fn face_caps(p: Paint, keys: &[String], m: ButtonMaterial) -> El {
+    let ink = m.ink;
     let font = rune::TextStyle {
         family: p.spec.type_voice.mono_family, size: 10.5, line_height: 12.,
         weight: 500., italic: false, tracking: 0., ..p.k.ty.small_medium
@@ -643,10 +654,11 @@ fn face_caps(p: Paint, keys: &[String], ink: Color) -> El {
     if crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
         return chord.child(text(crate::surface::written_chord(p, keys)).font(font).color(ink).nowrap());
     }
+    let wash = cap_wash(m);
     chord.children(keys.iter().enumerate().map(|(i, key)| {
         let legend = if key.chars().count() == 1 { key.to_uppercase() } else { key.clone() };
         let cap = row().key(format!("cap-{i}")).min_w(18.).h(18.).px(4.).center()
-            .border(p.hair, ink.alpha(0.32)).fill(ink.alpha(0.10));
+            .border(p.hair, ink.alpha(0.32)).fill(wash);
         let cap = if p.spec.surface_style == SurfaceStyle::AquaGloss {
             cap.radius(4.).gradient(ink.alpha(0.16), ink.alpha(0.04))
         } else { p.corner(cap, p.m.radii.sm.min(4.)) };
@@ -666,7 +678,20 @@ fn braun_primary_shortcut_reads_on_its_own_face() {
     let ink = caps.children[0].children[0].text.as_ref().unwrap().color;
     let m = ButtonTone::Primary.material(p);
     assert_eq!(ink, m.ink);
-    assert!(crate::color::wcag(ink, rune_kit::over(ink.alpha(0.10), m.fill)) >= 7.);
+    assert_eq!(cap_wash(m), ink.alpha(0.10));
+    assert!(crate::color::wcag(ink, rune_kit::over(cap_wash(m), m.fill)) >= 7.);
+}
+
+#[test]
+fn cap_wash_preserves_readable_primary_contrast() {
+    for theme in crate::DirectionTheme::ALL {
+        for dark in [true, false] {
+            let p = Paint::themed(theme, dark, crate::Density::Standard, 1.);
+            let m = ButtonTone::Primary.material(p);
+            let floor = crate::color::wcag(m.ink, m.fill).min(4.5);
+            assert!(crate::color::wcag(m.ink, rune_kit::over(cap_wash(m), m.fill)) >= floor, "{theme:?}");
+        }
+    }
 }
 
 #[test]
