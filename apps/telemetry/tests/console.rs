@@ -47,24 +47,27 @@ fn hold_requires_continuous_pressure_then_a_visible_lock() {
         rt.frame(0.);
         rt.frame(0.2);
         assert!(rt.presented("approve").is_some());
-        rt.pointer_down(x, y);
-        rt.frame(0.);
-        rt.frame(0.25);
-        rt.key(KeyEvent {
-            key: Key::Escape,
-            mods: Default::default(),
-        });
-        rt.pointer_up(x, y);
-        rt.frame(0.);
-        rt.frame(0.8);
-        rt.settle_all();
-        rt.frame(0.);
-        assert!(rt.presented("lag-action").is_some());
-        if rt.presented("approve").is_none() {
-            rt.click("lag-action");
+        // Escape cancels both the fill and the 40 ms lock before confirmation.
+        for held in [0.25, 0.56] {
+            rt.pointer_down(x, y);
             rt.frame(0.);
+            rt.frame(held);
+            rt.key(KeyEvent {
+                key: Key::Escape,
+                mods: Default::default(),
+            });
+            rt.pointer_up(x, y);
+            rt.frame(0.);
+            rt.frame(0.8);
             rt.settle_all();
             rt.frame(0.);
+            assert!(rt.presented("lag-action").is_some());
+            if rt.presented("approve").is_none() {
+                rt.click("lag-action");
+                rt.frame(0.);
+                rt.settle_all();
+                rt.frame(0.);
+            }
         }
         rt.pointer_down(x, y);
         rt.frame(0.);
@@ -134,6 +137,8 @@ fn pinned_tail_releases_and_rejoins() {
 fn tracks_stay_aligned_through_collapse() {
     let mut rt = mount("waterfall");
     let ruler = rt.presented("ruler").unwrap().0;
+    let path = rt.presented("critical-path").unwrap().0;
+    assert!((path[0] - ruler[0]).abs() < 1. && (path[2] - ruler[2]).abs() < 1.);
     for i in 0..22 {
         let rect = rt.presented(&format!("track-{i}")).unwrap().0;
         assert!((rect[0] - ruler[0]).abs() < 1., "{rect:?} {ruler:?}");

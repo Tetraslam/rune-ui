@@ -269,10 +269,11 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
 pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
     let alarm = s.incident == Incident::Alarm;
     let halted = s.incident == Incident::Halted;
-    let status = match s.incident {
-        Incident::Clear => "Nominal",
-        Incident::Alarm => "Degraded",
-        Incident::Halted => "Halted",
+    use Vote::{Approve, Refuse, Unknown};
+    let (status, speed, ingest, storage) = match s.incident {
+        Incident::Clear => ("Nominal", 1, Approve, Approve),
+        Incident::Alarm => ("Degraded", 2, Approve, Refuse),
+        Incident::Halted => ("Halted", 3, Unknown, Unknown),
     };
     let uptime = 7 * 3600 + 24 * 60 + 36 + s.second;
     let clock = format!(
@@ -285,34 +286,19 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
     let cadence = SharedEdgeStrip {
         key: "cadence",
         labels: &["FAST", "NORMAL", "SLOW", "STOP"],
-        active: Some(if halted {
-            3
-        } else if alarm {
-            2
-        } else {
-            1
-        }),
+        active: Some(speed),
     }
     .readout(p);
     let votes = VoteCells([
-        ("INGEST", if halted { Vote::Unknown } else { Vote::Approve }),
-        (
-            "STORAGE",
-            if alarm {
-                Vote::Refuse
-            } else if halted {
-                Vote::Unknown
-            } else {
-                Vote::Approve
-            },
-        ),
-        ("QUORUM", Vote::Approve),
+        ("INGEST", ingest),
+        ("STORAGE", storage),
+        ("QUORUM", Approve),
     ])
     .build(p);
     let status = p.format_title(status);
     let display = p.display();
-    let natural = rune::text::measure(&status, &[], display, None).0.max(1.);
-    let nerv = s.theme == DirectionTheme::EvangelionNerv;
+    let natural = fonts::measure_cached(display, &status).max(1.);
+    let nerv = p.theme == DirectionTheme::EvangelionNerv;
     let squeeze = if nerv { 0.78 } else { 1. };
     let large = rune::TextStyle {
         size: (w * 0.045)
@@ -330,11 +316,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         .gap(24.)
         .child(
             col()
-                .w(rune::text::measure(&status, &[], large, None)
-                    .0
-                    .ceil()
-                    .max(128.)
-                    + 16.)
+                .w(fonts::measure_cached(large, &status).ceil().max(128.) + 16.)
                 .child(tag(p, "CLUSTER STATE"))
                 .child(
                     text(status)
@@ -403,11 +385,6 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
         s.fleet.range = i;
         s.fleet.sample = None;
     });
-    let range = ["range-0", "range-1", "range-2"]
-        .into_iter()
-        .fold(range, |strip, id| {
-            target(strip, id, |cell| cell.focusable(true))
-        });
     let heading = |label| {
         let title = text(label).font(p.label()).color(p.text());
         if nerv {
@@ -436,6 +413,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
     let version = (
         p.theme,
         p.dark(),
+        p.density,
         p.reduced_motion,
         w.to_bits(),
         plot_h.to_bits(),
@@ -482,22 +460,17 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, alert_h: f32) -> El {
             },
         ))
         .child(space())
-        .child(
+        .child(action(
+            p,
             Button::new("Inspect write trace")
                 .key("trace")
-                .shortcut("Ctrl+2")
                 .on_press(|s: &mut App| {
                     s.trace.write_path();
                     s.go("waterfall")
-                })
-                .build(p)
-                .child(rune_ui::surface::mini_caps(
-                    p,
-                    "trace-hint",
-                    &["Ctrl", "2"],
-                    18.,
-                )),
-        );
+                }),
+            "trace-hint",
+            &["Ctrl", "2"],
+        ));
     col().w_full().h_full().child(top).child(services).child(
         col()
             .grow(1.)

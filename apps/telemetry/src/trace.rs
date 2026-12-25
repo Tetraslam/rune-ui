@@ -26,6 +26,7 @@ pub(super) struct Trace {
     id: String,
     samples: HashMap<String, logs::Event>,
     duration: usize,
+    path: Vec<(usize, usize)>,
     copy: CopyButtonState,
     tree: TreeModel<Node>,
     spans: HashMap<String, Span>,
@@ -36,7 +37,17 @@ impl Default for Trace {
     fn default() -> Self {
         let mut tree = TreeModel::new().key("spans");
         let mut spans = HashMap::new();
+        // Only direct, blocking children own wall time. Charge gaps to the gateway.
+        let mut path = Vec::new();
+        let mut offset = 0;
         let mut add = |parent: &str, name: String, service, start, len, critical| {
+            if parent == "0" && critical {
+                if start > offset {
+                    path.push((0, start - offset));
+                }
+                path.push((service, len));
+                offset = start + len;
+            }
             let id = spans.len().to_string();
             tree.insert((!parent.is_empty()).then_some(parent), &id, Node::new(name));
             spans.insert(
@@ -108,7 +119,8 @@ impl Default for Trace {
         Self {
             id: "e94cb251ad6f".into(),
             samples: HashMap::new(),
-            duration: 240,
+            duration: spans["0"].len,
+            path,
             copy: Default::default(),
             tree,
             spans,
@@ -284,7 +296,7 @@ fn inspector(t: &Trace, p: Paint) -> El {
                 ),
         );
     }
-    panel.children((id == "12").then(|| {
+    panel.children((event.is_none() && id == "12").then(|| {
         row().px(20.).h(36.).center_y().child(
             text("Quorum met · 3/3 fsyncs acknowledged")
                 .font(p.meta())
@@ -387,7 +399,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
     for i in 0..=6 {
         if plot > 300. || i % 2 == 0 {
             let label = (extent * i / 6).to_string();
-            let size = rune::text::measure(&label, &[], p.label(), None).0;
+            let size = fonts::measure_cached(p.label(), &label);
             let x = ((plot * i as f32 / 6.).round() - size / 2.).clamp(0., plot - size);
             ruler = ruler.child(tag(p, label).absolute(x, 4.));
         }
@@ -404,28 +416,34 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
         .w_full()
         .h_full()
         .child(header)
+        .children(t.samples.is_empty().then(|| {
+            let mut track = rune_ui::SegmentedTrack::new("critical-path")
+                .label("Critical path by service (ms)")
+                .height(6.);
+            for &(service, ms) in &t.path {
+                track = track.segment(SERVICES[service], ms as f32, ink(p, service));
+            }
+            track.build(p).w(plot).ml(names)
+        }))
         .child(rule(p))
         .child(tree);
     let split = SplitPane::new("trace", left, inspector(t, p), pane, move |s: &mut App| {
         &mut s.trace.panes.0[bp as usize]
     })
     .build(p);
-    let split = target(split, "split-divider", |el| el.min_h(24.));
+    let (operation, summary) = if t.samples.is_empty() {
+        ("POST /v1/batches", "CRITICAL PATH")
+    } else {
+        ("Sampled events", "LOG SAMPLE")
+    };
+    let details = ["Show details", "Hide details"][usize::from(pane.open)];
     let top = row()
         .w_full()
         .h(44.)
         .px(20.)
         .gap(18.)
         .center_y()
-        .child(
-            text(if t.samples.is_empty() {
-                "POST /v1/batches"
-            } else {
-                "Sampled events"
-            })
-            .font(p.title())
-            .color(p.text()),
-        )
+        .child(text(operation).font(p.title()).color(p.text()))
         .child(tag(
             p,
             format!("{} SPANS · {} MS", t.tree.len(), t.duration),
@@ -435,25 +453,15 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
         .child(tag(
             p,
             t.cursor.map_or_else(
-                || {
-                    if t.samples.is_empty() {
-                        "CRITICAL PATH · 240 MS".into()
-                    } else {
-                        "LOG SAMPLE".into()
-                    }
-                },
+                || summary.into(),
                 |x| format!("+{:.2} ms", x * extent as f32),
             ),
         ))
         .child(
-            Button::new(if pane.open {
-                "Hide details"
-            } else {
-                "Show details"
-            })
-            .key("toggle-inspector")
-            .on_press(move |s: &mut App| s.trace.panes.0[bp as usize].toggle())
-            .build(p),
+            Button::new(details)
+                .key("toggle-inspector")
+                .on_press(move |s: &mut App| s.trace.panes.0[bp as usize].toggle())
+                .build(p),
         );
     let mut legend = row().w_full().px(20.).gap(12.).h(46.).center_y();
     for (i, service) in SERVICES
@@ -478,4 +486,15 @@ pub(super) fn body(s: &App, p: Paint, w: f32, measured: Option<[f32; 2]>) -> El 
         .child(col().w_full().grow(1.).min_h(0.).child(split))
         .child(rule(p))
         .child(legend)
+}
+
+#[test]
+fn critical_path_charges_each_millisecond_once() {
+    let trace = Trace::default();
+    let mut ms = [0; SERVICES.len()];
+    for (service, duration) in trace.path {
+        ms[service] += duration;
+    }
+    assert_eq!(ms, [11, 30, 51, 114, 34, 0]);
+    assert_eq!(ms.iter().sum::<usize>(), trace.duration);
 }
