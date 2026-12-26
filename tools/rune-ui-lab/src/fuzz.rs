@@ -457,7 +457,6 @@ impl Walk {
                 steps.push(Step(event, if modal { 40 } else { 4 } + self.draw(22)));
                 if event == Reset && self.draw(2) == 0 {
                     steps.push(Step(ConfirmReset, 48 + self.draw(20)));
-                    preset = 0;
                 } else if modal {
                     if event == Reset && self.draw(2) == 0 {
                         steps.push(Step(EarlyRelease, 24 + self.draw(20)));
@@ -936,6 +935,7 @@ impl Graph {
                 let preset = match input {
                     Moe => 1,
                     Vit => 2,
+                    ConfirmReset => self.cfg.preset,
                     _ => 0,
                 };
                 self.cfg = Config::preset(preset);
@@ -1302,6 +1302,7 @@ mod tests {
         exercise::<loom::Loom>(
             "Moe@12,Right@8,Flash@6,Memory@50,Escape@54,Reset@44,EarlyRelease@30,ConfirmReset@54,Wait@240",
         );
+        exercise::<loom::Loom>("Vit@14,Right@8,Checkpoint@6,Reset@42,ConfirmReset@49,Wait@240");
         exercise::<ledger::Ledger>(
             "Assumption@8,EditCell@4,Cycle@6,SaveCell@8,Training@16,Range@6,Currency@12,Fleet@16,Report@48,Escape@60,Wait@240",
         );
