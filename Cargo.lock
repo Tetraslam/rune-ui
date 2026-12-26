@@ -845,6 +845,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-ui-ledger"
+version = "0.1.0"
+dependencies = [
+ "rune",
+ "rune-kit",
+ "rune-ui",
+]
+
+[[package]]
 name = "rune-ui-showcase"
 version = "0.1.0"
 dependencies = [
