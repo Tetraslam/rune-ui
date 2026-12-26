@@ -705,10 +705,14 @@ fn latch_checks(p: Paint) -> Color {
 }
 
 fn cap_wash(m: ButtonMaterial) -> Color {
-    // On a midtone primary the label can have little contrast to spare.
+    // Keep the label ink. On midtone faces, skip or reverse the wash
+    // rather than dimming a small legend below 5:1.
     let wash = m.ink.alpha(0.10);
-    if crate::color::wcag(m.ink, rune_kit::over(wash, m.fill)) >= 4.5 {
+    if crate::color::wcag(m.ink, rune_kit::over(wash, m.fill)) >= 5. {
         wash
+    } else if m.fill.a == 1. && crate::color::wcag(m.ink, m.fill) < 5. {
+        let away = if m.ink.luminance() < m.fill.luminance() { Color::WHITE } else { Color::BLACK };
+        mix_srgb(m.fill, away, 0.12)
     } else {
         Color::TRANSPARENT
     }
@@ -728,7 +732,7 @@ fn face_caps(p: Paint, keys: &[String], m: ButtonMaterial) -> El {
     chord.children(keys.iter().enumerate().map(|(i, key)| {
         let legend = if key.chars().count() == 1 { key.to_uppercase() } else { key.clone() };
         let cap = row().key(format!("cap-{i}")).min_w(18.).h(18.).px(4.).center()
-            .border(p.hair, ink.alpha(0.32)).fill(wash);
+            .border(p.hair, ink.alpha(0.52)).fill(wash);
         let cap = if p.spec.surface_style == SurfaceStyle::AquaGloss {
             cap.radius(4.).gradient(ink.alpha(0.16), ink.alpha(0.04))
         } else { p.corner(cap, p.m.radii.sm.min(4.)) };
@@ -856,5 +860,27 @@ fn kinetic_switches_stay_flat_even_when_latched() {
         }
         assert!(raised(Button::new("Play").size(ButtonSize::Small).tone(ButtonTone::Primary)));
         assert!(raised(Button::new("New message")));
+    }
+}
+
+#[test]
+fn vanguard_primary_caps_match_the_label_and_clear_five_to_one() {
+    for &theme in crate::DirectionTheme::VANGUARD {
+        for dark in [false, true] {
+            let p = Paint::themed(theme, dark, crate::Density::Standard, 2.);
+            let button = Button::new("Report").size(ButtonSize::Small)
+                .tone(ButtonTone::Primary).shortcut_caps(&["Space"]).build(p);
+            let label = button.children.iter().find(|c| c.key_ref() == Some("label")).unwrap();
+            let chord = button.children.iter().find(|c| c.key_ref() == Some("shortcut")).unwrap();
+            let cap = &chord.children[0];
+            let ink = cap.text.as_ref().unwrap_or_else(|| cap.children[0].text.as_ref().unwrap()).color;
+            assert_eq!(ink, label.text.as_ref().unwrap().color);
+            if cap.text.is_none() {
+                assert_eq!(cap.vis.border(), ink.alpha(0.52));
+            }
+            let face = rune_kit::over(button.vis.fill, p.spec.bg_panel);
+            let ratio = crate::color::wcag(ink, rune_kit::over(cap.vis.fill, face));
+            assert!(ratio >= 5., "{theme:?} dark={dark}: {ratio}");
+        }
     }
 }

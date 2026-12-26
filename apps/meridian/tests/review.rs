@@ -312,6 +312,28 @@ fn escape_during_merge_lock_cancels_even_after_the_deadline() {
 }
 
 #[test]
+fn nerv_light_file_stats_use_the_selected_filename_ink() {
+    let mut r = mount("unified");
+    r.update(|s, _| s.appearance(rune_ui::DirectionTheme::EvangelionNerv, false));
+    settle(&mut r);
+    let elements = r.elements();
+    let row = elements
+        .iter()
+        .find(|e| e.role == "treeitem" && e.item_selected)
+        .unwrap_or_else(|| panic!("missing selected file"));
+    let prefix = format!("{}/", row.path);
+    for token in ["atmosphere.rs", "+12", "−12", "M"] {
+        let ink = elements
+            .iter()
+            .find(|e| e.path.starts_with(&prefix) && e.text.as_deref() == Some(token))
+            .and_then(|e| e.text_color)
+            .unwrap_or_else(|| panic!("missing {token} in {prefix}"));
+        assert_eq!(ink, rune::Color::WHITE, "{token}");
+        assert!(rune_ui::color::wcag(ink, row.fill) >= 4.5, "{token}");
+    }
+}
+
+#[test]
 fn review_ink_and_selected_file_stats_across_vanguard() {
     let mut r = mount("comment-thread");
     for &theme in rune_ui::DirectionTheme::VANGUARD {
