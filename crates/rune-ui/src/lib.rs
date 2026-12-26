@@ -2,7 +2,7 @@
 //!
 //! Native desktop components for [Rune](https://github.com/anomalyco/rune).
 //! [`DirectionTheme::VANGUARD`] holds 24 flagship systems (48 Light/Dark skins).
-//! [`DirectionTheme::EXPERIMENTAL`] adds 3 more, for 27 directions and 54 themes.
+//! [`DirectionTheme::EXPERIMENTAL`] adds 3 more, for 27 directions and 54 skins.
 //! [`DirectionTheme::tier`] reports [`surface::ThemeTier::Vanguard`] or
 //! [`surface::ThemeTier::Experimental`].
 //!
@@ -42,12 +42,13 @@
 //!
 //! ## Workspace examples
 //!
-//! The nine reference apps live in `apps/`. Study `showcase` for command routing,
-//! `kaleidoscope` for playback, `telemetry` for instruments, `folio` for reading,
-//! `meridian` for code review and `atelier` for modelling. See `synth` for
-//! [`StepMatrix`], `ledger` for formulas and `loom` for graph navigation.
+//! The 10 reference apps in `apps/` cover command routing (`showcase`), playback
+//! (`kaleidoscope`), instruments (`telemetry`), reading (`folio`) and code review
+//! (`meridian`). Study `atelier` for modelling, `synth` for [`StepMatrix`], `ledger`
+//! for formulas, `loom` for graph navigation and `deck` for cross-column Kanban drag.
 //!
-//! In `tools/rune-ui-lab`, the full Vanguard `gate` spans 432 cells (9 × 24 × 2).
+//! The headless `rune-ui-lab` gate covers 10 apps × 54 skins (480 Vanguard cells
+//! and 60 experimental cells per scale).
 //! Use `fuzz` for input sequences, `audit-gpu` and `shader-proof` for pixels,
 //! and `gallery`, `loupe` or `filmstrip` for headless inspection.
 //!
@@ -55,7 +56,7 @@
 //!
 //! `bench --app showcase --theme lens --runs 3 --jobs 1` in release mode on Intel ARL
 //! Vulkan measured warm CPU/GPU p99 of 7.230/4.375 ms at 1.25× and 8.004/4.973 ms
-//! at 1.5× (Light, 1280 × 800). See `docs/BENCHMARKS.md` for all 16 measured pairs.
+//! at 1.5× (Light, 1280 × 800). See `docs/BENCHMARKS.md` for all 20 measured pairs.
 
 #![forbid(unsafe_code)]
 
