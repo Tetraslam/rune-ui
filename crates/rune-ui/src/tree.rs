@@ -30,7 +30,9 @@ pub(crate) fn selection(p: Paint) -> (rune::Color, rune::Color) {
     let s = p.spec;
     // NERV reserves the outlined idiom for lists. The native tree and its
     // synchronized waterfall columns share the console's inverted cursor.
-    if p.theme == crate::DirectionTheme::EvangelionNerv { return (p.accent_fill(), p.accent_on()); }
+    if p.theme == crate::DirectionTheme::EvangelionNerv {
+        return if p.dark() { (p.accent_fill(), p.accent_on()) } else { (srgb(0xc83e00), Color::WHITE) };
+    }
     let paper = s.bg_sidebar;
     let mut fill = mix_srgb(paper, s.select_fill, s.select_fill.a);
     match s.idiom.selection {

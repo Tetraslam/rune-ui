@@ -89,7 +89,9 @@ impl ButtonTone {
             Self::Neutral => {
                 // A 1995 push button is cut from the window's own grey, not from a field's white.
                 let fill = match p.theme {
-                    crate::DirectionTheme::FrutigerAero => s.bg_panel.alpha(if dark { 0.74 } else { 0.68 }),
+                    crate::DirectionTheme::FrutigerAero if dark => mix_srgb(s.bg_panel, white, 0.09).alpha(0.76),
+                    crate::DirectionTheme::FrutigerAero => s.bg_panel.alpha(0.68),
+                    crate::DirectionTheme::SwissTypographic if dark => mix_srgb(s.bg_control, s.ink, 0.14),
                     crate::DirectionTheme::WarmPaper | crate::DirectionTheme::LiveDither if !dark =>
                         mix_srgb(s.bg_panel, s.bg_sidebar, 0.55),
                     _ if s.surface_style == SurfaceStyle::BevelClassic => s.bg_panel,
@@ -109,6 +111,7 @@ impl ButtonTone {
                     }
                     SurfaceStyle::BevelClassic => Some((s.bevel_light, s.bevel_dark)),
                     SurfaceStyle::TechnicalHairline => Some((s.border_strong, s.border_strong)),
+                    SurfaceStyle::AquaGloss if dark => Some((white.alpha(0.56), s.accent.alpha(0.52))),
                     SurfaceStyle::AquaGloss => Some((s.accent.alpha(0.42), s.accent.alpha(0.68))),
                     _ if !dark && matches!(p.theme, crate::DirectionTheme::WarmPaper | crate::DirectionTheme::LiveDither) =>
                         Some((s.border_strong.alpha(0.6), s.border_strong)),
@@ -241,6 +244,10 @@ impl ButtonSize {
 }
 
 pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El {
+    dress_face(el, p, tone, radius, live, false)
+}
+
+fn dress_face(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool, flat: bool) -> El {
     let m = tone.material(p);
     let style = p.spec.surface_style;
     let solid = !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted);
@@ -346,7 +353,7 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
     }
 
     match style {
-        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep if solid => {
+        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep if solid && !flat => {
             let d = crate::motion::hard_sink(p);
             if live {
                 // The shadow is two strips of its own, so that a press can take it away: the
@@ -557,9 +564,24 @@ impl Button {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let tone = if self.active == Some(true) { ButtonTone::Primary } else { self.tone };
+        let small = self.size == ButtonSize::Small;
+        let tone = if self.active == Some(true) {
+            ButtonTone::Primary
+        } else if small && self.tone == ButtonTone::Ghost && p.dark() && p.theme == crate::DirectionTheme::FrutigerAero {
+            // Compact toolbar actions need a visible contour over smoked glass.
+            ButtonTone::Neutral
+        } else {
+            self.tone
+        };
+        // Latching a micro-toggle changes its ink, not its depth.
+        let flat = small && self.tone != ButtonTone::Primary && p.spec.surface_style == SurfaceStyle::HardOffset;
         let latched = self.active == Some(true) && p.theme == crate::DirectionTheme::RetroWin95;
         let mut m = if latched { ButtonTone::Neutral } else { tone }.material(p);
+        // Braun action keys also take signal-orange faces in transport controls.
+        if small && tone == ButtonTone::Primary && p.dark() && p.theme == crate::DirectionTheme::BraunFunctionalism {
+            m.ink = Color::BLACK;
+            m.icon = m.ink;
+        }
         let raw = p.theme == crate::DirectionTheme::RawText;
         if tone == ButtonTone::Danger && (raw || p.theme == crate::DirectionTheme::TufteDataInk) {
             m.ink = p.danger();
@@ -642,7 +664,11 @@ impl Button {
         // gel mask to the final box, not the nominal 30pt icon target.
         let radius = if self.circle && p.spec.surface_style == SurfaceStyle::AquaGloss {
             crate::surface::AQUA_CIRCLE
-        } else if self.circle { height / 2. } else { size.radius(p) };
+        } else if self.circle || (tone == ButtonTone::Neutral && p.dark() && p.theme == crate::DirectionTheme::FrutigerAero) {
+            height / 2.
+        } else {
+            size.radius(p)
+        };
         let mut el = if latched {
             thread_local! {
                 static CHECKS: rune::Pixels = rune::Pixels::from_rgba(2, 2, vec![
@@ -653,7 +679,7 @@ impl Button {
                 .pixels_tint(latch_checks(p)).image_filter(rune::ImageFilter::Nearest));
             crate::surface::bevel(face, p, false)
         } else {
-            dress(el, p, tone, radius, live)
+            dress_face(el, p, tone, radius, live, flat)
         };
         if self.circle { el = el.radius(radius); }
         if !latched && self.active == Some(true) && p.spec.surface_style == SurfaceStyle::BevelClassic {
@@ -670,7 +696,7 @@ impl Button {
         if let Some(press) = self.press {
             el = el.on_press(press);
         }
-        motion::tactile_press(el, p)
+        if flat { el } else { motion::tactile_press(el, p) }
     }
 }
 
@@ -799,4 +825,36 @@ fn tools_keep_their_name_and_speak_the_key_legends() {
     assert_eq!(tool.label_ref(), Some("Compose"));
     let action = Button::new("Send").label("Send reply").shortcut_caps(&["Ctrl", "Enter"]).build(p);
     assert_eq!(action.label_ref(), Some("Send reply  Ctrl Enter"));
+}
+
+#[test]
+fn dark_action_keys_read_against_their_actual_faces() {
+    use crate::DirectionTheme::*;
+    let paint = |theme| Paint::themed(theme, true, crate::Density::Standard, 1.25);
+    let p = paint(BraunFunctionalism);
+    let play = Button::new("Play").size(ButtonSize::Small).tone(ButtonTone::Primary).build(p);
+    let ink = play.children[0].text.as_ref().unwrap().color;
+    for fill in [play.vis.fill, crate::color::srgb(0xff773e)] {
+        assert!(crate::color::wcag(ink, fill) >= 7.);
+    }
+    let p = paint(SwissTypographic);
+    let compose = Button::new("New message").build(p);
+    assert!(crate::color::wcag(compose.vis.fill, crate::surface::control_fill(p, false)) >= 1.3);
+    let p = paint(FrutigerAero);
+    let mute = Button::new("M").size(ButtonSize::Small).tone(ButtonTone::Ghost).active(false).build(p);
+    assert_eq!(mute.vis.fill, ButtonTone::Neutral.material(p).fill);
+    assert!(mute.vis.fill.a > 0. && mute.vis.fill.a < 1.);
+}
+
+#[test]
+fn kinetic_switches_stay_flat_even_when_latched() {
+    for dark in [false, true] {
+        let p = Paint::themed(crate::DirectionTheme::KineticMenu, dark, crate::Density::Standard, 1.25);
+        let raised = |button: Button| button.build(p).children.iter().any(|c| c.key_ref() == Some("shadow-foot"));
+        for active in [false, true] {
+            assert!(!raised(Button::new("M").size(ButtonSize::Small).active(active)));
+        }
+        assert!(raised(Button::new("Play").size(ButtonSize::Small).tone(ButtonTone::Primary)));
+        assert!(raised(Button::new("New message")));
+    }
 }

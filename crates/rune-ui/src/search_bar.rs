@@ -133,6 +133,7 @@ impl<S: 'static> SearchBar<S> {
                     .key(input_key.clone())
                     .single_line()
                     .h(28.0)
+                    .align_y(rune::Align::Center)
                     .label(self.placeholder.clone())
                     .placeholder(self.syntax_hint.filter(|_| self.state.open).unwrap_or(self.placeholder), p.faint())
                     .on_focus_change(move |s: &mut S, focused, _| access_focus(s).open = focused)
