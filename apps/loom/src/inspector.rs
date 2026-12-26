@@ -47,8 +47,9 @@ fn scaling(p: Paint, m: &Model, step: bool) -> El {
     let x = |n: u64| LEFT + (RIGHT - LEFT) * (n as f32 / 512.).log2() / 6.;
     let y = |v: f32| BASE - (BASE - TOP) * v / high;
     let muted = ink::quiet(p, p.spec.bg_panel);
-    let axis = |label: String, top: f32| {
+    let axis = |key: &'static str, label: String, top: f32| {
         row()
+            .key(key)
             .absolute(0., top - 8.)
             .w(52.)
             .justify_end()
@@ -75,10 +76,11 @@ fn scaling(p: Paint, m: &Model, step: bool) -> El {
         for j in 0..30 {
             curve = curve.rect([LEFT + 8. * j as f32, y(cap), 5., 1.5], p.danger());
         }
-        chart = chart.child(axis(format!("{cap:.0} GB"), y(cap)));
+        chart = chart.child(axis("axis-cap", format!("{cap:.0} GB"), y(cap)));
     }
     if step || y(cap) - TOP > 15. {
         chart = chart.child(axis(
+            "axis-high",
             if high >= 10000. {
                 format!("{:.1}K", high / 1e3)
             } else {
@@ -88,12 +90,13 @@ fn scaling(p: Paint, m: &Model, step: bool) -> El {
         ));
     }
     if step || BASE - y(cap) > 15. {
-        chart = chart.child(axis("0".into(), BASE));
+        chart = chart.child(axis("axis-zero", "0".into(), BASE));
     }
     for (n, label) in [(512, "512"), (2048, "2K"), (8192, "8K"), (32768, "32K")] {
         curve = curve.rect([x(n), TOP, 1., BASE - TOP], muted.alpha(0.20));
         chart = chart.child(
             row()
+                .key(format!("tick-{n}"))
                 .absolute(x(n) - 16., BASE + 5.)
                 .w(32.)
                 .center()

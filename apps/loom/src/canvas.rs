@@ -517,6 +517,7 @@ pub fn draw(s: &Loom, p: Paint, m: &Model, [w, h]: Pt) -> El {
                 let size = size.min((width - 8.) / (chars * 0.68));
                 labels.push(
                     col()
+                        .key(format!("edge-{i}-{j}"))
                         .absolute(left, top)
                         .size(width * z, 32. * z)
                         .center()
@@ -663,6 +664,7 @@ pub fn draw(s: &Loom, p: Paint, m: &Model, [w, h]: Pt) -> El {
         .child(map)
         .child(
             row()
+                .key("canvas-hints")
                 .absolute(24., h - 44.)
                 .gap(6.)
                 .center_y()

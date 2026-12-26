@@ -397,7 +397,11 @@ pub(super) fn body(s: &App, p: Paint, w: f32, cx: &Cx<App>) -> El {
                                 .font(p.tabular(p.meta()))
                                 .color(if r.selected {
                                     if p.theme == DirectionTheme::EvangelionNerv {
-                                        p.accent_on()
+                                        if p.dark() {
+                                            p.accent_on()
+                                        } else {
+                                            Color::WHITE
+                                        }
                                     } else {
                                         p.spec.select_ink
                                     }
