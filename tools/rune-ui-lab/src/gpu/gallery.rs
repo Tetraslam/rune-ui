@@ -210,7 +210,11 @@ mod tests {
         let (cols, rows) = grid(VANGUARD.len());
         assert_eq!((cols, rows), (6, 4));
         assert_eq!(cols * rows, VANGUARD.len());
-        assert_eq!(crate::APPS.len() * VANGUARD.len() * 2, 432);
+        assert_eq!(crate::APPS.len() * VANGUARD.len() * 2, 480);
+        assert_eq!(
+            crate::APPS.len() * crate::DirectionTheme::ALL.len() * 2,
+            540
+        );
     }
     #[test]
     fn swatch_preserves_adjacent_bands_with_the_same_mean() {

@@ -345,6 +345,13 @@ fn audit<S: 'static>(rt: &mut Runtime<S>, wait: bool) -> Vec<(&'static str, Stri
 // accidentally turn an early release into a completed hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Input {
+    MoveBack,
+    MoveAhead,
+    Urgent,
+    Low,
+    Summary,
+    Archive,
+    ConfirmArchive,
     Llama,
     Moe,
     Vit,
@@ -440,7 +447,34 @@ impl Walk {
     fn episode(&mut self, id: &str, c: Case) -> Vec<Step> {
         use Input::*;
         let mut steps = Vec::new();
-        if id == "loom" {
+        if id == "deck" {
+            for _ in 0..10 {
+                let event = self.pick(&[
+                    MoveBack, MoveAhead, Urgent, Low, Undo, Redo, Summary, Archive,
+                ]);
+                let delay = if matches!(event, Summary | Archive) {
+                    42 + self.draw(18)
+                } else {
+                    3 + self.draw(24)
+                };
+                steps.push(Step(event, delay));
+                match event {
+                    Summary => steps.push(Step(Escape, 48 + self.draw(12))),
+                    Archive => {
+                        if self.draw(2) == 0 {
+                            steps.push(Step(EarlyRelease, 24 + self.draw(18)));
+                        }
+                        let close = self.pick(&[Escape, ConfirmArchive]);
+                        steps.push(Step(close, 48 + self.draw(12)));
+                        if close == ConfirmArchive {
+                            steps.push(Step(Undo, 16 + self.draw(20)));
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else if id == "loom" {
             let mut preset = 0;
             for _ in 0..10 {
                 let event = match self.draw(10) {
@@ -603,6 +637,12 @@ fn send<S: Demo>(rt: &mut Runtime<S>, c: Case, input: Input) -> Result {
     use Action::{Char, Tap};
     use Input::*;
     let action = match input {
+        MoveBack => Char("["),
+        MoveAhead => Char("]"),
+        Urgent => Tap("priority-0"),
+        Low => Tap("priority-3"),
+        Summary => Tap("summary"),
+        Archive => Tap("archive"),
         Llama => Tap("tab-llama"),
         Moe => Tap("tab-moe"),
         Vit => Tap("tab-vit"),
@@ -612,7 +652,7 @@ fn send<S: Demo>(rt: &mut Runtime<S>, c: Case, input: Input) -> Result {
         Fp8 => Tap("FP8"),
         Fp32 => Tap("FP32"),
         Memory => Tap("memory"),
-        ConfirmReset => {
+        ConfirmReset | ConfirmArchive => {
             dispatch(rt, Action::Down("confirm"))?;
             for _ in 0..72 {
                 rt.frame(1. / 120.);
@@ -949,12 +989,88 @@ impl Graph {
     }
 }
 
+// A walk edits RUN-418. The only operation that can replace the selection
+// is archiving Done, which ends the walk with a restoration check.
+struct Board {
+    history: Vec<Vec<deck::model::Issue>>,
+    cursor: usize,
+    overlay: Option<Input>,
+}
+impl Board {
+    fn new() -> Self {
+        Self {
+            history: vec![deck::Deck::default().issues().to_vec()],
+            cursor: 0,
+            overlay: None,
+        }
+    }
+    fn advance(&mut self, input: Input) {
+        use Input::*;
+        let mut next = self.history[self.cursor].clone();
+        match input {
+            Summary | Archive => self.overlay = Some(input),
+            Escape => self.overlay = None,
+            Undo => self.cursor = self.cursor.saturating_sub(1),
+            Redo => self.cursor = (self.cursor + 1).min(self.history.len() - 1),
+            ConfirmArchive if self.overlay == Some(Archive) => {
+                self.overlay = None;
+                next.retain(|i| i.lane != 3);
+            }
+            MoveBack | MoveAhead | Urgent | Low => {
+                let Some(at) = next.iter().position(|i| i.id == 418) else {
+                    return;
+                };
+                match input {
+                    Urgent => next[at].priority = 0,
+                    Low => next[at].priority = 3,
+                    _ => {
+                        let lane = next[at].lane;
+                        let to = if input == MoveBack {
+                            lane.saturating_sub(1)
+                        } else {
+                            (lane + 1).min(3)
+                        };
+                        if lane != to {
+                            let mut issue = next.remove(at);
+                            issue.lane = to;
+                            next.push(issue);
+                        }
+                    }
+                }
+            }
+            _ => return,
+        }
+        if !matches!(input, Undo | Redo) && next != self.history[self.cursor] {
+            self.cursor += 1;
+            self.history.truncate(self.cursor);
+            self.history.push(next);
+        }
+    }
+    fn matches<S: Demo>(&self, rt: &Runtime<S>, live: impl Fn(&str) -> bool) -> bool {
+        let Some(s) = (&rt.state as &dyn std::any::Any).downcast_ref::<deck::Deck>() else {
+            return false;
+        };
+        let issues = &self.history[self.cursor];
+        let selected = issues
+            .iter()
+            .find(|i| i.id == 418)
+            .or_else(|| issues.iter().min_by_key(|i| i.lane));
+        s.issues() == issues
+            && s.selected() == selected
+            && s.visible().eq(issues)
+            && live("cycle-panel") == (self.overlay == Some(Input::Summary))
+            && live("confirm") == (self.overlay == Some(Input::Archive))
+    }
+}
+
 fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
     use Input::*;
     let mut faults = Vec::new();
     let mut rt = a.mount::<S>(c, false);
     rt.frame(0.);
     let mut interrupted = false;
+    let mut board =
+        (S::ID == "deck" && !steps.iter().any(|s| matches!(s.0, Tape(_)))).then(Board::new);
     let mut graph =
         (S::ID == "loom" && !steps.iter().any(|s| matches!(s.0, Tape(_)))).then(|| Graph {
             cfg: loom::graph::Config::preset(0),
@@ -1021,6 +1137,17 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
                 .iter()
                 .any(|e| !e.exiting && e.key.as_deref() == Some(k))
         };
+        if let Some(model) = &mut board {
+            model.advance(input);
+            if !model.matches(&rt, live) {
+                faults.push(Fault {
+                    index,
+                    rule: "deck transition",
+                    detail: format!("{input:?}: issue history, selection or overlay diverged"),
+                });
+                break;
+            }
+        }
         if let Some(model) = &mut graph {
             model.advance(input);
             let actual = Graph::read(&rt, live);
@@ -1107,6 +1234,13 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
 fn parse(c: Case, raw: &str) -> Result<Vec<Step>> {
     use Input::*;
     const NAMES: &[Input] = &[
+        MoveBack,
+        MoveAhead,
+        Urgent,
+        Low,
+        Summary,
+        Archive,
+        ConfirmArchive,
         Llama,
         Moe,
         Vit,
@@ -1214,8 +1348,10 @@ pub fn check<S: Demo>(o: &crate::Options, cases: &[Case]) -> Result {
     let mut count = 0;
     let mut total = 0;
     while count < o.steps {
-        let domain = matches!(S::ID, "meridian" | "atelier" | "synth" | "ledger" | "loom")
-            && o.name.is_none();
+        let domain = matches!(
+            S::ID,
+            "meridian" | "atelier" | "synth" | "ledger" | "loom" | "deck"
+        ) && o.name.is_none();
         let c = if domain {
             cases[0]
         } else {
@@ -1299,6 +1435,12 @@ mod tests {
                 panic!("{raw} @{} {} {}", f.index, f.rule, f.detail);
             }
         }
+        exercise::<deck::Deck>(
+            "MoveBack@8,Low@12,Undo@10,Redo@10,Summary@50,Escape@50,Archive@48,EarlyRelease@32,Escape@48,Wait@240",
+        );
+        exercise::<deck::Deck>(
+            "MoveAhead@8,MoveAhead@8,Archive@48,ConfirmArchive@50,Undo@32,Wait@240",
+        );
         exercise::<loom::Loom>(
             "Moe@12,Right@8,Flash@6,Memory@50,Escape@54,Reset@44,EarlyRelease@30,ConfirmReset@54,Wait@240",
         );
