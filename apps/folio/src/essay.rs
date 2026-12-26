@@ -128,7 +128,13 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, cx: &Cx<Folio>, layers: &mut 
         .w_full()
         .h_full()
         .px(pad)
-        .py(if s.ws.sidebar.open { 38. } else { 60. })
+        .py(if p.theme == DirectionTheme::UkiyoeWoodblock {
+            if s.ws.sidebar.open { 30. } else { 52. }
+        } else if s.ws.sidebar.open {
+            38.
+        } else {
+            60.
+        })
         .gap(24.);
     if s.page == "essay" {
         let mut mast = TitlePlate::new("masthead", "The price of a bit")

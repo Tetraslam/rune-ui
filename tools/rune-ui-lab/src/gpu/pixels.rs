@@ -805,6 +805,8 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
                 .enumerate()
                 .filter(|(j, e)| {
                     visible(*j)
+                        && !e.item_selected
+                        && !accessible.contains(e.path.as_str())
                         && !(e.role == "gridcell"
                             && ancestors(*j)
                                 .take_while(|&k| k != i)

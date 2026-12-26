@@ -177,7 +177,7 @@ impl SharedEdgeStrip<'_> {
                 RetroWin95 => (crate::surface::bevel(cell.fill(p.spec.bg_panel), p, !lit), p.text()),
                 FrutigerAero if solid => (crate::surface::aqua_gel(cell, p, 9.), Color::WHITE),
                 EvangelionNerv | BraunFunctionalism if solid && !p.dark() =>
-                    (cell.fill(crate::color::srgb(0xd84600)), Color::WHITE),
+                    (cell.fill(crate::color::srgb(0xc83e00)), Color::WHITE),
                 _ => {
                     // Exactly one cell owns each joint. An active cell always owns both edges.
                     let left = f32::from(i == 0 || lit);
@@ -377,7 +377,7 @@ mod tests {
             let strip = SharedEdgeStrip { key: "range", labels: &["ALL", "DAY"], active: Some(0) }
                 .selector(p, |_: &mut (), _| {});
             let active = &strip.children[0];
-            assert_eq!(active.vis.fill, crate::color::srgb(0xd84600));
+            assert_eq!(active.vis.fill, crate::color::srgb(0xc83e00));
             assert_eq!(active.children[0].text.as_ref().unwrap().color, Color::WHITE);
         }
     }
