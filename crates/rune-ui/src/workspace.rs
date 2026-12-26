@@ -659,7 +659,11 @@ fn switcher<S: 'static>(p: Paint, lens: Lens<S, WorkspaceState>) -> El {
         p.m.radii.md,
     )
     .role("button")
-    .label(format!("{} · {mode}, change direction", p.theme.label()))
+    .label(format!(
+        "{}, {} · {mode}, change direction",
+        p.theme.label(),
+        p.theme.category().short(),
+    ))
     .focusable(true)
     .focus_ring(2., 0., p.k.c.border_focus)
     .hover(p.k.c.hover)
