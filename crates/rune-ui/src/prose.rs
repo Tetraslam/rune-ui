@@ -165,18 +165,24 @@ impl Headline {
             // A station sign: the band, the thin stripe a hand's breadth from its top, the line's
             // bullet, then where you are.
             let kicker = self.kicker.clone().unwrap_or_default();
+            let (top, bottom) = if self.line.is_some() { (9., 10.) } else { (12., 14.) };
+            let (plate, stripe, ink) = if p.dark() {
+                (crate::color::srgb(0x0a0c0e), s.accent, s.ink)
+            } else {
+                (s.header_fill, s.header_ink, s.header_ink)
+            };
             return col()
                 .key(self.key)
                 .w_full()
-                .fill(s.ink)
-                .child(rune::el().key("stripe").w_full().h(2.0).mt(7.0).fill(s.bg_panel).a11y_hidden())
+                .fill(plate)
+                .child(rune::el().key("stripe").w_full().h(2.0).mt(7.0).fill(stripe).a11y_hidden())
                 .child(
                     row()
                         .key("sign")
                         .w_full()
                         .px(14.0)
-                        .pt(12.0)
-                        .pb(14.0)
+                        .pt(top)
+                        .pb(bottom)
                         .gap(12.0)
                         .items_start()
                         .children(self.line.as_deref().map(|place| crate::ornament::route_bullet(p, place, 30.0).mt(2.0)))
@@ -186,8 +192,8 @@ impl Headline {
                                 .shrink()
                                 .min_w(0.0)
                                 .gap(4.0)
-                                .child(text(p.format_title(&self.title)).role("heading").level(1).font(p.headline()).color(s.bg_panel).wrap().w_full().selectable(true))
-                                .children((!kicker.is_empty()).then(|| text(kicker).key("kicker").font(p.meta()).color(s.bg_panel.alpha(0.72)).nowrap())),
+                                .child(text(p.format_title(&self.title)).role("heading").level(1).font(p.headline()).color(ink).wrap().w_full().selectable(true))
+                                .children((!kicker.is_empty()).then(|| text(kicker).key("kicker").font(p.meta()).color(ink.alpha(0.72)).nowrap())),
                         ),
                 );
         }

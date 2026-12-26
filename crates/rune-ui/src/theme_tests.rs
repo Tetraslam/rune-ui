@@ -140,6 +140,15 @@ fn signal_inks_and_knockouts_survive_contrast_calibration() {
     for dark in [false, true] {
         let transit = Paint::themed(TransitSignage, dark, Density::Standard, 2.);
         let s = transit.spec;
+        assert!(s.idiom.band_titles);
+        assert_ne!(s.select_fill, s.header_fill);
+        if !dark {
+            assert_eq!(s.select_fill, srgb(0x0039a6));
+            assert_eq!(s.select_ink, srgb(0xffffff));
+        }
+        let editorial = EditorialGrandeur.spec(dark);
+        assert_eq!(editorial.idiom.tab, TabStyle::Underline);
+        assert_ne!(editorial.select_fill, editorial.bg_panel);
         assert!(wcag(s.header_fill, s.header_ink) >= 7.);
         for role in [s.status.success, s.status.warning, s.status.danger, s.status.info] {
             assert!(wcag(crate::ornament::ink_on(transit, role.signal), role.signal) >= 4.5);
@@ -381,7 +390,7 @@ fn workspace_backdrop_tracks_the_host_renderer() {
 #[test]
 fn spot_inks_survive_contrast_calibration() {
     use DirectionTheme::*;
-    for theme in [RisographZine, IlluminatedManuscript, ArtDeco, MuseumArchive, KineticMenu] {
+    for theme in [RisographZine, IlluminatedManuscript, ArtDeco, MuseumArchive, KineticMenu, EditorialGrandeur] {
         for dark in [false, true] {
             let s = theme.spec(dark);
             let [_, a, b, _] = s.accent.to_oklab();

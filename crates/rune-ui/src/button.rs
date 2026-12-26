@@ -686,7 +686,13 @@ impl Button {
             el = crate::surface::bevel(el, p, false);
         }
         if self.disabled {
-            return el.disabled(true).layer_opacity(DISABLED_ALPHA);
+            use crate::DirectionTheme::*;
+            let alpha = match (p.dark(), p.theme, self.tone) {
+                (false, GameBoyDmg, ButtonTone::Neutral) => 0.65,
+                (false, ReceiptThermal | EditorialGrandeur, ButtonTone::Neutral) => 0.55,
+                _ => DISABLED_ALPHA,
+            };
+            return el.disabled(true).layer_opacity(alpha);
         }
         let mut el = if self.focusable {
             crate::interact::focus_ring(el.focusable(true).keyboard_focus_only(), p, 0.)

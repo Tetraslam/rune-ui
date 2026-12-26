@@ -37,7 +37,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         // Palladium: a monumental didone over a great deal of unprinted page. No ornament.
         DirectionTheme::EditorialGrandeur => (if dark {
-            d.surfaces(0x121011, 0x1b1819, 0x1b1819, 0x211d1f, 0x292426).inks(0xf2ece1, 0xe07a7a)
+            d.surfaces(0x121011, 0x1b1819, 0x1b1819, 0x211d1f, 0x292426).inks(0xf2ece1, 0xd45c6c)
         } else {
             d.surfaces(0xeee8dc, 0xeee8dc, 0xf7f3eb, 0xfbf8f1, 0xf7f3eb).inks(0x21191a, 0x7a1f2b)
         })
@@ -60,12 +60,13 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .idiom(
             Idiom::new().nav(NavMark::Text)
                 .selection(Selection::Rules)
-                .tab(TabStyle::Plain)
+                .tab(TabStyle::Underline)
                 .label(LabelStyle::Rule, LabelInk::Accent)
                 .badge(BadgeStyle::Plain)
                 .divider(Divider::Double)
                 .header(HeaderStyle::Masthead),
         )
+        .accent_selection()
         .open_forms()
         .feel(MotionProfile::Studio, ShellStyle::FlushHairline, Density::Roomy),
 
@@ -323,5 +324,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         _ => d,
     };
-    draft.build()
+    let mut spec = draft.build();
+    if theme == DirectionTheme::EditorialGrandeur && dark {
+        // A lighter printing of the ruby, without bleaching the kickers to salmon.
+        spec.accent_ink = crate::color::srgb(0xfd8495);
+    }
+    spec
 }

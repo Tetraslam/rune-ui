@@ -368,9 +368,12 @@ impl<S: 'static> RotaryKnob<S> {
 }
 
 fn legend(p: Paint) -> Color {
-    let bg = p.spec.bg_panel;
-    if wcag(p.text(), bg) >= 4.5 {
-        p.text()
+    legible_ink(p.text(), p.spec.bg_panel)
+}
+
+fn legible_ink(ink: Color, bg: Color) -> Color {
+    if wcag(ink, bg) >= 4.5 {
+        ink
     } else if wcag(Color::BLACK, bg) >= 4.5 {
         Color::BLACK
     } else {
@@ -740,17 +743,42 @@ impl StepMatrix {
     }
 }
 
+fn pad_led(p: Paint, accented: bool) -> Color {
+    use Theme::*;
+    match p.theme {
+        BraunFunctionalism | EvangelionNerv => srgb(0xff6428),
+        HardwareSpecimen => srgb(0x70ffc0),
+        RisographZine => srgb(0xff48b0),
+        FrutigerAero => surface::sapphire(p),
+        RetroClassicMac => legend(p),
+        // The light LCD's middle green only gives a paper pixel 4.39:1.
+        GameBoyDmg if accented && !p.dark() => p.text(),
+        _ => p.accent_fill(),
+    }
+}
+
+fn dot_ground(p: Paint, led: Color) -> Color {
+    match p.theme {
+        // The dot sits 13pt down the 22pt illuminated cap, not on its bright top edge.
+        Theme::BraunFunctionalism | Theme::HardwareSpecimen | Theme::EvangelionNerv => {
+            mix_srgb(led, Color::BLACK, 0.28 * 13. / 22.)
+        }
+        _ => led,
+    }
+}
+
+fn accent_dot(p: Paint, led: Color) -> Color {
+    if p.theme == Theme::GameBoyDmg {
+        return p.spec.bg_panel;
+    }
+    legible_ink(crate::ornament::ink_on(p, led), dot_ground(p, led))
+}
+
 fn pad_face(p: Paint, v: u8) -> El {
     use Theme::*;
     let ink = legend(p);
     let on = v > 0;
-    let led = match p.theme {
-        BraunFunctionalism | EvangelionNerv => srgb(0xff6428),
-        HardwareSpecimen => srgb(0x70ffc0),
-        RisographZine => srgb(0xff48b0),
-        RetroClassicMac => ink,
-        _ => p.accent_fill(),
-    };
+    let led = pad_led(p, v == 2);
     let idle = if p.theme == KineticMenu && p.dark() {
         p.spec.bg_sidebar
     } else {
@@ -869,16 +897,8 @@ fn pad_face(p: Paint, v: u8) -> El {
                 },
             )
             .size(8., 8.)
-            .radius(4.)
-            .fill(Color::WHITE)
-            .border(
-                1.,
-                if p.theme == Blueprint {
-                    srgb(0x143b6d)
-                } else {
-                    mix_srgb(led, Color::BLACK, 0.42)
-                },
-            )
+            .radius(if p.theme == GameBoyDmg { 0. } else { 4. })
+            .fill(accent_dot(p, led))
             .inert(),
         );
     }
@@ -1039,6 +1059,22 @@ impl LevelMeter {
 mod tests {
     use super::*;
     use rune::{Env, KeyEvent, Mods, PhysicalInput, Runtime};
+
+    #[test]
+    fn accented_pads_keep_their_signal_across_vanguard() {
+        for &theme in Theme::VANGUARD {
+            for dark in [false, true] {
+                let p = Paint::themed(theme, dark, crate::Density::Standard, 2.);
+                let led = pad_led(p, true);
+                let dot = accent_dot(p, led);
+                assert!(wcag(dot, led) >= 4.5, "{theme:?} dark={dark}");
+                assert!(wcag(dot, dot_ground(p, led)) >= 4.5, "{theme:?} dark={dark}");
+                if theme == Theme::GameBoyDmg {
+                    assert_eq!(dot, p.spec.bg_panel);
+                }
+            }
+        }
+    }
 
     struct Rig {
         knob: KnobState,

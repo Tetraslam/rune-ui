@@ -1,5 +1,28 @@
 use super::*;
 use model::MONTHS;
+
+fn mix_colors(p: Paint) -> [rune::Color; 2] {
+    match p.theme {
+        // LCD text and the bezel shade stay distinct even when muted ink equals the accent.
+        DirectionTheme::GameBoyDmg => [p.text(), p.spec.shadow_color],
+        DirectionTheme::EditorialGrandeur if p.dark() => [p.accent_fill(), p.text()],
+        _ => [p.accent(), p.muted()],
+    }
+}
+
+#[test]
+fn period_mix_has_distinct_lcd_and_claret_segments() {
+    for (theme, dark) in [
+        (DirectionTheme::GameBoyDmg, false),
+        (DirectionTheme::GameBoyDmg, true),
+        (DirectionTheme::EditorialGrandeur, true),
+    ] {
+        let [compute, network] =
+            mix_colors(Paint::themed(theme, dark, rune_ui::Density::Standard, 2.));
+        assert!(rune_ui::color::wcag(compute, network) >= 2.5);
+    }
+}
+
 // QuickLook requires fixed-size media and supplies its own ghost close button.
 // Use the same modal host with an intrinsic-height document and a workbook footer.
 pub fn mount(s: &Ledger, p: Paint, layers: &mut Vec<El>) {
@@ -183,7 +206,7 @@ pub fn panel(s: &Ledger, p: Paint, width: f32, report: bool, height: f32) -> El 
         .child(p.section_label("Period mix").key("mix-title"));
     let mut track = SegmentedTrack::new("mix").height(8.).label("Period mix");
     let mut legend = col().gap(8.).w_full();
-    for (c, color) in [(3, p.accent()), (4, p.muted())] {
+    for (c, color) in [3, 4].into_iter().zip(mix_colors(p)) {
         let label = sheet.display(c);
         let Some(amount) = v(54 + c) else {
             return panel.child(

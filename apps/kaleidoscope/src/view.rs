@@ -125,15 +125,22 @@ fn card(s: &Library, p: Paint, id: usize, w: f32, wide: bool, selected: bool) ->
     let mut artwork = art::poster(id, &e.title, w, wide);
     if progress > 0. && progress < 1. {
         let track = w - 16.;
+        let fill = p.accent_fill();
+        let (rim, backing) = if !p.dark() && rune_ui::color::wcag(fill, rune::Color::BLACK) < 3. {
+            (p.hair, p.spec.bg_panel)
+        } else {
+            (0., rune::Color::BLACK.alpha(0.55))
+        };
         artwork = artwork.child(
-            el().pin(Some(8.), None, None, Some(8.))
-                .size(track, 3.)
-                .radius(p.round(1.5))
-                .fill(rune::Color::BLACK.alpha(0.55))
+            el().pin(Some(8. - rim), None, None, Some(8. - rim))
+                .size(track + 2. * rim, 3. + 2. * rim)
+                .radius(p.round(1.5 + rim))
+                .fill(backing)
                 .child(
-                    el().size(track * progress, 3.)
+                    el().absolute(rim, rim)
+                        .size(track * progress, 3.)
                         .radius(p.round(1.5))
-                        .fill(p.accent_fill()),
+                        .fill(fill),
                 ),
         );
     } else if progress >= 1. {
