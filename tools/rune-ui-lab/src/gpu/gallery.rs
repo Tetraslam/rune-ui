@@ -38,6 +38,10 @@ fn thumbnail(frame: &RgbaFrame, (w, h): (usize, usize)) -> Vec<u8> {
     bytes
 }
 
+// At 1280×800 each patch spans 10pt, keeping adjacent grid rows and
+// their gutters distinct instead of averaging a whole row into its ground.
+const SWATCH: (usize, usize) = (128, 80);
+
 // IEC sRGB -> D65 XYZ -> CIE L*a*b*. Average the image spatially before
 // comparing corresponding patches; averaging Lab over a whole window loses accents.
 fn lab(rgb: &[u8]) -> [f64; 3] {
@@ -76,7 +80,7 @@ fn render<S: Demo>(base: &Path, a: Appearance, sheet: bool, scene: &str) -> Resu
     s.step_frames(4)?;
     let frame = s.read_rgba_buffer()?;
     s.finish()?;
-    fs::write(base.with_extension("swatch"), thumbnail(&frame, (32, 20)))
+    fs::write(base.with_extension("swatch"), thumbnail(&frame, SWATCH))
         .map_err(|e| e.to_string())?;
     if sheet {
         fs::write(base.with_extension("rgba"), thumbnail(&frame, tile_size(a)))
@@ -146,7 +150,7 @@ fn assemble(
             }
             let swatch = out.join(format!("{name}.swatch"));
             let data = fs::read(&swatch).map_err(|e| format!("{name}: {e}"))?;
-            if data.len() != 32 * 20 * 4 {
+            if data.len() != SWATCH.0 * SWATCH.1 * 4 {
                 return Err(format!("invalid fingerprint {name}"));
             }
             let colors: Vec<_> = data.as_chunks::<4>().0.iter().map(|p| lab(p)).collect();
@@ -185,7 +189,7 @@ fn assemble(
     let manifest = json!({
         "app": app, "scene": scene, "scale": a.scale, "logical_size": a.size,
         "contact_sheets": sheets, "plates": plates,
-        "min_delta_e": min_delta_e, "distances": distances,
+        "swatch_size": SWATCH, "min_delta_e": min_delta_e, "distances": distances,
     });
     fs::write(out.join("manifest.json"), manifest.to_string()).map_err(|e| e.to_string())?;
     if errors.is_empty() {
@@ -197,6 +201,24 @@ fn assemble(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vanguard_fills_both_sheets() {
+        let (cols, rows) = grid(VANGUARD.len());
+        assert_eq!((cols, rows), (5, 4));
+        assert_eq!(cols * rows, VANGUARD.len());
+        assert_eq!(crate::APPS.len() * VANGUARD.len() * 2, 320);
+    }
+    #[test]
+    fn swatch_preserves_adjacent_bands_with_the_same_mean() {
+        let bands = |a, b| {
+            let mut frame = RgbaFrame::new(1280, 800, vec![255; 1280 * 800 * 4]);
+            for (i, pixel) in frame.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                pixel[..3].fill(if i / 1280 % 40 < 20 { a } else { b });
+            }
+            thumbnail(&frame, SWATCH)
+        };
+        assert_ne!(bands(160, 240), bands(240, 160));
+    }
     #[test]
     fn partial_last_row_fits() {
         assert_eq!(grid(16), (4, 4));
