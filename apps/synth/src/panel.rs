@@ -23,6 +23,11 @@ fn section(p: Paint, number: &str, name: &str) -> El {
 }
 // Keep the toggle's sliding rule and hit targets, but print the rule in the tab accent.
 fn selector(p: Paint, toggle: SegmentedToggle) -> El {
+    let toggle = if p.theme == DirectionTheme::RawText {
+        toggle.fit()
+    } else {
+        toggle
+    };
     let mut strip = toggle.build(p);
     if p.theme == DirectionTheme::EditorialGrandeur
         && let Some(rule) = strip

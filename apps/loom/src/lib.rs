@@ -417,7 +417,11 @@ fn view(s: &Loom, cx: &mut Cx<Loom>) -> El {
                 .child(
                     s.fields[i]
                         .build(p, id, label, move |s: &mut Loom| &mut s.fields[i])
-                        .w(if i % 2 == 0 { 68. } else { 76. }),
+                        .w(match i {
+                            1 | 2 if p.theme == DirectionTheme::RawText => 84.,
+                            1 | 2 => 76.,
+                            _ => 68.,
+                        }),
                 ),
         );
     }

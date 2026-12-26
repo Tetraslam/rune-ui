@@ -26,10 +26,7 @@ pub fn header(s: &Deck, p: Paint) -> El {
         .px(18.)
         .gap(10.)
         .child(el().size(5., 24.).fill(p.accent()))
-        .children(
-            (p.theme != DirectionTheme::RetroClassicMac)
-                .then(|| text("Deck").font(p.headline()).color(p.text()).nowrap()),
-        )
+        .child(text("Deck").font(p.headline()).color(p.text()).nowrap())
         .child(el().w(14.))
         .child(
             text("Cycle 14 · Vulkan 120Hz")
