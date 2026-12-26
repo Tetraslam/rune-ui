@@ -14,6 +14,11 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
     for (t, id, name, k, glyph) in TOOLS {
         let key = format!("tool-{id}");
         let active = t == s.tool;
+        let inset = if active && p.theme == DirectionTheme::RetroClassicMac {
+            1.5
+        } else {
+            0.
+        };
         let button = Button::icon_only(&key, glyph, name)
             .tone(if active {
                 ButtonTone::Primary
@@ -41,7 +46,7 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
                         (true, DirectionTheme::RetroWin95) => p.text(),
                         _ => ButtonTone::Primary.material(p).ink,
                     })
-                    .pin(None, None, Some(4.), Some(3.))
+                    .pin(None, None, Some(4. + inset), Some(3. + inset))
                     .inert()
                     .a11y_hidden(),
             );
