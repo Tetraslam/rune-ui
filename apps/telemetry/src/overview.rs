@@ -422,7 +422,15 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
         rune_ui::Density::Roomy => (42., 44.),
     };
     let table_h = header + stride * SERVICES.len() as f32;
-    let plot_h = (h - if alarm { 318. + alert_h } else { 338. } - table_h).clamp(100., 320.);
+    // The manuscript's taller chart titles would cost a whole row after trimming.
+    let chrome = if alarm {
+        318. + alert_h
+    } else if p.theme == DirectionTheme::IlluminatedManuscript {
+        346.
+    } else {
+        338.
+    };
+    let plot_h = (h - chrome - table_h).clamp(100., 320.);
     let trim = row_trim(cx, p, "fleet-slot", stride, header);
     // Hold-to-confirm and the uptime clock should not tessellate either plot.
     let version = (

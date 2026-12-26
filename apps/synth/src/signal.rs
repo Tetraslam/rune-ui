@@ -17,9 +17,10 @@ fn gain(drive: f32) -> f32 {
 fn poles(r: f32, q: f32) -> (f32, f32) {
     (1. - r * r, r / q)
 }
-fn response(freq: f32, cut: f32, res: f32, drive: f32) -> f32 {
+// Plot the filter relative to DC. Drive belongs to the downstream saturator.
+fn response(freq: f32, cut: f32, res: f32) -> f32 {
     let (a, b) = poles(freq / cut, quality(res));
-    drive * 0.09 - 10. * (a * a + b * b).log10()
+    -10. * (a * a + b * b).log10()
 }
 // Band-limit to the smaller of audio Nyquist and the displayed sample budget.
 // Lanczos sigma rounds a discontinuity without oscillations on the ramp.
@@ -101,7 +102,7 @@ pub fn screen(s: &Synth, p: Paint, scope: bool, w: f32, h: f32) -> El {
         let y = if scope {
             0.5 - 0.42 * trace(&partials, 0.5 + 2. * t, cut, res, drive, env)
         } else {
-            (30. - response(20. * 1000_f32.powf(t), cut, res, drive)) / 72.
+            (30. - response(20. * 1000_f32.powf(t), cut, res)) / 72.
         };
         points.push([w * t, h * y.clamp(0.01, 0.99)]);
     }
@@ -183,7 +184,9 @@ mod tests {
     use super::*;
     #[test]
     fn knee_follows_cutoff_and_peak_follows_resonance() {
-        let db = |f, c, q| response(f, c, q, 0.);
+        let db = response;
+        assert_eq!(db(0., 1800., 42.), 0.);
+        assert!(db(20., 1800., 42.).abs() < 0.001);
         assert!(db(2000., 2000., 90.) > db(2000., 2000., 42.) + 10.);
         assert!(db(2000., 2000., 42.) > db(2000., 200., 42.) + 40.);
         assert!((db(10000., 200., 0.) - db(20000., 200., 0.) - 12.).abs() < 0.1);

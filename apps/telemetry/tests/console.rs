@@ -175,6 +175,30 @@ fn scenes_and_navigation() {
 }
 
 #[test]
+fn resting_fleet_shows_the_entire_replicator_row() {
+    for &theme in rune_ui::DirectionTheme::VANGUARD {
+        for dark in [false, true] {
+            let mut rt = telemetry::app().headless_runtime((1280., 800.), Env::new(dark, 2.));
+            rt.state.appearance(theme, dark);
+            rt.frame(0.);
+            rt.settle_all();
+            rt.frame(0.02);
+            let row = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("replicator") && !e.exiting)
+                .unwrap_or_else(|| panic!("{theme:?} dark={dark}: missing replicator"));
+            assert!(
+                row.rect[3] > 0. && row.visible[3] >= row.rect[3] - 0.5,
+                "{theme:?} dark={dark}: {:?} vs {:?}",
+                row.visible,
+                row.rect
+            );
+        }
+    }
+}
+
+#[test]
 fn scene_matrix_has_live_content() {
     use rune_ui::DirectionTheme::*;
     let spec = spec();

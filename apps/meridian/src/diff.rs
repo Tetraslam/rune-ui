@@ -138,6 +138,15 @@ struct Line<'a> {
     src: &'a str,
     peer: Option<&'a str>,
 }
+fn wash(p: Paint, deletion: bool) -> Color {
+    let tint = if deletion { p.danger() } else { p.success() };
+    let strength = match (p.dark(), p.theme, deletion) {
+        (true, DirectionTheme::Blueprint, true) => 0.17,
+        (true, _, _) => 0.11,
+        _ => 0.08,
+    };
+    mix_srgb(p.spec.bg_panel, tint, strength)
+}
 fn line(p: Paint, l: Line<'_>, split: bool) -> El {
     let (mark, tint) = match (l.old, l.new) {
         (0, 0) => (" ", p.muted()),
@@ -148,7 +157,7 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
     let bg = if mark == " " {
         p.spec.bg_panel
     } else {
-        mix_srgb(p.spec.bg_panel, tint, if p.dark() { 0.11 } else { 0.08 })
+        wash(p, l.new == 0)
     };
     let number = |n| {
         row()
@@ -605,8 +614,8 @@ fn syntax_and_changes_have_contrast_on_their_own_washes() {
     for &theme in DirectionTheme::VANGUARD {
         for dark in [false, true] {
             let p = Paint::themed(theme, dark, theme.recommended_density(), 2.);
-            for tint in [p.success(), p.danger()] {
-                let bg = mix_srgb(p.spec.bg_panel, tint, if dark { 0.11 } else { 0.08 });
+            for (deletion, tint) in [(false, p.success()), (true, p.danger())] {
+                let bg = wash(p, deletion);
                 let row = code(
                     p,
                     "    let grain = WashParams::new(origin, 7); // tile",

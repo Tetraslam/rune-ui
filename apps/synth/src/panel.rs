@@ -4,9 +4,6 @@ use rune_ui::{audio_controls::RotaryKnob, color::mix_srgb, physics::Detent};
 fn space() -> El {
     el().grow(1.)
 }
-fn rule(p: Paint) -> El {
-    el().w_full().h(1.).fill(p.spec.border)
-}
 fn mono(p: Paint, v: impl Into<String>) -> El {
     text(v.into()).font(p.mono()).color(p.text()).nowrap()
 }
@@ -417,7 +414,20 @@ fn tracks(s: &Synth, p: Paint) -> El {
         )
 }
 pub fn studio(s: &Synth, p: Paint, (w, h): (f32, f32)) -> El {
-    let bh = (h * 0.36).min(380.);
+    let double = matches!(p.spec.idiom.divider, rune_ui::Divider::Double);
+    let rule = |key: &str| {
+        if double {
+            rune_ui::ornament::divider(p, key)
+        } else {
+            el().w_full().h(1.).fill(p.spec.border)
+        }
+    };
+    let extra = if double {
+        rune_ui::ornament::divider_height(p) - 1.
+    } else {
+        0.
+    };
+    let bh = (h * 0.36).min(380.) - 4. * extra;
     let half = (w - 1.) / 2.;
     let mut knobs = row().w_full().h(148.).center_y();
     for (i, k) in [
@@ -481,8 +491,13 @@ pub fn studio(s: &Synth, p: Paint, (w, h): (f32, f32)) -> El {
         .w_full()
         .h_full()
         .fill(p.spec.bg_panel)
+        .children(if p.theme == DirectionTheme::ArtDeco {
+            rune_ui::ornament::backdrop(p)
+        } else {
+            Vec::new()
+        })
         .child(rail(s, p))
-        .child(rule(p))
+        .child(rule("rail-rule"))
         .child(
             row()
                 .w_full()
@@ -490,11 +505,11 @@ pub fn studio(s: &Synth, p: Paint, (w, h): (f32, f32)) -> El {
                 .child(el().w(1.).h(bh).fill(p.spec.border))
                 .child(bay(s, p, half, bh, true)),
         )
-        .child(rule(p))
+        .child(rule("scope-rule"))
         .child(knobs)
-        .child(rule(p))
+        .child(rule("knobs-rule"))
         .child(tracks(s, p))
-        .child(rule(p))
+        .child(rule("tracks-rule"))
         .child(footer)
 }
 pub fn routing(s: &Synth, p: Paint) -> El {
