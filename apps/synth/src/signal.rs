@@ -1,51 +1,86 @@
 use super::*;
-use rune::{Shape, canvas};
-use rune_ui::{audio_controls::LevelMeter, color::srgb};
+use rune::{Color, Shape, canvas, el};
+use rune_ui::{
+    audio_controls::LevelMeter,
+    color::{mix_srgb, srgb},
+};
 use std::f32::consts::TAU;
 
-// Two-pole low-pass magnitude, plotted against a three-decade frequency axis.
-fn response(freq: f32, cut: f32, res: f32, drive: f32) -> f32 {
-    let r = freq / cut;
-    let q = 0.54 * 16_f32.powf(res / 100.);
-    drive * 0.09 - 10. * ((1. - r * r).powi(2) + (r / q).powi(2)).log10()
+const ROOT: f32 = 110.;
+fn quality(res: f32) -> f32 {
+    0.54 * 16_f32.powf(res / 100.)
 }
-// Truncate the Fourier series before Nyquist. Four samples per pixel below
-// also smooth the corners introduced by the saturator.
-fn trace(wave: usize, phase: f32, cut: f32, drive: f32, env: f32) -> f32 {
-    let cutoff = cut * 2_f32.powf(env * 0.02 * (1. - phase.fract()));
+fn gain(drive: f32) -> f32 {
+    10_f32.powf(drive * 0.09 / 20.)
+}
+// Real and imaginary components of the denominator of H(jw).
+fn poles(r: f32, q: f32) -> (f32, f32) {
+    (1. - r * r, r / q)
+}
+fn response(freq: f32, cut: f32, res: f32, drive: f32) -> f32 {
+    let (a, b) = poles(freq / cut, quality(res));
+    drive * 0.09 - 10. * (a * a + b * b).log10()
+}
+// Band-limit to the smaller of audio Nyquist and the displayed sample budget.
+// Lanczos sigma rounds a discontinuity without oscillations on the ramp.
+fn oscillator(wave: usize, samples_per_period: usize) -> Vec<f32> {
+    let limit = (samples_per_period / 2).min((24000. / ROOT) as usize);
+    (1..=if wave == 3 { 1 } else { limit })
+        .map(|n| {
+            let k = n as f32;
+            let x = TAU * 0.5 * k / (limit + 1) as f32;
+            let amplitude = match wave {
+                0 => -4. / (TAU * k),
+                1 if n % 2 == 1 => 8. / (TAU * k),
+                2 if n % 2 == 1 => 32. * (k * TAU / 4.).sin() / (TAU * k).powi(2),
+                3 => 1.,
+                _ => 0.,
+            };
+            amplitude * x.sin() / x
+        })
+        .collect()
+}
+// Solve the steady-state two-pole response per partial (including phase).
+// Rotate the phasor instead of calling sin and cos for every harmonic.
+fn trace(partials: &[f32], phase: f32, cut: f32, res: f32, drive: f32, env: f32) -> f32 {
+    let phase = phase.rem_euclid(1.);
+    let cutoff = cut * 2_f32.powf(env * 0.02 * (1. - phase));
+    let q = quality(res);
+    let (sin, cos) = (phase * TAU).sin_cos();
+    let (mut s, mut c) = (sin, cos);
     let mut y = 0.;
-    for n in 1..=48 {
-        let k = n as f32;
-        let a = match wave {
-            0 => -0.637 / k,
-            1 if n % 2 == 1 => 1.273 / k,
-            2 if n % 2 == 1 => 0.811 * (k * TAU / 4.).sin() / k.powi(2),
-            3 if n == 1 => 1.,
-            _ => continue,
-        };
-        let r = k * 110. / cutoff;
-        y += a * (phase * TAU * k - 2. * r.atan()).sin() / (1. + r * r);
+    for (i, &amp) in partials.iter().enumerate() {
+        let (a, b) = poles((i + 1) as f32 * ROOT / cutoff, q);
+        y += amp * (a * s - b * c) / (a * a + b * b);
+        (s, c) = (s * cos + c * sin, c * cos - s * sin);
     }
-    (y * (1. + drive * 0.026)).tanh()
+    (y * gain(drive)).tanh()
+}
+pub fn signal_color(p: Paint) -> Color {
+    match p.theme {
+        DirectionTheme::BraunFunctionalism => srgb(if p.dark() { 0xff773e } else { 0xe3480d }),
+        DirectionTheme::EvangelionNerv => srgb(0xff751d),
+        DirectionTheme::RetroClassicMac => p.text(),
+        DirectionTheme::HardwareSpecimen => srgb(if p.dark() { 0x70ffc0 } else { 0x01785e }),
+        _ => p.accent_fill(),
+    }
 }
 pub fn screen(s: &Synth, p: Paint, scope: bool, w: f32, h: f32) -> El {
     let [cut, res, drive, env, _, _] = s.knobs.map(|k| k.value());
     let ink = p.text();
-    let led = match p.theme {
-        DirectionTheme::BraunFunctionalism => srgb(if p.dark() { 0xff773e } else { 0xe3480d }),
-        DirectionTheme::HardwareSpecimen => srgb(if p.dark() { 0x70ffc0 } else { 0x01785e }),
-        _ => p.accent_fill(),
-    };
+    let led = signal_color(p);
     let mut shape = Shape::new();
-    for i in 0..=8 {
-        let y = i as f32 * h / 8.;
+    let divisions = if scope { 8 } else { 12 };
+    for i in 1..divisions {
+        let y = i as f32 * h / divisions as f32;
+        let zero = i == if scope { 4 } else { 5 };
         shape = shape.stroke(
             vec![[0., y], [w, y]],
-            if i == 4 { 1.2 } else { 0.7 },
-            ink.alpha(0.19),
+            if zero { 1.2 } else { 0.7 },
+            ink.alpha(if zero { 0.42 } else { 0.17 }),
         );
     }
-    for i in 0..=if scope { 16 } else { 27 } {
+    for i in 1..if scope { 16 } else { 27 } {
         let x = if scope {
             i as f32 / 16.
         } else {
@@ -53,26 +88,20 @@ pub fn screen(s: &Synth, p: Paint, scope: bool, w: f32, h: f32) -> El {
         } * w;
         shape = shape.stroke(vec![[x, 0.], [x, h]], 0.7, ink.alpha(0.17));
     }
-    let mut points = vec![];
-    let count = (w * 1.5) as usize;
+    // Sample both periods on the same phase grid, including both edges.
+    let count = ((w * 2.) as usize).max(4).next_multiple_of(4);
+    let mut points = Vec::with_capacity(count + 1);
+    let partials = if scope {
+        oscillator(s.wave, count / 2)
+    } else {
+        Vec::new()
+    };
     for i in 0..=count {
         let t = i as f32 / count as f32;
         let y = if scope {
-            0.5 - 0.42
-                * (0..4)
-                    .map(|j| {
-                        trace(
-                            s.wave,
-                            2. * (t + j as f32 / (4. * count as f32)),
-                            cut,
-                            drive,
-                            env,
-                        )
-                    })
-                    .sum::<f32>()
-                / 4.
+            0.5 - 0.42 * trace(&partials, 0.5 + 2. * t, cut, res, drive, env)
         } else {
-            (24. - response(20. * 1000_f32.powf(t), cut, res, drive)) / 72.
+            (30. - response(20. * 1000_f32.powf(t), cut, res, drive)) / 72.
         };
         points.push([w * t, h * y.clamp(0.01, 0.99)]);
     }
@@ -97,12 +126,37 @@ pub fn screen(s: &Synth, p: Paint, scope: bool, w: f32, h: f32) -> El {
     if p.dark() {
         shape = shape.stroke(points.clone(), 6., led.alpha(0.12));
     }
-    canvas(shape.stroke(points, 2.1, led).view_box(w, h))
+    let mut well = el()
         .size(w, h)
-        .inert()
-        .a11y_hidden()
+        .fill(mix_srgb(
+            p.spec.bg_panel,
+            Color::BLACK,
+            if p.dark() { 0.28 } else { 0.04 },
+        ))
+        .child(
+            canvas(shape.stroke(points, 2., led).view_box(w, h))
+                .size(w, h)
+                .inert()
+                .a11y_hidden(),
+        );
+    well = if p.theme == DirectionTheme::RetroWin95 {
+        well.border_sides([2., 0., 0., 2.], srgb(0x555555)).child(
+            el().absolute(0., 0.)
+                .size(w, h)
+                .border_sides([0., 2., 2., 0.], Color::WHITE)
+                .inert(),
+        )
+    } else {
+        well.border(1., ink.alpha(0.4))
+    };
+    well.inert().a11y_hidden()
 }
-pub fn meter(s: &Synth, p: Paint) -> El {
+pub fn meter(s: &Synth, p: Paint, height: f32) -> El {
+    if s.next.is_none() {
+        return LevelMeter::stereo("out", -60., -60.)
+            .height(height)
+            .build(p);
+    }
     let pan = s.knobs[4].value() / 100.;
     let levels = |i: usize| {
         let mut v = 0.;
@@ -120,6 +174,7 @@ pub fn meter(s: &Synth, p: Paint) -> El {
     let db = |v: f32, side: f32| 20. * (v * (1. + pan * side).sqrt()).max(0.001).log10();
     let now = levels(s.step);
     LevelMeter::stereo("out", db(now, -1.), db(now, 1.))
+        .height(height)
         .peaks(db(peak, -1.), db(peak, 1.))
         .build(p)
 }
@@ -134,13 +189,23 @@ mod tests {
         assert!((db(10000., 200., 0.) - db(20000., 200., 0.) - 12.).abs() < 0.1);
     }
     #[test]
+    fn saw_edge_rings_then_settles() {
+        let saw = oscillator(0, 440);
+        let step = |periods: f32, res| trace(&saw, periods * ROOT / 5600., 5600., res, 24., 0.);
+        let swing = |n: f32, res| step(n, res) - step(n + 0.5, res);
+        assert!(swing(1., 86.) > 0.8);
+        assert!(swing(1., 86.) > 6. * swing(1., 42.));
+        assert!(swing(8., 86.).abs() < 0.05);
+    }
+    #[test]
     fn bounded_two_cycle_scope() {
         for wave in 0..4 {
+            let partials = oscillator(wave, 440);
             for cut in [80., 1800., 14000.] {
                 for env in [-100., 0., 100.] {
                     for i in 0..100 {
                         let phase = i as f32 / 100.;
-                        let sample = |t| trace(wave, t, cut, 100., env);
+                        let sample = |t| trace(&partials, t, cut, 86., 100., env);
                         assert!(sample(phase).abs() <= 1.);
                         assert!((sample(phase) - sample(phase + 1.)).abs() < 0.001);
                     }

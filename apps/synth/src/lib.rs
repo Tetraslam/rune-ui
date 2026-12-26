@@ -234,7 +234,7 @@ fn view(s: &Synth, cx: &mut Cx<Synth>) -> El {
             "Signal path",
             |s: &mut Synth| s.sheet = Sheet::None,
         )
-        .meta("Mono source   /   stereo return")
+        .meta("Mono source · stereo return")
         .focus_return("patch")
         .mount(p, &mut layers),
         Sheet::Guard | Sheet::Keys => {
