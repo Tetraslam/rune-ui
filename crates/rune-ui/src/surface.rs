@@ -350,6 +350,7 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
         SurfaceStyle::HardOffset => {
             let offset = lift
                 * match level {
+                    SurfaceLevel::Floating | SurfaceLevel::Overlay if p.theme == Neobrutalism => 0.0,
                     SurfaceLevel::Panel => 0.0,
                     SurfaceLevel::Card => 3.0,
                     SurfaceLevel::Floating => 4.0,
@@ -574,6 +575,7 @@ pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
             .box_shadow(Shadow { y: 1.5, inset: true, color: Color::BLACK.alpha(0.14), ..Shadow::default() })
             .box_shadow(Shadow { y: -0.5, inset: true, color: Color::WHITE.alpha(if p.dark() { 0.08 } else { 0.7 }), ..Shadow::default() }),
         SurfaceStyle::BevelClassic => bevel(el, p, false),
+        SurfaceStyle::HardOffset if p.theme == crate::DirectionTheme::Neobrutalism => el,
         SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {
             if active { el.box_shadow(offset_shadow(2.0 * p.spec.lift, p.spec.shadow_color)) } else { el }
         }
@@ -644,7 +646,7 @@ pub enum KeyLook {
     Gel,
     /// A ruled outline and nothing else.
     Outlined,
-    /// A white key with a black frame and a hard shadow.
+    /// A flat key with an ink frame.
     Hard,
     /// A box drawn by hand.
     Drawn,
@@ -738,15 +740,7 @@ pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
                     )
                 }
                 KeyLook::Outlined => (p.corner(cap, cap_radius).border(s.border_width.clamp(1.0, 1.5), s.border_strong), p.muted()),
-                KeyLook::Hard if p.theme == crate::DirectionTheme::KineticMenu =>
-                    (cap.fill(s.bg_control).border(1., s.border_strong), p.text()),
-                KeyLook::Hard => (
-                    p.corner(cap, cap_radius)
-                        .fill(s.bg_control)
-                        .border(1.5, s.border_strong)
-                        .box_shadow(Shadow { x: 1.5, y: 1.5, blur: 0.0, color: s.shadow_color, ..Shadow::default() }),
-                    p.text(),
-                ),
+                KeyLook::Hard => (cap.fill(s.bg_control).border(1., s.border_strong), p.text()),
                 KeyLook::Drawn => (cap.children(crate::sketch::frame(p, s.border)), p.muted()),
                 KeyLook::Written => (cap, p.faint()),
             };

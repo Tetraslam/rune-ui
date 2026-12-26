@@ -11,7 +11,7 @@ use crate::material::{self, SCRIBBLE_BAND, Texture};
 use crate::theme::Paint;
 
 /// How far a stroke runs past the corner it meets.
-const OVERSHOOT: f32 = 3.0;
+const OVERSHOOT: f32 = 1.5;
 /// How far inside the box's edge a stroke's centre line sits.
 const INSET: f32 = 1.0;
 
@@ -50,7 +50,7 @@ pub fn rule(p: Paint, key: &str, color: Color, height: f32) -> El {
 
 /// A hand-drawn underline pinned to the foot of its parent.
 pub fn underline(p: Paint, key: &str, color: Color) -> Option<El> {
-    Some(stroke(p, key, Texture::ScribbleAlt, color)?.pin(Some(-2.0), None, Some(-2.0), Some(-SCRIBBLE_BAND / 2.0)).h(SCRIBBLE_BAND))
+    Some(stroke(p, key, Texture::ScribbleAlt, color)?.pin(Some(0.0), None, Some(0.0), Some(-SCRIBBLE_BAND / 2.0)).h(SCRIBBLE_BAND))
 }
 
 /// A hand-drawn upright rule down the middle of an element `width` points wide.

@@ -221,7 +221,7 @@ impl DirectionTheme {
             Self::IlluminatedManuscript => "Vellum and iron-gall ink, rubrication for what begins, gold for the frame.",
             Self::UkiyoeWoodblock => "Flat pigment planes, a sumi key line, a bokashi sky, the title in a cartouche.",
             Self::RisographZine => "Two spot inks on uncoated stock, the second printed a point out of register.",
-            Self::HandDrawnSketch => "A whiteboard by day, a chalkboard by night: a marker hand and hachure fills.",
+            Self::HandDrawnSketch => "Archival paper by day, a drafting board by night: pen rules and hatched fields.",
             Self::HardwareSpecimen => "A documented machine: light type, mono field names, a cell grid, green for live.",
             Self::BraunFunctionalism => "Off-white and grey, black keys, one signal: orange by day, the ET55's yellow by night.",
             Self::RawText => "The page is a plain-text document. Markdown is the chrome; links are blue.",
@@ -240,7 +240,7 @@ impl DirectionTheme {
             Self::RetroWin95 => "Grey control surfaces, raised to press and sunken to fill, a solid navy caption.",
             Self::FrutigerAero => "Sky and water behind glass. Gloss is kept for what you can press.",
             Self::GameBoyDmg => "Olive LCD by day, backlit phosphor by night. Selection reverses the cells.",
-            Self::Pico8 => "Sixteen fixed colours, a red caption bar, flat fills with no rims.",
+            Self::Pico8 => "Sixteen console colours, pixel lettering and a red or plum caption bar.",
         }
     }
 

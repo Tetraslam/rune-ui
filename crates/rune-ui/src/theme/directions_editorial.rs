@@ -287,14 +287,18 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .open_forms()
         .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
 
-        // A whiteboard by day, a chalkboard by night: a marker hand, hachure where you write,
-        // and chrome that keeps its geometry.
+        // Archival paper and drafting slate. Keep the hatch quieter than the pen.
         DirectionTheme::HandDrawnSketch => (if dark {
-            d.surfaces(0x18201c, 0x18201c, 0x1c2520, 0x1c2520, 0x222c27).inks(0xecece4, 0xffd43b)
+            d.surfaces(0x111d22, 0x15252b, 0x1b2b31, 0x203239, 0x263a41)
+                .inks(0xfaf5df, 0xffda72)
+                .quiet_inks(0xd5ddda, 0xb4c1c1)
+                .select(0x345662)
         } else {
-            d.surfaces(0xf4f3ee, 0xf4f3ee, 0xfdfdfb, 0xfdfdfb, 0xffffff).inks(0x1e1e1e, 0x1864ab)
+            d.surfaces(0xf4ead4, 0xf8efd9, 0xfff8e8, 0xfffcf2, 0xfffdf7)
+                .inks(0x262421, 0x124f89)
+                .quiet_inks(0x524c42, 0x686154)
         })
-        .borders(if dark { 0xecece4 } else { 0x1e1e1e }, if dark { 0x8d968f } else { 0x8a8a86 })
+        .borders(if dark { 0xecece4 } else { 0x1e1e1e }, if dark { 0x819993 } else { 0x958875 })
         .shadow(if dark { 0x0c100e } else { 0x1e1e1e })
         .build_of(SurfaceStyle::PrintOutline, 1.5, RADII_SQUARE, false)
         .lift(0.0)
@@ -307,6 +311,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .display_scale(1.06)
                 .body(Family::Sans, 450.0, 620.0)
                 .label(Family::Sans, 620.0, 0.1)
+                .meta(Family::Mono)
                 .reading(Family::Sans, 14.5, 23.0),
         )
         .idiom(
@@ -318,9 +323,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Ring),
         )
         .ground(Texture::Dots, if dark { 0.16 } else { 0.18 })
-        .field(Texture::Hatch, if dark { 0.10 } else { 0.08 })
+        .field(Texture::Hatch, if dark { 0.065 } else { 0.05 })
         .sidebar_fade(1.0)
-        .feel(MotionProfile::Lively, ShellStyle::FloatingPanel, Density::Standard),
+        .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
 
         _ => d,
     };
