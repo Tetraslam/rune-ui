@@ -345,6 +345,17 @@ fn audit<S: 'static>(rt: &mut Runtime<S>, wait: bool) -> Vec<(&'static str, Stri
 // accidentally turn an early release into a completed hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Input {
+    Pad,
+    Accent,
+    Paint,
+    Sweep,
+    DropDial,
+    BankA,
+    BankB,
+    Play,
+    Pause,
+    Patch,
+    Guard,
     FileNext,
     FilePrev,
     Split,
@@ -407,7 +418,31 @@ impl Walk {
     fn episode(&mut self, id: &str, c: Case) -> Vec<Step> {
         use Input::*;
         let mut steps = Vec::new();
-        if !matches!(id, "meridian" | "atelier") {
+        if id == "synth" {
+            // Complete every gesture and stop the transport before the idle probe.
+            for _ in 0..4 {
+                let event = self.pick(&[
+                    Pad, Paint, Sweep, BankA, BankB, Play, Patch, Guard, Commands,
+                ]);
+                let delay = 16 + self.draw(24);
+                steps.push(Step(event, delay));
+                match event {
+                    Pad if self.draw(2) == 0 => steps.push(Step(Accent, 1 + self.draw(12))),
+                    Sweep => steps.push(Step(self.pick(&[Cancel, DropDial]), 4 + self.draw(16))),
+                    Play => {
+                        steps.push(Step(self.pick(&[BankA, BankB, Pad]), 18 + self.draw(32)));
+                        steps.push(Step(Pause, 1 + self.draw(12)));
+                    }
+                    Guard | Patch | Commands => {
+                        if event == Guard && self.draw(2) == 0 {
+                            steps.push(Step(EarlyRelease, 20 + self.draw(12)));
+                        }
+                        steps.push(Step(Escape, 36 + self.draw(12)));
+                    }
+                    _ => {}
+                }
+            }
+        } else if !matches!(id, "meridian" | "atelier") {
             for i in 0..c.tape.len() {
                 steps.push(Step(Tape(i), 1 + self.draw(20)));
                 let interrupt = match self.draw(7) {
@@ -480,6 +515,31 @@ fn send<S: Demo>(rt: &mut Runtime<S>, c: Case, input: Input) -> Result {
     use Action::{Char, Tap};
     use Input::*;
     let action = match input {
+        Pad => Tap("seq-1"),
+        Accent => {
+            rt.key(KeyEvent {
+                key: Key::Text(" ".into()),
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+            });
+            return Ok(());
+        }
+        Paint => {
+            dispatch(rt, Action::Down("seq-5"))?;
+            Action::Up("seq-7")
+        }
+        Sweep => {
+            dispatch(rt, Action::Down("pan"))?;
+            Action::DragBy(0., 43., false)
+        }
+        DropDial => Action::DragBy(0., 0., true),
+        BankA => Tap("pattern-0"),
+        BankB => Tap("pattern-1"),
+        Play | Pause => Tap("play"),
+        Patch => Char("p"),
+        Guard => Tap("clear"),
         FileNext => Char("j"),
         FilePrev => Char("k"),
         Split => Char("s"),
@@ -599,12 +659,68 @@ impl Cad {
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct Studio {
+    bank: usize,
+    pads: [[u8; 64]; 4],
+    playing: [bool; 4],
+    pan: f32,
+    dragging: bool,
+}
+impl Studio {
+    fn read<S: Demo>(state: &S) -> Option<Self> {
+        let s = (state as &dyn std::any::Any).downcast_ref::<synth::Synth>()?;
+        Some(Self {
+            bank: s.bank,
+            pads: s
+                .patterns
+                .each_ref()
+                .map(|p| std::array::from_fn(|i| p.velocity(i / 16, i % 16).unwrap_or(u8::MAX))),
+            playing: s.patterns.each_ref().map(|p| p.playhead.is_some()),
+            pan: s.knobs[4].value(),
+            dragging: s.knobs[4].is_dragging(),
+        })
+    }
+    fn advance(&mut self, input: Input, origin: &mut f32) {
+        use Input::*;
+        let pads = &mut self.pads[self.bank];
+        match input {
+            Pad => pads[1] = u8::from(pads[1] == 0),
+            Accent => pads[1] = if pads[1] == 2 { 1 } else { 2 },
+            Paint => {
+                let velocity = u8::from(pads[5] == 0);
+                pads[5..8].fill(velocity);
+            }
+            Play | Pause => self.playing[self.bank] = input == Play,
+            BankA | BankB => {
+                let bank = usize::from(input == BankB);
+                self.playing.swap(self.bank, bank);
+                self.bank = bank;
+            }
+            Sweep => {
+                *origin = self.pan;
+                self.pan = (self.pan - 50.).max(-100.);
+                self.dragging = true;
+            }
+            Cancel if self.dragging => {
+                self.pan = *origin;
+                self.dragging = false;
+            }
+            DropDial => self.dragging = false,
+            _ => {}
+        }
+    }
+}
 fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
     use Input::*;
     let mut faults = Vec::new();
     let mut rt = a.mount::<S>(c, false);
     rt.frame(0.);
     let mut interrupted = false;
+    let mut studio = (!steps.iter().any(|s| matches!(s.0, Tape(_))))
+        .then(|| Studio::read(&rt.state))
+        .flatten();
+    let mut origin = 0.;
     for (index, &Step(input, ticks)) in steps.iter().enumerate() {
         let before = Cad::read(&rt.state);
         let heading = |r: &Runtime<S>| {
@@ -660,6 +776,11 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
                 .any(|e| !e.exiting && e.key.as_deref() == Some(k))
         };
         let ok = match input {
+            Patch => live("routing-panel"),
+            Guard => live("confirm"),
+            Escape if S::ID == "synth" && studio.is_some() => {
+                !live("routing-panel") && !live("confirm") && !live("palette-search")
+            }
             Commands => live("palette-search"),
             Search => rt.presented_focus_key() == Some("palette-search"),
             FileNext | FilePrev => heading(&rt).is_some_and(|h| Some(h) != old_heading),
@@ -689,6 +810,17 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
                 detail: format!("{input:?}"),
             });
         }
+        if let Some(model) = &mut studio {
+            model.advance(input, &mut origin);
+            if Studio::read(&rt.state).as_ref() != Some(model) {
+                faults.push(Fault {
+                    index,
+                    rule: "synth transition",
+                    detail: format!("{input:?}: bank, pattern, playhead or pan diverged"),
+                });
+                break;
+            }
+        }
         if let Some(before) = before
             && let Some(after) = Cad::read(&rt.state)
             && !before.valid(input, &after, live("command-card"))
@@ -706,6 +838,17 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
 fn parse(c: Case, raw: &str) -> Result<Vec<Step>> {
     use Input::*;
     const NAMES: &[Input] = &[
+        Pad,
+        Accent,
+        Paint,
+        Sweep,
+        DropDial,
+        BankA,
+        BankB,
+        Play,
+        Pause,
+        Patch,
+        Guard,
         FileNext,
         FilePrev,
         Split,
@@ -780,7 +923,7 @@ pub fn check<S: Demo>(o: &crate::Options, cases: &[Case]) -> Result {
     let mut count = 0;
     let mut total = 0;
     while count < o.steps {
-        let domain = matches!(S::ID, "meridian" | "atelier") && o.name.is_none();
+        let domain = matches!(S::ID, "meridian" | "atelier" | "synth") && o.name.is_none();
         let c = if domain {
             cases[0]
         } else {
@@ -864,6 +1007,10 @@ mod tests {
                 panic!("{raw} @{} {} {}", f.index, f.rule, f.detail);
             }
         }
+        exercise::<synth::Synth>("Pad@6,Accent@8,Paint@4,Play@24,BankB@22,Pause@4,Wait@240");
+        exercise::<synth::Synth>(
+            "Sweep@8,Cancel@4,Patch@36,Escape@36,Guard@24,EarlyRelease@24,Escape@36,Wait@240",
+        );
         exercise::<meridian::Meridian>("Merge@33,EarlyRelease@8,AbortRewind@4,Escape@18,Wait@240");
         exercise::<meridian::Meridian>("Draft@6,Write@8,Post@22,Resolve@6,Wait@240");
         exercise::<atelier::Atelier>("Chamfer@12,Commands@16,Escape@17,Escape@2,Wait@240");

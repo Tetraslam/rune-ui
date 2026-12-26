@@ -16,14 +16,14 @@ use std::{
 use tape::*;
 type Result<T = ()> = std::result::Result<T, String>;
 const HELP: &str = "rune-ui-lab gate|audit-gpu|loupe|filmstrip|perf|bench|gallery|fuzz [CASE|--all]
-  --app showcase|kaleidoscope|telemetry|folio|meridian|atelier|all --theme ID|vanguard|all
+  --app showcase|kaleidoscope|telemetry|folio|meridian|atelier|synth|all --theme ID|vanguard|all
   --appearance light|dark|both --scale 1|1.25|1.5|2 --size WxH [--jobs N]
   loupe --out DIR [--strict] [--key SELECTOR] [--zoom 4|8] [--pad PX]
   filmstrip --out FILE.png [--crop SELECTOR] [--frames N] [--fps N] [--diff]
   audit-gpu [--out DIR] [--jobs N]
   perf [--runs N] [--json FILE] [--budget-p99-ms MS] [--budget-cold-ms MS]
   bench [--scale 1.25|1.5] [--runs 3] [--budget 8.33] [--budget-cold-ms MS] [--json FILE] (release only)
-  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio|meridian|atelier] [--contact-sheet] [--min-delta-e 1.5]
+  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio|meridian|atelier|synth] [--scene NAME] [--contact-sheet] [--min-delta-e 1.5]
   fuzz [--seed N] [--steps N] [--trace Compose,Esc,Wait]
   shader-proof [--scale N]
 
@@ -37,6 +37,7 @@ struct Registration {
     theme: DirectionTheme,
     dark: bool,
     cases: &'static [Case],
+    scenes: fn() -> Vec<&'static str>,
     run: fn(&Options, DirectionTheme) -> Result,
 }
 const fn register<S: Demo>(theme: DirectionTheme, dark: bool) -> Registration {
@@ -45,6 +46,7 @@ const fn register<S: Demo>(theme: DirectionTheme, dark: bool) -> Registration {
         theme,
         dark,
         cases: S::CASES,
+        scenes: || S::spec().scenes.iter().map(|s| s.0).collect(),
         run: run::<S>,
     }
 }
@@ -55,6 +57,7 @@ const APPS: &[Registration] = &[
     register::<rune_ui_folio::Folio>(EditorialGrandeur, false),
     register::<meridian::Meridian>(HardwareSpecimen, true),
     register::<atelier::Atelier>(BraunFunctionalism, true),
+    register::<synth::Synth>(BraunFunctionalism, false),
 ];
 const VANGUARD: &[DirectionTheme] = DirectionTheme::VANGUARD;
 fn main() -> ExitCode {
@@ -74,6 +77,7 @@ struct Options {
     key: Option<String>,
     diff: bool,
     sheet: bool,
+    scene: Option<String>,
     zoom: usize,
     pad: usize,
     frames: usize,
@@ -107,6 +111,7 @@ fn cli() -> Result {
         key: None,
         diff: false,
         sheet: false,
+        scene: None,
         zoom: 4,
         pad: 6,
         frames: 12,
@@ -234,6 +239,7 @@ fn cli() -> Result {
                 o.budget = Some(budget)
             }
             "--budget-cold-ms" if o.cmd == "perf" || bench => o.budget_cold_ms = Some(positive()?),
+            "--scene" if gallery => o.scene = Some(v),
             "--min-delta-e" if gallery => o.min_delta_e = positive()?,
             "--json" if o.cmd == "perf" || bench => json = Some(v),
             "--trace" if o.cmd == "fuzz" => o.trace = Some(v),
@@ -248,6 +254,15 @@ fn cli() -> Result {
     if gallery {
         if theme.is_some() || modes.is_some() || o.name.is_some() || app == "all" {
             return Err(HELP.into());
+        }
+        let registration = APPS.iter().find(|r| r.id == app).ok_or(HELP)?;
+        let scenes = (registration.scenes)();
+        let default = *scenes.first().ok_or("app has no gallery scenes")?;
+        let scene = o.scene.get_or_insert_with(|| default.into());
+        if !scenes.contains(&scene.as_str()) {
+            return Err(format!(
+                "unknown {app} scene {scene}; choose from {scenes:?}"
+            ));
         }
         theme = Some("vanguard".into());
         modes = Some(vec![false, true]);
