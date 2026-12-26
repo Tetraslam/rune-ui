@@ -102,9 +102,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         // A museum record: laid paper, a serif object title, catalogue facts in ruled field labels.
         DirectionTheme::MuseumArchive => (if dark {
-            d.surfaces(0x121416, 0x16191b, 0x191c1f, 0x202427, 0x282c30)
-                .inks(0xeae7df, 0xc9a056)
-                .border_strong(0x807768)
+            d.surfaces(0x13171d, 0x171c23, 0x1b2129, 0x202731, 0x272f3a)
+                .inks(0xe7ebef, 0x7fa7d4)
+                .quiet_inks(0xbac4cf, 0x9daaba)
+                .border_strong(0x5e6a78)
+                .select(0x233449)
         } else {
             d.surfaces(0xeceae4, 0xf0eee9, 0xf7f6f2, 0xfdfcf9, 0xffffff)
                 .inks(0x171716, 0x25466b)

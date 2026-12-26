@@ -1142,6 +1142,7 @@ impl ThemeDraft {
                 None => {
                     let (tint, amount) = match (self.idiom.selection, self.accent_selection) {
                         (Selection::Marker, _) => (accent, if dark { 0.34 } else { 0.30 }),
+                        (Selection::Rules, true) => (accent, 0.11),
                         (Selection::Rules | Selection::Cursor, _) => (ink, 0.0),
                         (Selection::Brackets, _) => (accent, if dark { 0.10 } else { 0.07 }),
                         (_, true) => (accent, if dark { 0.18 } else { 0.12 }),

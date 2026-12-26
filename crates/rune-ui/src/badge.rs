@@ -173,7 +173,12 @@ impl AttachmentChip {
             } else if p.spec.sketch {
                 shell.fill(p.spec.bg_control).children(crate::sketch::frame(p, p.spec.border_strong))
             } else {
-                p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(p.spec.border_width.max(0.5), p.spec.border)
+                let rim = if p.theme == crate::DirectionTheme::SwissTypographic && !p.dark() {
+                    p.spec.border_strong
+                } else {
+                    p.spec.border
+                };
+                p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(p.spec.border_width.max(0.5), rim)
             };
             let mut chip = crate::interact::control(shell, p, p.k.c.hover, p.k.c.pressed)
                 .child(icon(&icons::PAPERCLIP, 12.5).color(p.muted()).a11y_hidden())

@@ -45,7 +45,10 @@ pub fn divider_in(p: Paint, key: &str, color: Color) -> El {
             .a11y_hidden()
             .child(el().key("upper").w_full().h(1.0).fill(strong))
             .child(el().key("lower").w_full().h(hair).fill(strong)),
-        Divider::Thick => el().key(key.to_owned()).w_full().h(2.0).fill(strong).a11y_hidden(),
+        Divider::Thick => {
+            let line = if p.theme == crate::DirectionTheme::KineticMenu && p.dark() { p.spec.border } else { strong };
+            el().key(key.to_owned()).w_full().h(2.0).fill(line).a11y_hidden()
+        }
         Divider::None => el().key(key.to_owned()).w_full().h(0.0).a11y_hidden(),
     }
 }
@@ -63,10 +66,10 @@ pub fn register(p: Paint, key: &str, fields: &[(&str, String)]) -> El {
         let accession = archive && i == 0;
         let mut cell = col()
             .key(format!("field-{i}"))
-            .py(6.0)
+            .py(if archive { 2.0 } else { 6.0 })
             .pr(if archive { 6. } else { 14. })
             .pl(if i == 0 && !archive { 0.0 } else { 10.0 })
-            .gap(1.0)
+            .gap(if archive { 0.5 } else { 1.0 })
             .min_w(0.0)
             .child(text(p.format_label(label)).font(p.label()).color(p.faint()).truncate())
             .child(text(value.clone()).font(p.tabular(if accession { p.mono() } else { p.row_title() }))
@@ -96,7 +99,13 @@ pub fn register(p: Paint, key: &str, fields: &[(&str, String)]) -> El {
 /// A dotted leader that takes whatever room its row has left, sitting on the copy's baseline.
 pub fn leader(p: Paint, color: Color) -> El {
     // It gives way entirely when the copy needs the room: a stub of three dots says nothing.
-    rule(p, "leader", Texture::DotRule, color, 1.5).grow(1.0).shrink().min_w(0.0).mt(7.0)
+    let line = if p.theme == crate::DirectionTheme::ArtDeco {
+        el().key("leader").h(1.5).a11y_hidden()
+            .child(rule(p, "dots", Texture::DotRule, color, 1.5).pin(Some(7.), Some(0.), Some(7.), None))
+    } else {
+        rule(p, "leader", Texture::DotRule, color, 1.5)
+    };
+    line.grow(1.0).shrink().min_w(0.0).mt(7.0)
 }
 
 /// A route bullet: a disc in one of the direction's line colours carrying `title`'s initial.
@@ -359,8 +368,11 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
         }
         Selection::Slab => vec![
             ("select-backing", under("select-backing").fill(s.shadow_color).slant(LEAN).offset(2.0, 2.0)),
-            ("select-slab", under("select-slab").fill(fill).slant(LEAN)),
+            ("select-slab", under("select-slab").fill(fill).slant(LEAN)
+                .border_sides([0., 0., 0., 4.], s.shadow_color)),
         ],
+        Selection::Rules if p.theme == crate::DirectionTheme::ArtDeco => vec![("select-rules",
+            under("select-rules").fill(fill).border_sides([1., 0., 1., 2.], s.border_strong))],
         Selection::Rules => {
             let hair = p.hair.max(0.5);
             vec![("select-rules", under("select-rules").border_sides([hair, 0.0, hair, 0.0], s.border_strong))]

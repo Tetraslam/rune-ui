@@ -44,7 +44,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         DirectionTheme::KineticMenu => (if dark {
             d.surfaces(0x0c0c0e, 0x101013, 0x141418, 0x19191e, 0x202026)
                 .inks(0xf6f6f4, 0xff3b28)
-                .borders(0xf6f6f4, 0x424247)
+                .borders(0xf6f6f4, 0x484852)
                 .shadow(0xf5c518)
         } else {
             d.surfaces(0xf4f4f0, 0xf4f4f0, 0xffffff, 0xffffff, 0xffffff)
@@ -223,9 +223,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .print_ink(0xd8b05c)
         } else {
             d.surfaces(0xf4efe4, 0xf7f2e8, 0xfbf8f0, 0xfffcf5, 0xfffdf8)
-                .inks(0x1c1610, 0x7d5a20)
-                .borders(0x9c7432, 0xd8cba9)
-                .print_ink(0x9c7432)
+                .inks(0x1c1610, 0x906113)
+                .borders(0xa67421, 0xd8cba9)
+                .print_ink(0xa67421)
         })
         .shadow(0x2a2118)
         .build_of(SurfaceStyle::PrintOutline, 1.0, RADII_SQUARE, false)
@@ -252,8 +252,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .header(HeaderStyle::Masthead),
         )
         .atmosphere(crate::theme::Atmosphere::Cornice)
+        .accent_selection()
+        // Carry the stone grain onto the ground so the sidebar veil also quiets the fan.
+        .ground(Texture::Grain, 0.025)
         .panel(Texture::Grain, 0.04)
-        .sidebar_fade(0.5)
+        .sidebar_fade(0.4)
         .open_forms()
         .feel(MotionProfile::Studio, ShellStyle::FloatingPanel, Density::Roomy),
 
@@ -466,6 +469,8 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         spec.select_ink = srgb(0x101216);
     }
     if theme == DirectionTheme::KineticMenu && dark {
+        spec.select_ink = spec.bg_window;
+        spec.select_muted = spec.select_ink;
         // A little more light for small type above the lifted modal ground.
         spec.accent_ink = srgb(0xff513f);
     }

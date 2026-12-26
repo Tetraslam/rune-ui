@@ -425,6 +425,8 @@ impl ListRow {
             r = p.corner(r, radius.min(p.spec.radii.sm)).fill(fill);
             if p.spec.idiom.selection == Selection::Gloss {
                 r = crate::surface::aqua_gel(r, p, radius);
+            } else if p.spec.idiom.selection == Selection::Slab {
+                r = r.border_sides([0., 0., 0., 4.], p.spec.shadow_color);
             }
         }
         r = r
