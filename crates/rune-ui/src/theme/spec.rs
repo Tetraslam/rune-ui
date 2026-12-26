@@ -528,6 +528,7 @@ pub enum Atmosphere {
     Cyanotype,
     VellumGold,
     Cornice,
+    DmgLcd,
 }
 
 /// What stands before a navigation item's name.

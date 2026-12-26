@@ -15,11 +15,14 @@ fn all_27_directions_have_unique_ids_and_round_trip() {
     }
     assert_eq!(ids.len(), THEME_COUNT);
     assert_eq!(THEME_COUNT, 27);
-    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..20]);
-    assert_eq!(DirectionTheme::EXPERIMENTAL, &DirectionTheme::ALL[20..]);
+    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..24]);
+    assert_eq!(DirectionTheme::EXPERIMENTAL, &DirectionTheme::ALL[24..]);
+    use DirectionTheme::*;
+    assert_eq!(&DirectionTheme::VANGUARD[20..], &[GameBoyDmg, TransitSignage, ReceiptThermal, EditorialGrandeur]);
+    assert_eq!(DirectionTheme::EXPERIMENTAL, &[HandDrawnSketch, Neobrutalism, Pico8]);
     for (i, t) in DirectionTheme::ALL.into_iter().enumerate() {
         assert_eq!(t.index(), i);
-        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 20);
+        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 24);
     }
     assert_eq!(DirectionTheme::from_id("native-material"), Some(DirectionTheme::RawText));
 }
@@ -53,6 +56,11 @@ fn vanguard_registers_rules_and_slabs_keep_distinct_inks() {
     use DirectionTheme::*;
     use color::srgb;
 
+    let print = EditorialGrandeur.spec(false);
+    assert_eq!(print.accent, srgb(0x7a1f2b));
+    assert!(wcag(print.accent, print.bg_window) >= 7.);
+    assert_eq!(print.idiom.divider, Divider::Double);
+    assert_eq!(ReceiptThermal.spec(false).idiom.divider, Divider::Dashed);
     for dark in [false, true] {
         let archive = MuseumArchive.spec(dark);
         let deco = ArtDeco.spec(dark);
@@ -130,6 +138,22 @@ fn signal_inks_and_knockouts_survive_contrast_calibration() {
     assert_eq!(SwissTypographic.spec(true).accent_ink, srgb(0xff3b30));
     assert_eq!(Lens.spec(true).select_fill, srgb(0x1e3c59));
     for dark in [false, true] {
+        let transit = Paint::themed(TransitSignage, dark, Density::Standard, 2.);
+        let s = transit.spec;
+        assert!(wcag(s.header_fill, s.header_ink) >= 7.);
+        for role in [s.status.success, s.status.warning, s.status.danger, s.status.info] {
+            assert!(wcag(crate::ornament::ink_on(transit, role.signal), role.signal) >= 4.5);
+        }
+        let lcd = GameBoyDmg.spec(dark);
+        assert_eq!(lcd.select_fill, srgb(if dark { 0x78c8a0 } else { 0x0f380f }));
+        assert_eq!(lcd.select_ink, srgb(if dark { 0x0b1a16 } else { 0xc4cfa1 }));
+        assert!(wcag(lcd.select_fill, lcd.select_ink) >= 7.);
+        for bg in [lcd.bg_control, lcd.bg_sidebar, lcd.bg_panel, lcd.bg_card, lcd.bg_window] {
+            assert!(wcag(lcd.ink, bg) >= 7.);
+            for ink in [lcd.ink_muted, lcd.ink_faint, lcd.accent_ink] {
+                assert!(wcag(ink, bg) >= 4.5);
+            }
+        }
         let win = RetroWin95.spec(dark).type_voice;
         assert_eq!(win.body_family, crate::fonts::WIN95);
         assert_eq!(win.reading_family, win.body_family);

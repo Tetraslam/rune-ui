@@ -70,7 +70,7 @@ fn the_palette_reaches_every_direction_and_stepping_wraps() {
         assert_eq!(s.theme, theme);
         assert_eq!(s.shell, theme.recommended_shell());
     }
-    let last = DirectionTheme::RetroWin95;
+    let &last = DirectionTheme::VANGUARD.last().expect("at least one flagship direction");
     s.set_theme(last);
     s.step_theme(1);
     assert_eq!(s.theme, DirectionTheme::ALL[0]);

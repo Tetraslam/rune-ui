@@ -37,11 +37,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         // Palladium: a monumental didone over a great deal of unprinted page. No ornament.
         DirectionTheme::EditorialGrandeur => (if dark {
-            d.surfaces(0x0a0a0b, 0x0d0d0f, 0x111113, 0x18181b, 0x202024).inks(0xeceae4, 0xd3b277)
+            d.surfaces(0x121011, 0x1b1819, 0x1b1819, 0x211d1f, 0x292426).inks(0xf2ece1, 0xe07a7a)
         } else {
-            d.surfaces(0xeceae3, 0xf1efe9, 0xf8f6f1, 0xfdfcf9, 0xffffff).inks(0x121212, 0x6e1423)
+            d.surfaces(0xeee8dc, 0xeee8dc, 0xf7f3eb, 0xfbf8f1, 0xf7f3eb).inks(0x21191a, 0x7a1f2b)
         })
-        .borders(if dark { 0x3a3a3e } else { 0x1c1c1c }, if dark { 0x26262a } else { 0xd9d6cd })
+        .borders(if dark { 0xaa9994 } else { 0x55443f }, if dark { 0x56494a } else { 0xc8bbae })
         .build_of(SurfaceStyle::TechnicalHairline, 0.5, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
@@ -54,15 +54,16 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .label_scale(0.86)
                 .meta(SERIF)
                 .meta_scale(1.08)
-                .reading(SERIF, 16.5, 27.0)
+                .reading(SERIF, 15.5, 25.0)
                 .scale(1.04),
         )
         .idiom(
             Idiom::new().nav(NavMark::Text)
                 .selection(Selection::Rules)
                 .tab(TabStyle::Plain)
-                .label(LabelStyle::Rule, LabelInk::Muted)
+                .label(LabelStyle::Rule, LabelInk::Accent)
                 .badge(BadgeStyle::Plain)
+                .divider(Divider::Double)
                 .header(HeaderStyle::Masthead),
         )
         .open_forms()
@@ -108,7 +109,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .border_strong(0x5e6a78)
                 .select(0x233449)
         } else {
-            d.surfaces(0xeceae4, 0xf0eee9, 0xf7f6f2, 0xfdfcf9, 0xffffff)
+            d.surfaces(0xe7eaee, 0xeaeef3, 0xf2f4f7, 0xf9fbfc, 0xffffff)
                 .inks(0x171716, 0x25466b)
                 .border_strong(0x898c8f)
         })

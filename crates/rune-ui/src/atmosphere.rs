@@ -28,6 +28,16 @@ pub fn layer_for(p: Paint, renderer: RendererKind) -> Option<El> {
     };
     let art = match p.spec.atmosphere {
         Atmosphere::None => return None,
+        Atmosphere::DmgLcd => {
+            let (reflection, strength) = if p.dark() { (p.spec.ink, 0.04) } else { (srgb(0xffffd8), 0.13) };
+            plane()
+                .fill(p.spec.bg_window)
+                .children(renderer.is_cpu().then(|| {
+                    plane().radial_gradient([0., 0.], 0.85, [(0., reflection.alpha(strength)), (1., reflection.alpha(0.))])
+                        .children(lcd_cells(p))
+                }))
+                .shader(Stock::DmgLcd.shader(p.dark()))
+        }
         Atmosphere::Cornice => plane()
             .fill(p.spec.bg_window)
             .children(renderer.is_cpu().then(|| cornice(p)))
@@ -78,6 +88,16 @@ pub fn layer_for(p: Paint, renderer: RendererKind) -> Option<El> {
         }
     };
     Some(art.key("atmosphere").inert().a11y_hidden())
+}
+
+// Match the shader's integer pitch instead of stretching a three-point tile at high DPI.
+fn lcd_cells(p: Paint) -> Option<El> {
+    let (pitch, scale) = if p.hair <= 0.8 { (4., 1.25) } else { (3., 1.) };
+    let tile = material::tile(Texture::Lcd, scale)?;
+    Some(plane()
+        .pixels_tile(&tile, [pitch * p.hair; 2])
+        .image_filter(rune::ImageFilter::Nearest)
+        .pixels_tint(p.spec.accent.alpha(if p.dark() { 0.035 } else { 0.065 })))
 }
 
 // Cache just the corner masks at 2x. A stretched window bitmap would turn
@@ -223,7 +243,7 @@ mod tests {
                 drawn += usize::from(layer(p).is_some());
             }
         }
-        assert_eq!(drawn, 18);
+        assert_eq!(drawn, 20);
     }
 
     #[test]
@@ -247,6 +267,7 @@ mod tests {
                 );
                 rt.set_renderer_kind(RendererKind::Cpu);
                 rt.frame(0.);
+                assert!(rt.next_wake().is_none(), "{theme:?} {dark}");
                 let scene = cpu_boot::Scene::new(&rt.instances, &rt.text.atlas, &rt.images, (320, 200), [0.; 4]);
                 let mut buf = vec![0; 320 * 200 * 4];
                 // Match the host’s CPU fallback: render isolated sources unshaded.
@@ -295,6 +316,7 @@ mod tests {
             (Lens, 2),
             (FrutigerAero, 2),
             (ArtDeco, 2),
+            (GameBoyDmg, 2),
         ] {
             for dark in [false, true] {
                 gpu.runtime_mut().update(move |state, _| *state = (theme, dark));
