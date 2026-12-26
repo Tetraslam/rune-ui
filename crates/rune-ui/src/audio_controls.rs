@@ -751,7 +751,11 @@ fn pad_face(p: Paint, v: u8) -> El {
         RetroClassicMac => ink,
         _ => p.accent_fill(),
     };
-    let idle = mix_srgb(p.spec.bg_panel, ink, 0.1);
+    let idle = if p.theme == KineticMenu && p.dark() {
+        p.spec.bg_sidebar
+    } else {
+        mix_srgb(p.spec.bg_panel, ink, 0.1)
+    };
     let fill = if on { led } else { idle };
     let base = el().center();
     let base = if p.theme == RawText {

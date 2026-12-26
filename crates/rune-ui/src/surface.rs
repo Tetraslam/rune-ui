@@ -61,6 +61,9 @@ impl SurfaceLevel {
     }
 
     pub fn rim_over(self, p: Paint, ground: Color) -> (Color, Color) {
+        if self == Self::Panel && p.theme == crate::DirectionTheme::KineticMenu && p.dark() {
+            return (p.spec.border, p.spec.border);
+        }
         match p.spec.surface_style {
             SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => (p.spec.border_strong, p.spec.border_strong),
             SurfaceStyle::PrintOutline => (p.spec.border_strong, p.spec.border_strong),
@@ -309,28 +312,30 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
     if bw > 0.0 {
         el = el.border_gradient(bw, top, bottom);
     }
-    if matches!(level, SurfaceLevel::Card | SurfaceLevel::Overlay) {
-        if p.theme == MuseumArchive {
-            el = el.child(rune::el().key("vitrine-register").pin(None, Some(4.), Some(4.), None)
-                .size(22., 7.).border_sides([0.5, 0.5, 0., 0.], p.spec.accent).inert().a11y_hidden());
-        }
-        if matches!(p.theme, HardwareSpecimen | ArtDeco) {
-            let deco = p.theme == ArtDeco;
-            let w = if deco { 0.75 } else { p.hair };
-            let ink = if deco { p.spec.border_strong } else { p.spec.ink };
-            for (key, left, top) in [
-                ("datum-tl", true, true), ("datum-tr", false, true),
-                ("datum-bl", true, false), ("datum-br", false, false),
-            ] {
-                let corner = |inset, arm| {
-                    let side = |on: bool| if on { w } else { 0. };
-                    rune::el().pin(left.then_some(inset), top.then_some(inset), (!left).then_some(inset), (!top).then_some(inset))
-                        .size(arm, arm).border_sides([side(top), side(!left), side(!top), side(left)], ink)
-                        .inert().a11y_hidden()
-                };
-                let mark = if deco { corner(3., 12.).child(corner(3., 6.)) } else { corner(0., 4.) };
-                el = el.child(mark.key(key));
-            }
+    if matches!(level, SurfaceLevel::Card | SurfaceLevel::Overlay)
+        && matches!(p.theme, HardwareSpecimen | ArtDeco | MuseumArchive)
+    {
+        let (w, ink) = match p.theme {
+            MuseumArchive => (0.5, p.spec.border_strong.alpha(0.6)),
+            ArtDeco => (0.75, p.spec.border_strong),
+            _ => (p.hair, p.spec.ink),
+        };
+        for (key, left, top) in [
+            ("datum-tl", true, true), ("datum-tr", false, true),
+            ("datum-bl", true, false), ("datum-br", false, false),
+        ] {
+            let corner = |inset, arm| {
+                let side = |on: bool| if on { w } else { 0. };
+                rune::el().pin(left.then_some(inset), top.then_some(inset), (!left).then_some(inset), (!top).then_some(inset))
+                    .size(arm, arm).border_sides([side(top), side(!left), side(!top), side(left)], ink)
+                    .inert().a11y_hidden()
+            };
+            let mark = match p.theme {
+                MuseumArchive => corner(4., 8.),
+                ArtDeco => corner(3., 12.).child(corner(3., 6.)),
+                _ => corner(0., 4.),
+            };
+            el = el.child(mark.key(key));
         }
     }
     if p.theme == WarmPaper && matches!(level, SurfaceLevel::Floating | SurfaceLevel::Panel) {
@@ -730,6 +735,8 @@ pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
                     )
                 }
                 KeyLook::Outlined => (p.corner(cap, cap_radius).border(s.border_width.clamp(1.0, 1.5), s.border_strong), p.muted()),
+                KeyLook::Hard if p.theme == crate::DirectionTheme::KineticMenu =>
+                    (cap.fill(s.bg_control).border(1., s.border_strong), p.text()),
                 KeyLook::Hard => (
                     p.corner(cap, cap_radius)
                         .fill(s.bg_control)

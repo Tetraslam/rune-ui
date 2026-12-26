@@ -260,7 +260,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         } else {
             d.surfaces(0xe7e7e4, 0xf2f2f0, 0xffffff, 0xf6f6f4, 0xffffff).inks(0x0a0a0a, 0xe30613)
         })
-        .borders(if dark { 0x8a8a86 } else { 0x0a0a0a }, if dark { 0x2c2c2c } else { 0xd9d9d6 })
+        .borders(if dark { 0x8a8a86 } else { 0x000000 }, if dark { 0x2c2c2c } else { 0xd9d9d6 })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()

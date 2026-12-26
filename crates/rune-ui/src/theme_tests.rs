@@ -48,6 +48,33 @@ fn kinetic_slab_preserves_all_four_hit_corners() {
 }
 
 #[test]
+fn vanguard_registers_rules_and_slabs_keep_distinct_inks() {
+    use crate::surface::{SurfaceLevel, control_rim};
+    use DirectionTheme::*;
+    use color::srgb;
+
+    for dark in [false, true] {
+        let archive = MuseumArchive.spec(dark);
+        let deco = ArtDeco.spec(dark);
+        assert_eq!(archive.accent, srgb(if dark { 0x7fa7d4 } else { 0x25466b }));
+        assert!(delta_e(archive.accent, deco.accent) > 0.15);
+        assert!(wcag(deco.accent, deco.bg_window) >= 4.5);
+        assert_eq!(deco.select_fill, color::mix_srgb(deco.bg_panel, deco.accent, 0.11));
+        assert!(wcag(deco.select_muted, deco.select_fill) >= 4.5);
+    }
+    let p = Paint::themed(KineticMenu, true, Density::Standard, 2.);
+    let (ink, meta) = crate::ornament::selected_inks(p);
+    assert_eq!((ink, meta), (srgb(0x0c0c0e), srgb(0x0c0c0e)));
+    assert!(wcag(meta, p.spec.select_fill) >= 4.5);
+    assert_eq!(SurfaceLevel::Panel.rim(p).0, srgb(0x484852));
+    assert_eq!(SurfaceLevel::Card.rim(p).0, srgb(0xf6f6f4));
+    assert_eq!(control_rim(p).0, srgb(0xf6f6f4));
+    let swiss = SwissTypographic.spec(false);
+    assert_eq!((swiss.border_width, swiss.border_strong), (1., srgb(0)));
+    assert_ne!(swiss.border, swiss.border_strong);
+}
+
+#[test]
 fn vanguard_chrome_keeps_its_material_in_both_appearances() {
     use crate::surface::SurfaceLevel;
     for dark in [false, true] {
