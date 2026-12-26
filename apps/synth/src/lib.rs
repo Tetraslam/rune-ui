@@ -344,6 +344,18 @@ pub fn spec() -> AppSpec<Synth> {
         on_key: Some(key),
         scenes: &[
             ("studio", |_| {}),
+            ("playing", |s| {
+                // The accented downbeat stays above the softer second beat
+                // in both channels of the two-beat peak hold.
+                s.step = 4;
+                s.knobs[4].set(-22.);
+                let grid = &mut s.patterns[s.bank];
+                grid.set(3, 0, 2);
+                grid.set(2, s.step, 1);
+                grid.set(3, s.step, 1);
+                grid.playhead = Some(s.step);
+                s.next = Some(s.interval());
+            }),
             ("filter-sweep", |s| {
                 s.knobs[0].set(5600.);
                 s.knobs[1].set(86.);
@@ -357,4 +369,29 @@ pub fn spec() -> AppSpec<Synth> {
 }
 pub fn app() -> rune::App<Synth> {
     rune::App::new(spec()).prewarm_shaders(rune_ui::reactive_field::shaders())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playing_scene_advances_and_pauses() {
+        let mut r = app().headless_runtime((1280., 800.), rune::Env::new(false, 1.25));
+        let (_, seed) = spec()
+            .scenes
+            .iter()
+            .find(|(id, _)| *id == "playing")
+            .unwrap_or_else(|| panic!("missing playing scene"));
+        seed(&mut r.state);
+        r.frame(0.);
+        assert_eq!(r.state.grid().playhead, Some(4));
+        r.frame(0.15);
+        assert_eq!(r.state.grid().playhead, Some(5));
+        assert!(r.next_wake().is_some());
+        r.click("play");
+        r.frame(0.);
+        assert_eq!(r.state.grid().playhead, None);
+        assert!(r.next_wake().is_none());
+    }
 }
