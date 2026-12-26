@@ -2,7 +2,7 @@
 
 A native Rust desktop UI kit for [Rune](https://github.com/anomalyco/rune). Keep navigation, focus and playback in one window while changing the way it draws. The same selection can be a bar on paper, brackets on an instrument panel or inverse type in a System 7 window.
 
-[Agent playbook](docs/AGENT_GUIDE.md) · [Direction field guide](docs/DIRECTIONS.md) · [Benchmarks](#benchmarks)
+[Agent playbook](docs/AGENT_GUIDE.md) · [Direction field guide](docs/DIRECTIONS.md) · [Benchmarks](docs/BENCHMARKS.md)
 
 ## One-shot desktop app
 
@@ -45,9 +45,11 @@ fn main() {
 | [Desktop](crates/rune-ui/src/workspace.rs) and [direct manipulation](crates/rune-ui/src/controls_extra.rs) | `WorkspaceState` owns the sidebar, commands, layers and toasts. `AppFrame` mounts the shell. Bind grids, scrubbers and editors to app state. |
 | [Vanguard design systems](docs/DIRECTIONS.md) | `Paint` resolves type, geometry, selection, materials and motion for the current direction and appearance. |
 
-`DirectionTheme::VANGUARD` contains 17 flagship directions (34 Light/Dark themes). `DirectionTheme::EXPERIMENTAL` adds 10 directions for **54 themes total**. `DirectionTheme::tier()` distinguishes `ThemeTier::Vanguard` from `ThemeTier::Experimental` (`rune_ui::surface::ThemeTier`). The workspace switcher cycles Vanguard.
+The workspace switcher cycles `DirectionTheme::VANGUARD`: 24 flagship design systems, each with Light and Dark skins (48 total). `DirectionTheme::EXPERIMENTAL` adds `HandDrawnSketch`, `Neobrutalism` and `Pico8`, bringing the catalogue to **27 directions and 54 themes**. Use `theme.tier()` to separate them in a picker.
 
-## Reference apps
+The native Vulkan renderer uses [13 hardware-verified WGSL sources](crates/rune-ui/src/reactive_field). The `warp`, `ink` and `light` families share `stock` and include nine window materials: `grain_gradient`, `lens_atmosphere`, `watercolor_wash`, `aero_aurora`, `riso`, `cyanotype`, `vellum_gold`, `art_deco` and `dmg_lcd`. Each material has a CPU fallback and requests zero idle frames.
+
+## Nine desktop reference apps
 
 | App | Study it for |
 | --- | --- |
@@ -57,6 +59,9 @@ fn main() {
 | [folio](apps/folio) | Document navigation, nested citations, file intake and optical fields |
 | [meridian](apps/meridian) | Pull request diffs, inline replies and guarded merge |
 | [atelier](apps/atelier) | Parametric modelling, viewport selection and undoable scrubbing |
+| [synth](apps/synth) | Painting sequencer steps, adjusting dials and tracking stereo peaks |
+| [ledger](apps/ledger) | Spreadsheet formulas, multi-sheet undo and period breakdowns |
+| [loom](apps/loom) | Dragging transformer graph nodes and inspecting memory estimates |
 
 ## Headless lab
 
@@ -64,31 +69,25 @@ fn main() {
 
 ```sh
 cargo run --release -p rune-ui-lab -- --help
-cargo run --release -p rune-ui-lab -- gate --app showcase --theme vanguard --appearance both
+cargo run --release -p rune-ui-lab -- gate --app all --theme vanguard --appearance both
 cargo run --release -p rune-ui-lab -- gallery --app showcase --out target/gallery --contact-sheet
 ```
 
-- `gate` checks layout, accessibility, motion and idle work. `fuzz` explores event sequences and replays failing traces.
-- `audit-gpu` checks rendered pixels. `shader-proof` tests shader readiness, clipping and live changes.
-- `loupe` enlarges a region. `filmstrip` records a sequence with timestamps. Inspect `gallery` plates at native scale for typography and alignment.
+- `gate` checks layout, accessibility, motion and idle work across **432 cells** (9 apps × 24 Vanguard systems × 2 appearances). `fuzz` explores event sequences and replays failing traces.
+- `audit-gpu` checks rendered pixels. `shader-proof` checks readiness, clipping and live changes across the 13 WGSL sources.
+- `loupe` enlarges a region. `filmstrip` records a sequence with timestamps. `gallery` makes a 6 × 4 Vanguard contact sheet per appearance. Inspect individual plates at native scale.
 - `bench` enforces warm release timing budgets. See the [headless workflow](docs/AGENT_GUIDE.md#headless-verification) for exact commands.
 
 ## Benchmarks
 
-Intel(R) Graphics (ARL), Vulkan, `--release`, Showcase in Lens Light at 1280 × 800 logical points. Three runs per scale, 2,865 warm frames each. CPU and GPU p99 each met the **120 Hz budget of < 8.33 ms**. Individual CPU frames exceeded it.
+The [eight-app benchmark](docs/BENCHMARKS.md) covers 32,082 warm frames on Intel(R) Graphics (ARL), Vulkan, in release mode. All 16 app/scale pairs met the **120 Hz budget of < 8.33 ms** for CPU and GPU p99 separately. Atelier at 1.5× came closest: 8.237 ms CPU p99, with 14 of 1,506 CPU frames over 1/120 s. Loom is outside this sample.
 
-| DPI scale | Warm CPU p99 | Warm GPU p99 | First frame CPU | CPU frames over 1/120 s |
-| --- | ---: | ---: | ---: | ---: |
-| 1.25× | 7.397 ms | 4.147 ms | 77.674 ms | 24 |
-| 1.5× | 8.174 ms | 5.470 ms | 47.294 ms | 25 |
+Showcase in Lens Light at 1280 × 800 logical points, three passes per scale:
 
-At both scales, `shader-proof` changed pixels with **0 rebuilds and 0 relayouts** for warp, ink, pointer light and Folio's optical surface. Structural actions in the full benchmark still rebuild the view.
-
-```sh
-cargo run --release -p rune-ui-lab -- bench --app showcase --theme lens --runs 3 --jobs 1
-cargo run --release -p rune-ui-lab -- shader-proof --scale 1.25
-cargo run --release -p rune-ui-lab -- shader-proof --scale 1.5
-```
+| Scale | Warm frames | CPU p99 | GPU p99 | Cold CPU | Cold GPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1.25× | 2,865 | 7.230 ms | 4.375 ms | 49.820 ms | 3.930 ms |
+| 1.5× | 2,865 | 8.004 ms | 4.973 ms | 56.111 ms | 4.258 ms |
 
 ## Development
 

@@ -91,7 +91,11 @@ Test menu → sheet → poster with two Escapes. Press outside a menu and releas
 | Navigate branches | `TreeView` | Preserve expansion and keyboard traversal. Use a flat sidebar for destinations. |
 | Seek through time | `TimeScrubber` | Bind `live` to playback position, use `preview` for inspection and `on_seek` for the player request. |
 | Set a bounded value | `Slider` | Show range and units. Use `ScrubNumber` for precise drag plus typed entry; tick it for single-click editing. |
-| Adjust a bank of parameters | `RotaryKnob` | Give each dial a name and readable value. Commit one undo step per gesture. |
+| Adjust a bank of parameters | `RotaryKnob` | Label each dial with its units. Commit one undo step per gesture. See [Synth’s panel](../apps/synth/src/panel.rs). |
+| Paint a sequence | `StepMatrix` | Store zero-based steps by row: 0 off, 1 normal, 2 accent. Keep the playhead separate. See [Synth](../apps/synth/src/lib.rs). |
+| Monitor a signal | `LevelMeter` | Supply levels in dB (−60 to 0). The host owns peak decay. Stop ticking at silence. |
+| Compare parts of a whole | `SegmentedTrack` | Pass positive, finite weights. Match the legend to the weights, as in [Ledger](../apps/ledger/src/report.rs) and [Loom](../apps/loom/src/inspector.rs). |
+| Show keyboard bindings | `ShortcutSheet` | Use `from_registry` for dispatched commands and `section` for local keys. |
 | Confirm a destructive action | `ConfirmButton` | Second press confirms in place. Poll `ConfirmState` for expiry. |
 | Require sustained intent | `confirm_button::HoldButton` | Poll `HoldState`; abort on target change or deactivation. Early release and Escape cancel. |
 | Annotate or inspect | `Marginalia` / `SplitPane` | Measure the available width for a note rail. Use a draggable split for two independent work areas. |
@@ -127,7 +131,9 @@ cargo run --release -p rune-ui-lab -- shader-proof --scale 1.5
 cargo run --release -p rune-ui-lab -- gallery --app kaleidoscope --out target/gallery --contact-sheet
 ```
 
-Omit the case to include every tape and the gate's scene checks. Expand to `--app all --theme vanguard --appearance both` for shared changes. Gallery selects both appearances and all Vanguard directions itself. Inspect individual plates at native scale. For failures, capture `loupe kaleidoscope/queue --out target/queue` or `filmstrip kaleidoscope/transport-scrub --out target/seek.png --diff` after the Cargo `--`.
+Omit the case to include every tape and the gate's scene checks. For shared changes, run `gate --app all --theme vanguard --appearance both` (9 apps × 24 systems × 2 appearances = 432 cells per scale). `gallery` makes a 6 × 4 Vanguard sheet for each appearance. Inspect individual plates at native scale. For failures, capture `loupe kaleidoscope/queue --out target/queue` or `filmstrip kaleidoscope/transport-scrub --out target/seek.png --diff` after the Cargo `--`.
+
+Use `fuzz` to find unexpected input sequences. Run `shader-proof` for the 13 WGSL sources and `audit-gpu` for the composited scene. Compare release `bench` runs with the [measured app/scale pairs](BENCHMARKS.md).
 
 ## Release checklist
 

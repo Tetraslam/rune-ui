@@ -1,8 +1,8 @@
 //! # rune-ui
 //!
 //! Native desktop components for [Rune](https://github.com/anomalyco/rune).
-//! [`DirectionTheme::VANGUARD`] holds 17 flagship directions (34 Light/Dark themes).
-//! [`DirectionTheme::EXPERIMENTAL`] adds 10 directions, for 54 themes in total.
+//! [`DirectionTheme::VANGUARD`] holds 24 flagship systems (48 Light/Dark skins).
+//! [`DirectionTheme::EXPERIMENTAL`] adds 3 more, for 27 directions and 54 themes.
 //! [`DirectionTheme::tier`] reports [`surface::ThemeTier::Vanguard`] or
 //! [`surface::ThemeTier::Experimental`].
 //!
@@ -33,8 +33,8 @@
 //!
 //! 1. [`behaviors`], [`physics`] and [`prefs`] own interaction rules, time and validated state.
 //!    Drive disjoint controllers with [`TickGroup`].
-//! 2. [`reactive_field`] and [`atmosphere`] draw WGSL materials on Vulkan. Keep CPU art
-//!    in the source subtree and mount readable content above it.
+//! 2. [`reactive_field`] and [`atmosphere`] assemble 13 WGSL sources into three Vulkan
+//!    shader families. Keep CPU fallback art below content. Idle materials request no frames.
 //! 3. [`WorkspaceState`] routes commands and overlays. [`AppFrame`] composes desktop chrome
 //!    around views such as [`PosterGrid`], [`DataTable`] and [`TimeScrubber`].
 //! 4. Each Vanguard system resolves a [`ThemeSpec`] for each appearance. Draw with
@@ -42,20 +42,20 @@
 //!
 //! ## Workspace examples
 //!
-//! See `apps/showcase` for mail and commands, `kaleidoscope` for media transport,
-//! `telemetry` for instruments, `folio` for reading and reactive fields, `meridian`
-//! for code review and `atelier` for direct manipulation.
+//! The nine reference apps live in `apps/`. Study `showcase` for command routing,
+//! `kaleidoscope` for playback, `telemetry` for instruments, `folio` for reading,
+//! `meridian` for code review and `atelier` for modelling. See `synth` for
+//! [`StepMatrix`], `ledger` for formulas and `loom` for graph navigation.
 //!
-//! `tools/rune-ui-lab` runs headlessly. Use `gate` and `fuzz` for input sequences,
-//! `audit-gpu` and `shader-proof` for rendered pixels, and `gallery`, `loupe` or
-//! `filmstrip` for visual inspection.
+//! In `tools/rune-ui-lab`, the full Vanguard `gate` spans 432 cells (9 × 24 × 2).
+//! Use `fuzz` for input sequences, `audit-gpu` and `shader-proof` for pixels,
+//! and `gallery`, `loupe` or `filmstrip` for headless inspection.
 //!
 //! ## Benchmarks
 //!
 //! `bench --app showcase --theme lens --runs 3 --jobs 1` in release mode on Intel ARL
-//! Vulkan measured warm CPU/GPU p99 of 7.397/4.147 ms at 1.25× and 8.174/5.470 ms
-//! at 1.5× (Light, 1280 × 800). Both met the 120 Hz budget of < 8.33 ms.
-//! The separate `shader-proof` live uniform and pointer probes recorded zero rebuilds.
+//! Vulkan measured warm CPU/GPU p99 of 7.230/4.375 ms at 1.25× and 8.004/4.973 ms
+//! at 1.5× (Light, 1280 × 800). See `docs/BENCHMARKS.md` for all 16 measured pairs.
 
 #![forbid(unsafe_code)]
 
