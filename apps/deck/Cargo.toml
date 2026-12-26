@@ -1,0 +1,23 @@
+[package]
+name = "rune-ui-deck"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rune-ui-deck"
+path = "src/main.rs"
+
+[dependencies]
+rune-ui = { workspace = true }
+rune = { workspace = true, default-features = true }
+
+[lints]
+workspace = true
+
+[lib]
+name = "deck"
+
+[dev-dependencies]
+rune = { workspace = true, features = ["tooling"] }
