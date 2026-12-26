@@ -222,6 +222,12 @@ pub fn curves(scale: f32) -> Result {
     }
     Ok(())
 }
+fn q4(r: [f32; 4]) -> [f32; 4] {
+    r.map(|x| {
+        let v = (x * 1000.).round() / 1000.;
+        if v == 0. { 0. } else { v }
+    })
+}
 fn snapshot<S: Demo>(rt: &Runtime<S>) -> Vec<String> {
     let mut rows = vec![format!(
         "{:?} {}",
@@ -230,7 +236,7 @@ fn snapshot<S: Demo>(rt: &Runtime<S>) -> Vec<String> {
     )];
     rt.visit_layout(|node| {
         if node.scroll_axes.contains(&true) {
-            rows.push(format!("scroll {:?} {:?}", node.rect, node.scroll_offset))
+            rows.push(format!("scroll {:?} {:?}", q4(node.rect), node.scroll_offset))
         }
     });
     for e in rt.elements().into_iter().filter(|e| !e.exiting) {
@@ -242,8 +248,8 @@ fn snapshot<S: Demo>(rt: &Runtime<S>) -> Vec<String> {
         rows.push(format!(
             "{} {:?} {:?} {:?} {:?} {:?} {} {:?} {:?} {:?} {:?}",
             e.path,
-            e.target,
-            e.rect,
+            q4(e.target),
+            q4(e.rect),
             e.text,
             e.label,
             e.selected,
