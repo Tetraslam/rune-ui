@@ -15,10 +15,10 @@ fn velocity(s: &Deck, p: Paint) -> El {
     let total = pts.iter().sum::<usize>();
     let left = total - pts[3];
     let mut track = SegmentedTrack::new("velocity").height(9.).label(format!(
-        "Cycle progress: {} points done, {} in review, {} in progress, {} backlog",
+        "Cycle progress: {} points done, {} in review, {} doing, {} backlog",
         pts[3], pts[2], pts[1], pts[0]
     ));
-    let mut legend = row().w_full().flex_wrap().gap(8.);
+    let mut legend = row().w_full().flex_wrap().gap(6.);
     for n in (0..4).rev() {
         let c = board::colors(p)[n];
         if pts[n] > 0 {
@@ -27,7 +27,8 @@ fn velocity(s: &Deck, p: Paint) -> El {
         legend = legend.child(
             row()
                 .key(format!("legend-{n}"))
-                .w(139.)
+                .w(126.)
+                .mr(if n % 2 == 1 { 22. } else { 0. })
                 .center_y()
                 .gap(4.)
                 .child(el().size(8., 8.).fill(c))
@@ -42,26 +43,11 @@ fn velocity(s: &Deck, p: Paint) -> El {
     }
     // Days one through five are closed snapshots. Only today's observation changes.
     let high = left.max(52).next_multiple_of(10) as f32;
-    let chart = LineChart::new("burn", 282., 86.)
-        .series(
-            Series::new(
-                "Open",
-                vec![52., 51., 48., 48., 46., left as f32],
-                p.accent(),
-            )
-            .lead(),
-        )
-        .range(0., high)
-        .y_ticks(&[0., high / 2., high])
-        .x_labels(&["D1", "D2", "D3", "D4", "D5", "D6"])
-        .description(format!(
-            "Burn-down: 52 points at kickoff, {left} remaining on day 6"
-        ))
-        .build(p);
+    let chart = burn_down(p, left, high);
     col()
         .key("velocity-panel")
         .w_full()
-        .gap(8.)
+        .gap(6.)
         .child(
             row()
                 .center_y()
@@ -76,11 +62,80 @@ fn velocity(s: &Deck, p: Paint) -> El {
             row()
                 .w_full()
                 .center_y()
-                .child(p.section_label("Burn-down"))
+                .child(caption(p, "Burn-down"))
                 .child(space())
                 .child(meta(p, format!("{left} pt left"))),
         )
         .child(chart)
+}
+// LineChart reserves an end-label rail and formats numeric ticks without units.
+// Keep the full time axis here and align the reference and measurements to it.
+fn burn_down(p: Paint, left: usize, high: f32) -> El {
+    const X: f32 = 46.;
+    const W: f32 = 228.;
+    const H: f32 = 64.;
+    let font = p.tabular(p.meta());
+    let y = |v: f32| 9. + H * (1. - v / high);
+    let mut chart = el()
+        .key("burn")
+        .role("img")
+        .label(format!(
+            "Burn-down: 52 points at kickoff, {left} remaining on day 6, ideal 0"
+        ))
+        .size(286., 98.);
+    let mut plot = rune::Shape::new();
+    for (i, tick) in [0., high / 2., high].into_iter().enumerate() {
+        let label = if tick == 0. {
+            "0".into()
+        } else {
+            format!("{tick} pt")
+        };
+        chart = chart.child(
+            row()
+                .key(format!("tick-{i}"))
+                .absolute(0., y(tick) - font.line_height / 2.)
+                .w(X - 7.)
+                .justify_end()
+                .child(meta(p, label).font(font)),
+        );
+        plot = plot.stroke(vec![[X, y(tick)], [X + W, y(tick)]], p.hair, p.spec.border);
+    }
+    let ideal = |t: f32| [X + W * t, y(52. * (1. - t))];
+    for i in 0..28 {
+        let t = i as f32 / 28.;
+        plot = plot.stroke(vec![ideal(t), ideal(t + 0.02)], 1., p.muted().alpha(0.65));
+    }
+    let mut points = Vec::new();
+    for (i, value) in [52., 51., 48., 48., 46., left as f32]
+        .into_iter()
+        .enumerate()
+    {
+        let x = X + W * i as f32 / 5.;
+        points.push([x, y(value)]);
+        chart = chart.child(
+            row()
+                .key(format!("x-{i}"))
+                .absolute(x - 12., 78.)
+                .w(24.)
+                .center()
+                .child(meta(p, format!("D{}", i + 1)).font(font)),
+        );
+    }
+    plot = plot.stroke(points, 2., p.accent()).rounded_rect(
+        [X + W - 3., y(left as f32) - 3., 6., 6.],
+        p.round(3.),
+        p.accent(),
+    );
+    chart.child(
+        rune::canvas(plot.view_box(286., 98.))
+            .key("lines")
+            .absolute(0., 0.)
+            .size(286., 98.)
+            .a11y_hidden(),
+    )
+}
+fn caption(p: Paint, label: &str) -> El {
+    meta(p, label.to_uppercase())
 }
 fn labels(s: &Deck, p: Paint) -> El {
     fn targets(node: &mut El, tag: &str) {
@@ -107,6 +162,30 @@ fn labels(s: &Deck, p: Paint) -> El {
         .tags
         .build(p, "labels", "Issue labels", |s: &mut Deck| &mut s.tags);
     targets(&mut field, "");
+    if let Some(input) = field
+        .children
+        .iter_mut()
+        .find(|c| c.key_ref() == Some("labels"))
+    {
+        *input = std::mem::replace(input, el()).placeholder("+ Add label", p.muted());
+    }
+    field
+}
+fn estimate_field(s: &Deck, p: Paint) -> El {
+    let mut field = s
+        .points
+        .build(p, "points", "Story points", |s: &mut Deck| &mut s.points);
+    if field.role_name() == "spinbutton"
+        && let Some(mark) = field.children.first_mut()
+    {
+        let arrow = rune::Shape::new()
+            .stroke(vec![[4., 1.], [1., 4.], [4., 7.]], 1.2, p.muted())
+            .stroke(vec![[1., 4.], [13., 4.]], 1.2, p.muted())
+            .stroke(vec![[10., 1.], [13., 4.], [10., 7.]], 1.2, p.muted());
+        *mark = rune::canvas(arrow.view_box(14., 8.))
+            .size(14., 8.)
+            .a11y_hidden();
+    }
     field
 }
 pub fn panel(s: &Deck, p: Paint) -> El {
@@ -114,37 +193,33 @@ pub fn panel(s: &Deck, p: Paint) -> El {
         col()
             .key(format!("issue-{}", i.id))
             .w_full()
-            .gap(6.)
+            .gap(5.)
             .child(
                 row()
                     .w_full()
                     .center_y()
                     .child(text(i.key()).font(p.mono()).color(p.text()))
                     .child(space())
-                    .child(meta(p, format!("Owner   {}", i.owner))),
+                    .child(meta(p, "Owner").pr(6.))
+                    .child(board::avatar(p, i.owner)),
             )
             .child(
-                row().key("title-slot").w_full().child(s.title.build(
-                    p,
-                    "title",
-                    "Issue title",
-                    |s: &mut Deck| &mut s.title,
-                )),
+                row().key("title-slot").w_full().child(
+                    s.title
+                        .build(p, "title", "Issue title", |s: &mut Deck| &mut s.title)
+                        .px(if s.title.is_editing() { 6. } else { 0. }),
+                ),
             )
-            .child(p.section_label("Status").key("status-caption"))
+            .child(caption(p, "Status").key("status-caption"))
             .child(
-                Segmented::new(
-                    "status",
-                    &["Backlog", "Active", "Review", "Done"],
-                    Some(i.lane),
-                )
-                .label("Status")
-                .width(None)
-                .compact(true)
-                .on_pick(|s: &mut Deck, n, tx| s.move_to(n, tx))
-                .build(p),
+                Segmented::new("status", &LANES, Some(i.lane))
+                    .label("Status")
+                    .width(None)
+                    .compact(true)
+                    .on_pick(|s: &mut Deck, n, tx| s.move_to(n, tx))
+                    .build(p),
             )
-            .child(p.section_label("Priority").key("priority-caption"))
+            .child(caption(p, "Priority").key("priority-caption"))
             .child(
                 Segmented::new("priority", &PRIORITIES, Some(i.priority))
                     .label("Priority")
@@ -157,19 +232,13 @@ pub fn panel(s: &Deck, p: Paint) -> El {
                 row()
                     .w_full()
                     .center_y()
-                    .child(p.section_label("Story points"))
+                    .child(caption(p, "Story points"))
                     .child(space())
-                    .child(
-                        row().justify_end().child(s.points.build(
-                            p,
-                            "points",
-                            "Story points",
-                            |s: &mut Deck| &mut s.points,
-                        )),
-                    ),
+                    .child(row().justify_end().child(estimate_field(s, p))),
             )
-            .child(p.section_label("Labels").key("label-caption"))
+            .child(caption(p, "Labels").key("label-caption"))
             .child(labels(s, p))
+            .child(caption(p, "Notes").pt(4.))
             .child(
                 text(i.notes)
                     .font(p.description())
@@ -197,7 +266,7 @@ pub fn panel(s: &Deck, p: Paint) -> El {
         .child(
             col()
                 .px(16.)
-                .py(10.)
+                .py(8.)
                 .gap(10.)
                 .w_full()
                 .child(info)
@@ -212,11 +281,11 @@ fn summary(s: &Deck, p: Paint) -> El {
             .h(34.)
             .w_full()
             .center_y()
-            .child(
-                text(name)
-                    .font(if strong { p.strong() } else { p.row_title() })
-                    .color(p.text()),
-            )
+            .child(if strong {
+                text(name).font(p.strong()).color(p.text())
+            } else {
+                board::avatar(p, name)
+            })
             .child(space());
         for (n, label) in LANES.into_iter().chain(["Total"]).enumerate() {
             let value = values.map_or_else(
@@ -233,7 +302,13 @@ fn summary(s: &Deck, p: Paint) -> El {
             r = r.child(
                 row()
                     .key(format!("{name}-{n}"))
-                    .w(if n == 4 { 80. } else { 116. })
+                    .w(if n == 4 { 70. } else { 106. })
+                    .center_y()
+                    .gap(6.)
+                    .children(
+                        (values.is_none() && n < 4)
+                            .then(|| el().size(8., 8.).fill(board::colors(p)[n])),
+                    )
                     .justify_end()
                     .child(
                         text(value)
@@ -250,14 +325,28 @@ fn summary(s: &Deck, p: Paint) -> El {
         r
     };
     let mut t = col()
-        .size(660., 206.)
+        .w_full()
+        .px(p.m.row_px)
         .child(line("Owner", None, true))
-        .child(p.divider().key("columns-rule").h(1.));
+        .child(
+            el().key("columns-rule")
+                .w_full()
+                .h(1.)
+                .fill(p.spec.border_strong),
+        );
     for name in OWNERS {
-        t = t.child(line(name, Some(totals(s, Some(name))), false))
+        t = t.child(
+            line(name, Some(totals(s, Some(name))), false)
+                .border_sides([0., 0., p.hair, 0.], p.spec.border_strong),
+        )
     }
-    t.child(p.divider().key("total-rule").h(1.))
-        .child(line("Total", Some(totals(s, None)), true))
+    t.child(
+        el().key("total-rule")
+            .w_full()
+            .h(1.)
+            .fill(p.spec.border_strong),
+    )
+    .child(line("Total", Some(totals(s, None)), true))
 }
 fn guard(s: &Deck, p: Paint) -> El {
     let mut hold = HoldButton::new("confirm", "Hold to archive", s.hold, |s: &mut Deck| {
@@ -274,25 +363,66 @@ fn guard(s: &Deck, p: Paint) -> El {
     })
     .build(p)
     .min_w(156.);
-    if hold.vis.fill.a < 1. {
-        let tint = color::mix_srgb(p.spec.bg_panel, p.danger(), 0.1);
-        hold = hold.fill(tint).border(1.5, p.danger());
-        let ink = (0..=10)
-            .map(|n| color::mix_srgb(p.danger(), p.text(), n as f32 / 10.))
-            .find(|c| color::wcag(*c, tint) >= 7.)
-            .unwrap_or(p.text());
-        for c in &mut hold.children {
-            if c.text.is_some() {
-                *c = std::mem::replace(c, el()).key("hold-caption").color(ink)
+    // Keep the native capture, rewind and lock lifecycle. Constrain its moving
+    // front to a separate rail so it never crosses the confirmation text.
+    let paper = if p.dark() {
+        rune::Color::BLACK
+    } else {
+        rune::Color::WHITE
+    };
+    let tint = color::mix_srgb(paper, p.danger(), 0.09);
+    let ink = board::readable(p.danger(), tint, 8.);
+    // The studio contact shadow is a full-size child above the button face.
+    hold.children.retain(|c| c.key_ref() != Some("contact"));
+    hold = hold
+        .hover(rune::Color::TRANSPARENT)
+        .press(rune::Color::TRANSPARENT)
+        .fill(tint)
+        .hover_fill(tint)
+        .press_fill(tint)
+        .press_offset(0., 0.)
+        .border(2., ink)
+        .h(36.);
+    let rail = |e: El| {
+        e.pin(Some(6.), None, Some(6.), Some(6.))
+            .h(3.)
+            .clip_rounded(0.)
+    };
+    let mut moving = false;
+    for c in &mut hold.children {
+        if c.text.is_some() {
+            *c = std::mem::replace(c, el()).key("hold-caption").color(ink);
+        } else if c.key_ref() == Some("wash") {
+            moving = true;
+            *c = rail(std::mem::replace(c, el())).fill(ink.alpha(0.16));
+            if let Some(fill) = c.children.first_mut() {
+                *fill = std::mem::replace(fill, el()).fill(ink);
             }
         }
     }
-    let n = s.issues().iter().filter(|i| i.lane == 3).count();
-    ModalPanel::alert("guard", "Archive done issues?", ModalWidth::Medium)
+    if !moving {
+        hold = hold.child(rail(el()).inert().fill(ink.alpha(0.16)));
+    }
+    let done = s
+        .issues()
+        .iter()
+        .filter(|i| i.lane == 3)
+        .map(Issue::key)
+        .collect::<Vec<_>>();
+    ModalPanel::alert("guard", "Archive done issues?", ModalWidth::Narrow)
         .description(format!(
-            "Remove {n} completed issues ({} pt) from Cycle 14. You can undo this.",
+            "Remove {} completed issues ({} pt) from Cycle 14.",
+            done.len(),
             totals(s, None)[3]
         ))
+        .body(
+            text(done.join(", "))
+                .font(p.mono())
+                .color(p.text())
+                .w_full()
+                .wrap(),
+        )
+        .footer_lead(meta(p, "Hold 0.6s"))
         .button(cancel(p))
         .button(hold)
         .build(p)
@@ -349,18 +479,40 @@ fn creator(s: &Deck, p: Paint) -> El {
 }
 pub fn overlays(s: &Deck, p: Paint, layers: &mut Vec<El>) {
     match s.overlay {
-        Overlay::Summary => QuickLook::new(
-            "cycle",
-            summary(s, p),
-            "Cycle 14 · Vulkan 120Hz",
-            |s: &mut Deck| s.overlay = Overlay::None,
-        )
-        .meta(format!(
-            "{} issues · Story points by owner and status",
-            s.issues().len()
-        ))
-        .focus_return(s.selected().map_or_else(|| "summary".into(), Issue::key))
-        .mount(p, layers),
+        Overlay::Summary => {
+            let panel = ModalPanel::new("cycle-panel", "Cycle 14 · Vulkan 120Hz", ModalWidth::Wide)
+                .description(format!(
+                    "{} issues · Story points by owner and status",
+                    s.issues().len()
+                ))
+                .body(summary(s, p))
+                .button(
+                    Button::new("Close")
+                        .key("cycle-close")
+                        .shortcut_caps(&["Esc"])
+                        .on_press_tx(Deck::dismiss)
+                        .build(p)
+                        .border(1., p.spec.border_strong),
+                )
+                .build(p);
+            ModalSheet::new("cycle", panel)
+                .bounds(ScrimBounds::Window)
+                .focus_return(s.selected().map_or_else(|| "summary".into(), Issue::key))
+                .on_close_tx(Deck::dismiss)
+                .mount(p, layers);
+            // Hardware datum marks are square, but this overlay has a rounded rim.
+            if p.theme == DirectionTheme::HardwareSpecimen
+                && let Some(panel) = layers.last_mut().and_then(|l| {
+                    l.children
+                        .iter_mut()
+                        .find(|c| c.key_ref() == Some("cycle-panel"))
+                })
+            {
+                panel
+                    .children
+                    .retain(|c| !c.key_ref().is_some_and(|k| k.starts_with("datum-")));
+            }
+        }
         Overlay::Archive | Overlay::New => ModalSheet::new(
             "modal",
             if s.overlay == Overlay::Archive {
@@ -407,7 +559,7 @@ fn guard_contrast() {
         }
     }
     let s = Deck::default();
-    for &theme in DirectionTheme::VANGUARD {
+    for theme in DirectionTheme::ALL {
         for dark in [true, false] {
             let p = Paint::themed(theme, dark, Density::Standard, 2.);
             let g = guard(&s, p);
@@ -420,7 +572,7 @@ fn guard_contrast() {
                 .unwrap_or_else(|| panic!("caption"))
                 .color;
             let ratio = color::wcag(fg, bg);
-            assert!(ratio >= 5., "{theme:?} {dark}: {ratio}")
+            assert!(ratio >= 7., "{theme:?} {dark}: {ratio}")
         }
     }
 }
