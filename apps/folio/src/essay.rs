@@ -68,8 +68,13 @@ fn citation(s: &Folio, p: Paint, depth: usize, layers: &mut Vec<El>) -> El {
 }
 const LOSS: [f32; 9] = [4.76, 4.13, 3.61, 3.09, 2.75, 2.49, 2.34, 2.25, 2.19];
 fn figure(s: &Folio, p: Paint, available: f32, width: f32) -> El {
+    let series = if p.theme == DirectionTheme::EvangelionNerv {
+        "\u{2002}Bits per letter"
+    } else {
+        "Bits per letter"
+    };
     let chart = LineChart::new("context-loss", width, 178.)
-        .series(Series::new("Bits per letter", LOSS.to_vec(), p.accent()).lead())
+        .series(Series::new(series, LOSS.to_vec(), p.accent()).lead())
         .range(2., 5.)
         .y_ticks(&[2., 3., 4., 5.])
         .x_labels(&["1", "4", "16", "64", "256"])
@@ -126,12 +131,19 @@ pub(super) fn view(s: &Folio, p: Paint, room: f32, cx: &Cx<Folio>, layers: &mut 
         .py(if s.ws.sidebar.open { 38. } else { 60. })
         .gap(24.);
     if s.page == "essay" {
-        let mast = TitlePlate::new("masthead", "The price of a bit")
+        let mut mast = TitlePlate::new("masthead", "The price of a bit")
             .kicker("Essays    /    Information theory")
-            .meta("No.  01      ·      Dec 2026")
+            .meta("No. 01  ·  Dec 2026")
             .subtitle("What a shorter message tells us about a better guess.")
             .measure(available)
             .build(p);
+        if let Some(title) = mast
+            .children
+            .iter_mut()
+            .find(|el| el.key_ref() == Some("cartouche"))
+        {
+            *title = std::mem::replace(title, el()).pl(18.).pb(20.);
+        }
         let lead = Prose::new("lead", LEAD).lead(true).build(p);
         let citing = s.path.visible(0, "shannon", s.ws.now);
         let source = col()

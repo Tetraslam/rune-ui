@@ -327,6 +327,13 @@ fn labels(s: &Meridian, p: Paint) -> El {
     targets(&mut field, "");
     field
 }
+fn merge_affordance(button: El, p: Paint) -> El {
+    if p.theme == DirectionTheme::TufteDataInk {
+        button.border_sides([1., 0., 1., 0.], p.text())
+    } else {
+        button
+    }
+}
 fn sidebar(s: &Meridian, p: Paint) -> El {
     let roomy = p.density == Density::Roomy;
     let search = SearchBar::new("filter", &s.search, |s: &mut Meridian| &mut s.search)
@@ -464,11 +471,14 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
                         .font(p.strong())
                         .color(p.success())
                 } else {
-                    Button::new("Merge pull request…")
-                        .key("merge")
-                        .on_press(|s: &mut Meridian| s.overlay = Overlay::Merge)
-                        .build(p)
-                        .w_full()
+                    merge_affordance(
+                        Button::new("Merge pull request…")
+                            .key("merge")
+                            .on_press(|s: &mut Meridian| s.overlay = Overlay::Merge)
+                            .build(p)
+                            .w_full(),
+                        p,
+                    )
                 }),
         )
 }
@@ -590,7 +600,7 @@ fn view(s: &Meridian, cx: &mut Cx<Meridian>) -> El {
                         .on_press_tx(Meridian::dismiss)
                         .build(p),
                 )
-                .button(hold)
+                .button(merge_affordance(hold, p))
                 .build(p)
         } else {
             ShortcutSheet::new("shortcuts", "Keyboard shortcuts")
