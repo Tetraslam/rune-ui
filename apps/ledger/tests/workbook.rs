@@ -201,7 +201,7 @@ fn scenes() {
 fn vanguard() {
     for (scene, _) in spec().scenes {
         let mut r = mount(scene);
-        assert_eq!(rune_ui::DirectionTheme::VANGUARD.len(), 17);
+        assert_eq!(rune_ui::DirectionTheme::VANGUARD.len(), 20);
         for &theme in rune_ui::DirectionTheme::VANGUARD {
             for dark in [false, true] {
                 r.update(|s, _| {
