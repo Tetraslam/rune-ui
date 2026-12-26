@@ -839,6 +839,7 @@ dependencies = [
  "rune-ui-atelier",
  "rune-ui-folio",
  "rune-ui-showcase",
+ "rune-ui-synth",
  "serde_json",
  "telemetry",
 ]

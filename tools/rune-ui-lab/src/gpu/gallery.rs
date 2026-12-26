@@ -64,10 +64,15 @@ fn delta_e76(left: &[[f64; 3]], right: &[[f64; 3]]) -> f64 {
 
 pub fn plate<S: Demo>(o: &Options) -> Result {
     let base = o.out.as_ref().ok_or("missing output")?;
-    render::<S>(base, o.a, o.sheet)
+    render::<S>(
+        base,
+        o.a,
+        o.sheet,
+        o.scene.as_deref().ok_or("missing scene")?,
+    )
 }
-fn render<S: Demo>(base: &Path, a: Appearance, sheet: bool) -> Result {
-    let mut s = S::app(S::spec()).headless_stepper(config(a, S::CASES[0], 120))?;
+fn render<S: Demo>(base: &Path, a: Appearance, sheet: bool, scene: &str) -> Result {
+    let mut s = S::app(S::spec()).headless_stepper(scene_config(a, scene, 120))?;
     s.step_frames(4)?;
     let frame = s.read_rgba_buffer()?;
     s.finish()?;
@@ -90,23 +95,30 @@ pub fn manifest(o: &Options, app: &str) -> Result {
         o.a,
         o.sheet,
         app,
+        o.scene.as_deref().ok_or("missing scene")?,
         VANGUARD,
         o.min_delta_e,
     )
+}
+fn grid(count: usize) -> (usize, usize) {
+    let cols = count.saturating_sub(1).isqrt() + 1;
+    (cols, count.div_ceil(cols))
 }
 fn assemble(
     out: &Path,
     a: Appearance,
     sheet: bool,
     app: &str,
+    scene: &str,
     themes: &[rune_ui::DirectionTheme],
     min_delta_e: f64,
 ) -> Result {
     let mut errors = vec![];
     let mut distances = vec![];
     let (w, h) = tile_size(a);
-    let width = 4 * (w + 8) + 8;
-    let height = themes.len().div_ceil(4) * (h + 8) + 8;
+    let (cols, rows) = grid(themes.len());
+    let width = cols * (w + 8) + 8;
+    let height = rows * (h + 8) + 8;
 
     let mut fingerprints = HashMap::new();
     let mut plates = vec![];
@@ -159,7 +171,7 @@ fn assemble(
                 return Err(format!("invalid tile {name}"));
             }
             for (y, row) in data.chunks_exact(4 * w).enumerate() {
-                let dst = 4 * ((8 + i / 4 * (h + 8) + y) * width + 8 + i % 4 * (w + 8));
+                let dst = 4 * ((8 + i / cols * (h + 8) + y) * width + 8 + i % cols * (w + 8));
                 pixels[dst..dst + row.len()].copy_from_slice(row);
             }
             fs::remove_file(tile).map_err(|e| e.to_string())?;
@@ -171,7 +183,7 @@ fn assemble(
         }
     }
     let manifest = json!({
-        "app": app, "scale": a.scale, "logical_size": a.size,
+        "app": app, "scene": scene, "scale": a.scale, "logical_size": a.size,
         "contact_sheets": sheets, "plates": plates,
         "min_delta_e": min_delta_e, "distances": distances,
     });
@@ -185,6 +197,15 @@ fn assemble(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_last_row_fits() {
+        assert_eq!(grid(16), (4, 4));
+        assert_eq!(grid(17), (5, 4));
+        for count in 1..=rune_ui::DirectionTheme::ALL.len() {
+            let (cols, rows) = grid(count);
+            assert!((rows - 1) * cols < count && count <= rows * cols);
+        }
+    }
     #[test]
     fn d65_and_near_duplicate() {
         let red = lab(&[255, 0, 0]);
@@ -213,6 +234,7 @@ mod tests {
                     ..a
                 },
                 true,
+                "view",
             );
         }
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -237,6 +259,6 @@ mod tests {
                 }
             }
         }
-        assemble(&dir, a, true, "showcase", themes, 1.5)
+        assemble(&dir, a, true, "showcase", "view", themes, 1.5)
     }
 }

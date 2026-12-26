@@ -232,6 +232,115 @@ const ATELIER: &[Case] = &[
         tape: &[(6, Enter)],
     },
 ];
+impl Demo for synth::Synth {
+    const ID: &'static str = "synth";
+    const CASES: &'static [Case] = &[
+        Case {
+            name: "knob-sweep-detent",
+            roi: "pan",
+            tape: &[
+                (6, Down("pan")),
+                (12, DragBy(0., 22., false)),
+                (18, DragBy(0., 21., true)),
+                (34, Down("pan")),
+                (40, DragBy(0., -24., false)),
+                (46, DragBy(0., -18., true)),
+                (64, Tap("undo")),
+                (84, Tap("redo")),
+                (96, Leave),
+            ],
+        },
+        Case {
+            name: "step-matrix-paint",
+            roi: "seq",
+            tape: &[
+                (6, Down("seq-5")),
+                (14, Move("seq-7")),
+                (20, Up("seq-7")),
+                (36, Tap("pattern-1")),
+                (56, Tap("pattern-0")),
+                (68, Leave),
+            ],
+        },
+        Case {
+            name: "patch-sheet-quicklook",
+            roi: "routing-panel",
+            tape: &[(8, Escape), (72, Tap("patch")), (120, Escape), (132, Leave)],
+        },
+        Case {
+            name: "panic-hold-guard",
+            roi: "confirm",
+            tape: &[
+                (8, Down("confirm")),
+                (40, Up("confirm")),
+                (68, Down("confirm")),
+                (150, DragBy(0., 0., true)),
+                (190, Tap("undo")),
+                (202, Dismiss),
+                (212, Leave),
+            ],
+        },
+    ];
+    fn spec() -> rune::AppSpec<Self> {
+        synth::spec()
+    }
+    fn app(spec: rune::AppSpec<Self>) -> rune::App<Self> {
+        rune::App::new(spec).prewarm_shaders(rune_ui::reactive_field::shaders())
+    }
+    fn dismiss(rt: &mut Runtime<Self>) {
+        rt.update(|s, tx| s.ws.toasts.dismiss(None, tx))
+    }
+    fn state(&self) -> String {
+        let pads: [Option<u8>; 64] = std::array::from_fn(|i| self.grid().velocity(i / 16, i % 16));
+        format!(
+            "{} {} {} {pads:?}",
+            self.bank,
+            self.wave,
+            self.knobs[4].value()
+        )
+    }
+    fn verify(r: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        let s = &r.state;
+        let pan = s.knobs[4].value();
+        match (c.name, t) {
+            ("knob-sweep-detent", 24 | 72) if pan != -50. => Some("sweep/undo did not reach -50"),
+            ("knob-sweep-detent", 52 | 90) if pan != 0. || s.knobs[4].is_dragging() => {
+                Some("pan did not settle at center detent")
+            }
+            ("step-matrix-paint", 26 | 44 | 64) => {
+                let bank = usize::from(t == 44);
+                (s.bank != bank
+                    || (5..8).any(|i| s.patterns[0].velocity(0, i) != Some(1))
+                    || s.patterns[1].velocity(0, 5) != Some(0))
+                .then_some("paint skipped a pad or leaked across banks")
+            }
+            ("patch-sheet-quicklook", 4 | 110) if r.presented("routing-panel").is_none() => {
+                Some("routing panel missing")
+            }
+            ("patch-sheet-quicklook", 68 | 180)
+                if r.presented_focus_key() != Some("patch")
+                    || r.presented("routing-panel").is_some() =>
+            {
+                Some("patch focus not restored")
+            }
+            ("panic-hold-guard", 62 | 130)
+                if s.grid().velocity(0, 0) != Some(2) || r.presented("confirm").is_none() =>
+            {
+                Some("pattern cleared before hold completed")
+            }
+            ("panic-hold-guard", 160)
+                if (0..64).any(|i| s.grid().velocity(i / 16, i % 16) != Some(0))
+                    || s.ws.toasts.is_empty() =>
+            {
+                Some("hold did not clear pattern")
+            }
+            ("panic-hold-guard", 200) if s.grid().velocity(0, 0) != Some(2) => {
+                Some("undo did not restore pattern")
+            }
+            _ => None,
+        }
+    }
+}
 impl Demo for atelier::Atelier {
     const ID: &'static str = "atelier";
     const CASES: &'static [Case] = ATELIER;
@@ -642,6 +751,9 @@ const DESK: &[Case] = &[
 impl Case {
     pub fn scene(self) -> &'static str {
         match self.name {
+            "knob-sweep-detent" | "step-matrix-paint" => "studio",
+            "patch-sheet-quicklook" => "patch-sheet",
+            "panic-hold-guard" => "panic-guard",
             "viewport-marquee-snap" | "blueprint-quicklook" => "viewport",
             "fillet-scrub-undo" => "fillet-active",
             "outliner-toggle-context" => "outliner-context",
@@ -809,6 +921,7 @@ mod tests {
     }
     #[test]
     fn tapes_reach_their_targets() {
+        exercise::<synth::Synth>();
         exercise::<atelier::Atelier>();
         exercise::<meridian::Meridian>();
         exercise::<App>();

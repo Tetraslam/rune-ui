@@ -9,8 +9,11 @@ use std::{fs, path::Path};
 pub mod pixels;
 type Stepper<S> = HeadlessStepper<S>;
 fn config(a: Appearance, c: Case, fps: usize) -> HeadlessStepperConfig {
+    scene_config(a, c.scene(), fps)
+}
+fn scene_config(a: Appearance, scene: &str, fps: usize) -> HeadlessStepperConfig {
     HeadlessStepperConfig::default()
-        .scene(c.scene())
+        .scene(scene)
         .size(a.size.0, a.size.1)
         .scale(a.scale)
         .dark(a.dark)
@@ -241,8 +244,8 @@ pub fn capture<S: Demo>(c: Case, o: &crate::Options, many: bool) -> Result {
     let mut errors = vec![];
     for t in 0..=c.end() {
         step(&mut s, c, t, 120)?;
-        // Enter can immediately unmount the palette; sample it before dispatch.
-        if !(t == 4 && matches!(c.tape[0].1, Action::Enter))
+        // Enter and Escape can unmount the initial overlay before the first sample.
+        if !(t == 4 && matches!(c.tape[0].1, Action::Enter | Action::Escape))
             && ![c.tape[0].0 + 1, c.tape[0].0 + 10, 54, c.end()].contains(&t)
         {
             continue;
