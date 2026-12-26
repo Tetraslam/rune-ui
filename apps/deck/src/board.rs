@@ -5,7 +5,11 @@ pub fn header(s: &Deck, p: Paint) -> El {
         .tone(ButtonTone::Primary)
         .shortcut_caps(&["C"])
         .build(p)
-        .px(12.);
+        .px(if p.theme == DirectionTheme::RetroClassicMac {
+            15.
+        } else {
+            12.
+        });
     if let Some(cap) = create
         .children
         .iter_mut()
@@ -159,17 +163,23 @@ pub fn footer(s: &Deck, p: Paint) -> El {
         meta(p, "Drop in a column    ·    Esc to cancel")
     } else {
         let cap = |label: &str| keycap(p, format!("hint-{label}"), label, KeySize::Small, false);
+        let group = || row().center_y().gap(5.);
         row()
             .center_y()
-            .gap(4.)
-            .children(["H", "J", "K", "L"].map(cap))
-            .child(meta(p, "Navigate").mx(5.))
-            .child(cap("Shift"))
-            .child(meta(p, "+"))
-            .child(cap("Arrows"))
-            .child(meta(p, "Move").mx(5.))
-            .child(cap("/"))
-            .child(meta(p, "Search").mx(5.))
+            .gap(16.)
+            .child(
+                group()
+                    .children(["H", "J", "K", "L"].map(cap))
+                    .child(meta(p, "Navigate")),
+            )
+            .child(
+                group()
+                    .child(cap("Shift"))
+                    .child(meta(p, "+"))
+                    .child(cap("Arrows"))
+                    .child(meta(p, "Move")),
+            )
+            .child(group().child(cap("/")).child(meta(p, "Search")))
     };
     row()
         .h(40.)

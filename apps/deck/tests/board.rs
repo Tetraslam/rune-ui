@@ -50,6 +50,13 @@ fn skins() {
                     s.ws.dark = Some(dark)
                 });
                 settle(&mut r);
+                if scene == "cycle-sheet" {
+                    let total_x = center(&r, "Total-4").0;
+                    for owner in deck::model::OWNERS {
+                        let x = center(&r, &format!("{owner}-4")).0;
+                        assert!((x - total_x).abs() < 1., "{theme:?} {owner} total drift");
+                    }
+                }
                 for e in r.elements() {
                     for t in e.text.iter().chain(e.label.iter()) {
                         for digits in t.split('.').skip(1) {
