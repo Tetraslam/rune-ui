@@ -2,11 +2,22 @@ use super::*;
 use model::MONTHS;
 
 fn mix_colors(p: Paint) -> [rune::Color; 2] {
-    match p.theme {
-        // LCD text and the bezel shade stay distinct even when muted ink equals the accent.
-        DirectionTheme::GameBoyDmg => [p.text(), p.spec.shadow_color],
-        DirectionTheme::EditorialGrandeur if p.dark() => [p.accent_fill(), p.text()],
-        _ => [p.accent(), p.muted()],
+    let [primary, muted] = [p.accent(), p.muted()];
+    if rune_ui::color::wcag(primary, muted) >= 2.5 {
+        return [primary, muted];
+    }
+    let ramp = p.data_ramp();
+    let secondary = ramp
+        .into_iter()
+        .max_by(|&a, &b| {
+            rune_ui::color::wcag(p.accent_fill(), a)
+                .total_cmp(&rune_ui::color::wcag(p.accent_fill(), b))
+        })
+        .unwrap_or(ramp[2]);
+    if rune_ui::color::wcag(p.accent_fill(), secondary) >= 2.5 {
+        [p.accent_fill(), secondary]
+    } else {
+        [ramp[2], ramp[3]]
     }
 }
 

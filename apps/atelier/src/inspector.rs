@@ -9,14 +9,7 @@ use rune_ui::{
 };
 
 fn selected_action_ink(p: Paint) -> rune::Color {
-    // NERV's tree uses an inverted cursor instead of the list's outline.
-    match (p.theme, p.dark()) {
-        (DirectionTheme::EvangelionNerv, false) | (DirectionTheme::RetroWin95, _) => {
-            rune::Color::WHITE
-        }
-        (DirectionTheme::EvangelionNerv, true) => p.accent_on(),
-        _ => rune_ui::ornament::selected_inks(p).0,
-    }
+    rune_ui::tree::selection(p).1
 }
 
 #[test]

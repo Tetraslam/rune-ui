@@ -25,7 +25,9 @@ impl Node {
         self
     }
 }
-pub(crate) fn selection(p: Paint) -> (rune::Color, rune::Color) {
+/// Returns the `(fill, ink)` colors used for the selected row of a [`TreeView`] in the active
+/// direction, so custom trailing row icons or badges can match the exact selection contrast.
+pub fn selection(p: Paint) -> (rune::Color, rune::Color) {
     use crate::color::{mix_srgb, srgb, wcag};
     let s = p.spec;
     // NERV reserves the outlined idiom for lists. The native tree and its

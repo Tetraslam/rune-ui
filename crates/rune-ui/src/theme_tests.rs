@@ -379,6 +379,23 @@ fn corners_follow_the_direction() {
 }
 
 #[test]
+fn data_ramp_separates_all_four_series_in_every_theme() {
+    for &theme in DirectionTheme::all() {
+        for dark in [false, true] {
+            let data = Paint::themed(theme, dark, Density::Standard, 2.0).data_ramp();
+            for (i, &a) in data.iter().enumerate() {
+                for &b in &data[..i] {
+                    assert!(
+                        (luminance(a) - luminance(b)).abs() > 0.06 && delta_e(a, b) > 0.07,
+                        "{theme:?} dark={dark}: {a:?} vs {b:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn workspace_backdrop_tracks_the_host_renderer() {
     use rune::{Env, RendererKind, Runtime};
     assert_eq!(Paint::new(false, Density::Standard, 1.).renderer, RendererKind::Gpu);

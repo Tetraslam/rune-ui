@@ -617,6 +617,56 @@ impl Paint {
         self.k.c.danger.fg
     }
 
+    /// Four luminance- and chroma-separated data-series colors for charts, stacked bars, and
+    /// diagrams across every direction (including 4-shade monochrome directions like `GameBoyDmg`
+    /// and `Blueprint`).
+    pub fn data_ramp(self) -> [Color; 4] {
+        use crate::color::{luminance, srgb};
+        if self.theme == DirectionTheme::GameBoyDmg {
+            return if self.dark() {
+                [0x78c8a0, 0x112620, 0xb6f0d0, 0x3d8c68]
+            } else {
+                [0x306230, 0xc4cfa1, 0x0f380f, 0x8b956d]
+            }
+            .map(srgb);
+        }
+        let colors = if self.theme == DirectionTheme::Blueprint {
+            [0x22baff, 0xffb53f, 0xffffff, 0x376ccd].map(srgb)
+        } else {
+            [
+                self.accent(),
+                self.spec.status.warning.signal,
+                self.text(),
+                if self.dark() && self.theme == DirectionTheme::HardwareSpecimen {
+                    srgb(0x32c7ff)
+                } else {
+                    self.spec.status.success.signal
+                },
+            ]
+        };
+        let levels = if self.dark() {
+            [0.40, 0.62, 0.87, 0.16]
+        } else {
+            [0.13, 0.47, 0.022, 0.275]
+        };
+        std::array::from_fn(|i| {
+            let c = colors[i];
+            let y = levels[i];
+            let src = luminance(c);
+            let (base, t) = if y > src {
+                (1.0, (y - src) / (1.0 - src))
+            } else {
+                (0.0, (src - y) / src.max(f32::EPSILON))
+            };
+            Color {
+                r: c.r + (base - c.r) * t,
+                g: c.g + (base - c.g) * t,
+                b: c.b + (base - c.b) * t,
+                a: 1.0,
+            }
+        })
+    }
+
     pub fn tone(self, tone: Tone) -> Color {
         match tone {
             Tone::Muted => self.muted(),

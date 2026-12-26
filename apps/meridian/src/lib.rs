@@ -276,23 +276,12 @@ fn action(k: &str, t: &str) -> Button {
         .tone(ButtonTone::GhostMuted)
 }
 fn selected_stat(p: Paint, ink: rune::Color) -> rune::Color {
-    if p.theme == DirectionTheme::RetroWin95 {
-        return rune::Color::WHITE;
+    let (fill, sel_ink) = rune_ui::tree::selection(p);
+    if ornament::selection_is_solid(p) || rune_ui::color::wcag(fill, p.spec.bg_sidebar) >= 3.0 {
+        return sel_ink;
     }
-    if p.theme == DirectionTheme::EvangelionNerv {
-        // The light tree uses a darker cursor than the theme's accent fill.
-        return if p.dark() {
-            p.accent_on()
-        } else {
-            rune::Color::WHITE
-        };
-    }
-    if ornament::selection_is_solid(p) {
-        return ornament::selected_inks(p).0;
-    }
-    // Allow for the tree's contrast-enhanced selection wash.
-    let ink = rune_kit::legible_on_all(ink, &[p.spec.bg_sidebar], 6.5);
-    diff::ink(ink, p.spec.select_fill)
+    let ink = rune_kit::legible_on_all(ink, &[p.spec.bg_sidebar, fill], 6.5);
+    diff::ink(ink, fill)
 }
 fn stats(p: Paint, a: usize, d: usize, selected: bool) -> El {
     let count = |label: String, c| {
