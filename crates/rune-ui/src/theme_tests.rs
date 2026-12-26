@@ -15,13 +15,36 @@ fn all_27_directions_have_unique_ids_and_round_trip() {
     }
     assert_eq!(ids.len(), THEME_COUNT);
     assert_eq!(THEME_COUNT, 27);
-    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..17]);
-    assert_eq!(DirectionTheme::EXPERIMENTAL, &DirectionTheme::ALL[17..]);
+    assert_eq!(DirectionTheme::VANGUARD, &DirectionTheme::ALL[..20]);
+    assert_eq!(DirectionTheme::EXPERIMENTAL, &DirectionTheme::ALL[20..]);
     for (i, t) in DirectionTheme::ALL.into_iter().enumerate() {
         assert_eq!(t.index(), i);
-        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 17);
+        assert_eq!(t.tier() == crate::surface::ThemeTier::Vanguard, i < 20);
     }
     assert_eq!(DirectionTheme::from_id("native-material"), Some(DirectionTheme::RawText));
+}
+
+#[test]
+fn kinetic_slab_preserves_all_four_hit_corners() {
+    use rune::{Env, Runtime, el};
+    let mut rt = Runtime::new(
+        0,
+        |_, _| {
+            let p = Paint::themed(DirectionTheme::KineticMenu, true, Density::Standard, 2.);
+            let row = el().key("target").absolute(8., 8.).size(144., 48.).on_press(|n: &mut i32| *n += 1);
+            el().size(160., 64.).child(crate::ornament::selected(row, p, 0.))
+        },
+        (160., 64.),
+        Env::new(true, 2.),
+    );
+    rt.frame(0.);
+    // Include the two-point shadow: it must not extend the active rectangle.
+    for (i, (x, y)) in [(8.25, 8.25), (151.75, 8.25), (8.25, 55.75), (151.75, 55.75), (153., 32.), (80., 57.)].into_iter().enumerate() {
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame((i + 1) as f64 * 0.02);
+        assert_eq!(rt.state, (i as i32 + 1).min(4), "{x}, {y}: {:?}", rt.presented("target"));
+    }
 }
 
 #[test]
@@ -305,8 +328,9 @@ fn workspace_backdrop_tracks_the_host_renderer() {
 }
 
 #[test]
-fn editorial_spot_inks_survive_contrast_calibration() {
-    for theme in [DirectionTheme::RisographZine, DirectionTheme::IlluminatedManuscript] {
+fn spot_inks_survive_contrast_calibration() {
+    use DirectionTheme::*;
+    for theme in [RisographZine, IlluminatedManuscript, ArtDeco, MuseumArchive, KineticMenu] {
         for dark in [false, true] {
             let s = theme.spec(dark);
             let [_, a, b, _] = s.accent.to_oklab();

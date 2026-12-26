@@ -102,35 +102,39 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
 
         // A museum record: laid paper, a serif object title, catalogue facts in ruled field labels.
         DirectionTheme::MuseumArchive => (if dark {
-            d.surfaces(0x121618, 0x151a1c, 0x1a1f21, 0x21272a, 0x293033).inks(0xe6e2d6, 0x9fbf8f)
+            d.surfaces(0x121416, 0x16191b, 0x191c1f, 0x202427, 0x282c30)
+                .inks(0xeae7df, 0xc9a056)
+                .border_strong(0x807768)
         } else {
-            d.surfaces(0xe1dccd, 0xe6e1d3, 0xf2eee3, 0xf9f6ee, 0xfdfbf5).inks(0x23221d, 0x3f5a3a)
+            d.surfaces(0xeceae4, 0xf0eee9, 0xf7f6f2, 0xfdfcf9, 0xffffff)
+                .inks(0x171716, 0x25466b)
+                .border_strong(0x898c8f)
         })
-        .border_strong(if dark { 0x5c6659 } else { 0x8b8672 })
-        .build_of(SurfaceStyle::TechnicalHairline, 0.75, RADII_CRISP, false)
+        .build_of(SurfaceStyle::TechnicalHairline, 0.5, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
-                .display(GARAMOND, 500.0, 0.0)
+                .display(SERIF, 500.0, 0.0)
                 .display_scale(1.28)
-                .body(GARAMOND, 400.0, 650.0)
+                .body(SERIF, 400.0, 650.0)
                 .body_tracking(0.0)
                 .label(Family::Mono, 500.0, 0.7)
                 .label_upper()
                 .label_scale(0.84)
-                .meta(GARAMOND)
-                .meta_scale(1.2)
-                .reading(GARAMOND, 17.5, 26.0)
-                .scale(1.14),
+                .meta(Family::Mono)
+                .meta_scale(0.94)
+                .reading(SERIF, 17.5, 26.0)
+                .scale(1.02),
         )
         .idiom(
             Idiom::new().quiet_marks().nav(NavMark::Text).catalogue()
                 .selection(Selection::Bar)
                 .tab(TabStyle::Underline)
-                .label(LabelStyle::Plain, LabelInk::Muted)
+                .label(LabelStyle::Rule, LabelInk::Accent)
                 .badge(BadgeStyle::Outline)
                 .marker(Marker::Ring),
         )
         .accent_selection()
+        .reading_sheet()
         .ground(Texture::Linen, if dark { 0.10 } else { 0.07 })
         .panel(Texture::Laid, if dark { 0.05 } else { 0.045 })
         .open_forms()

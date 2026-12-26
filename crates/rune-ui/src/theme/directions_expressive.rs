@@ -40,37 +40,30 @@ fn shades(ink: u32, signal: u32) -> StatusPalette {
 pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
     let d = ThemeDraft::new(dark);
     let draft = match theme {
-        // Persona 5: a red ground, black shapes, white for what you read and what you choose.
-        // One family of angles, kept for selection and titles.
+        // Only the plate leans. Keep the type baseline and hit target square.
         DirectionTheme::KineticMenu => (if dark {
-            d.surfaces(0xd40019, 0x0a0a0a, 0x0a0a0a, 0x151515, 0x1f1f1f)
-                .inks(0xffffff, 0xff1a3c)
-                .select(0xffffff)
-                .primary(0xffffff)
-                .header(0xffffff)
-                .borders(0xffffff, 0x3a3a3a)
-                .shadow(0xd40019)
+            d.surfaces(0x0c0c0e, 0x101013, 0x141418, 0x19191e, 0x202026)
+                .inks(0xf6f6f4, 0xff3b28)
+                .borders(0xf6f6f4, 0x424247)
+                .shadow(0xf5c518)
         } else {
-            d.surfaces(0xe6e1d8, 0xece8df, 0xfffdf8, 0xffffff, 0xffffff)
-                .inks(0x0a0a0a, 0xd40019)
-                .select(0xd40019)
-                .primary(0x0a0a0a)
-                .header(0x0a0a0a)
-                .borders(0x0a0a0a, 0xcfc9bd)
-                .shadow(0xd40019)
+            d.surfaces(0xf4f4f0, 0xf4f4f0, 0xffffff, 0xffffff, 0xffffff)
+                .inks(0x0c0c0e, 0xd62415)
+                .borders(0x0c0c0e, 0xc6c6c3)
+                .shadow(0x0c0c0e)
         })
         .build_of(SurfaceStyle::HardOffset, 2.0, RADII_SQUARE, false)
+        .lift(1. / 3.) // Two-point overlay shadow; a shorter throw on controls.
         .voice(
             TypeVoice::new()
                 .display(CONDENSED, 800.0, 0.2)
                 .display_italic()
                 .display_upper()
-                .display_scale(1.6)
+                .display_scale(1.22)
                 .body(Family::Sans, 500.0, 760.0)
                 .label(CONDENSED, 800.0, 0.8)
-                .label_italic()
                 .label_upper()
-                .label_scale(1.3),
+                .label_scale(1.08),
         )
         .idiom(
             Idiom::new()
@@ -80,9 +73,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .badge(BadgeStyle::Solid)
                 .divider(Divider::Thick)
                 .marker(Marker::Glyph("\u{2605}"))
-                .header(HeaderStyle::Slab),
+                .header(HeaderStyle::TitleBlock),
         )
-        .feel(MotionProfile::Lively, ShellStyle::FloatingPanel, Density::Standard),
+        .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
 
         // Flat colour, a two-point black line round everything you can press, a hard shadow
         // that closes when you do. Pink for selection, yellow for the action.
@@ -224,15 +217,15 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // A San Francisco lobby: cream stone for surfaces, old bronze for fine borders and
         // directory lettering, a double rule where a cornice would step.
         DirectionTheme::ArtDeco => (if dark {
-            d.surfaces(0x130f0b, 0x17130e, 0x1d1812, 0x262019, 0x302921)
-                .inks(0xf0e6cf, 0xcfa655)
-                .borders(0x8c6f37, 0x3f3421)
-                .print_ink(0xcfa655)
+            d.surfaces(0x0e1013, 0x121519, 0x15181d, 0x1b1f25, 0x24282e)
+                .inks(0xf2e8d4, 0xd8b05c)
+                .borders(0xd8b05c, 0x514531)
+                .print_ink(0xd8b05c)
         } else {
-            d.surfaces(0xdad0b9, 0xdfd6c0, 0xf3ecdb, 0xf9f4e7, 0xfdf9ee)
-                .inks(0x2a2118, 0x8c6a2a)
-                .borders(0xa8853f, 0xd8cba9)
-                .print_ink(0x8c6a2a)
+            d.surfaces(0xf4efe4, 0xf7f2e8, 0xfbf8f0, 0xfffcf5, 0xfffdf8)
+                .inks(0x1c1610, 0x7d5a20)
+                .borders(0x9c7432, 0xd8cba9)
+                .print_ink(0x9c7432)
         })
         .shadow(0x2a2118)
         .build_of(SurfaceStyle::PrintOutline, 1.0, RADII_SQUARE, false)
@@ -258,7 +251,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .marker(Marker::Diamond)
                 .header(HeaderStyle::Masthead),
         )
-        .ground(Texture::Linen, if dark { 0.14 } else { 0.16 })
+        .atmosphere(crate::theme::Atmosphere::Cornice)
         .panel(Texture::Grain, 0.04)
         .sidebar_fade(0.5)
         .open_forms()
@@ -471,6 +464,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
     let mut spec = draft.build();
     if theme == DirectionTheme::RetroClassicMac && dark {
         spec.select_ink = srgb(0x101216);
+    }
+    if theme == DirectionTheme::KineticMenu && dark {
+        // A little more light for small type above the lifted modal ground.
+        spec.accent_ink = srgb(0xff513f);
     }
     if theme == DirectionTheme::RetroWin95 && dark {
         spec.accent_ink = spec.accent;

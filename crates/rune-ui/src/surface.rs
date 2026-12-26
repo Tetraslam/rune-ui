@@ -309,17 +309,28 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
     if bw > 0.0 {
         el = el.border_gradient(bw, top, bottom);
     }
-    if p.theme == HardwareSpecimen && matches!(level, SurfaceLevel::Card | SurfaceLevel::Overlay) {
-        let w = p.hair;
-        let edge = Some(0.);
-        for (key, [l, t, r, b], sides) in [
-            ("datum-tl", [edge, edge, None, None], [w, 0., 0., w]),
-            ("datum-tr", [None, edge, edge, None], [w, w, 0., 0.]),
-            ("datum-bl", [edge, None, None, edge], [0., 0., w, w]),
-            ("datum-br", [None, None, edge, edge], [0., w, w, 0.]),
-        ] {
-            el = el.child(rune::el().key(key).pin(l, t, r, b).size(4., 4.)
-                .border_sides(sides, p.spec.ink).inert().a11y_hidden());
+    if matches!(level, SurfaceLevel::Card | SurfaceLevel::Overlay) {
+        if p.theme == MuseumArchive {
+            el = el.child(rune::el().key("vitrine-register").pin(None, Some(4.), Some(4.), None)
+                .size(22., 7.).border_sides([0.5, 0.5, 0., 0.], p.spec.accent).inert().a11y_hidden());
+        }
+        if matches!(p.theme, HardwareSpecimen | ArtDeco) {
+            let deco = p.theme == ArtDeco;
+            let w = if deco { 0.75 } else { p.hair };
+            let ink = if deco { p.spec.border_strong } else { p.spec.ink };
+            for (key, left, top) in [
+                ("datum-tl", true, true), ("datum-tr", false, true),
+                ("datum-bl", true, false), ("datum-br", false, false),
+            ] {
+                let corner = |inset, arm| {
+                    let side = |on: bool| if on { w } else { 0. };
+                    rune::el().pin(left.then_some(inset), top.then_some(inset), (!left).then_some(inset), (!top).then_some(inset))
+                        .size(arm, arm).border_sides([side(top), side(!left), side(!top), side(left)], ink)
+                        .inert().a11y_hidden()
+                };
+                let mark = if deco { corner(3., 12.).child(corner(3., 6.)) } else { corner(0., 4.) };
+                el = el.child(mark.key(key));
+            }
         }
     }
     if p.theme == WarmPaper && matches!(level, SurfaceLevel::Floating | SurfaceLevel::Panel) {
