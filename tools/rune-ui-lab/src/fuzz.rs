@@ -345,6 +345,16 @@ fn audit<S: 'static>(rt: &mut Runtime<S>, wait: bool) -> Vec<(&'static str, Stri
 // accidentally turn an early release into a completed hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Input {
+    Llama,
+    Moe,
+    Vit,
+    Flash,
+    Checkpoint,
+    Device,
+    Memory,
+    ConfirmReset,
+    Fp8,
+    Fp32,
     Fleet,
     Training,
     Econ,
@@ -430,7 +440,32 @@ impl Walk {
     fn episode(&mut self, id: &str, c: Case) -> Vec<Step> {
         use Input::*;
         let mut steps = Vec::new();
-        if id == "ledger" {
+        if id == "loom" {
+            let mut preset = 0;
+            for _ in 0..10 {
+                let event = match self.draw(10) {
+                    0 | 1 => {
+                        preset = (preset + 1 + self.draw(2)) % 3;
+                        [Llama, Moe, Vit][preset]
+                    }
+                    2 => Memory,
+                    3 => Reset,
+                    // Tab and Space belong to the focused button after closing Reset.
+                    _ => self.pick(&[Left, Right, Flash, Checkpoint, Device, Fp8, Fp32]),
+                };
+                let modal = matches!(event, Memory | Reset);
+                steps.push(Step(event, if modal { 40 } else { 4 } + self.draw(22)));
+                if event == Reset && self.draw(2) == 0 {
+                    steps.push(Step(ConfirmReset, 48 + self.draw(20)));
+                    preset = 0;
+                } else if modal {
+                    if event == Reset && self.draw(2) == 0 {
+                        steps.push(Step(EarlyRelease, 24 + self.draw(20)));
+                    }
+                    steps.push(Step(Escape, 48 + self.draw(20)));
+                }
+            }
+        } else if id == "ledger" {
             let mut tab = 0;
             let mut on_assumption = false;
             for _ in 0..6 {
@@ -569,6 +604,23 @@ fn send<S: Demo>(rt: &mut Runtime<S>, c: Case, input: Input) -> Result {
     use Action::{Char, Tap};
     use Input::*;
     let action = match input {
+        Llama => Tap("tab-llama"),
+        Moe => Tap("tab-moe"),
+        Vit => Tap("tab-vit"),
+        Flash => Tap("flash"),
+        Checkpoint => Tap("checkpoint"),
+        Device => Tap("device"),
+        Fp8 => Tap("FP8"),
+        Fp32 => Tap("FP32"),
+        Memory => Tap("memory"),
+        ConfirmReset => {
+            dispatch(rt, Action::Down("confirm"))?;
+            for _ in 0..72 {
+                rt.frame(1. / 120.);
+            }
+            // Confirmation can remove the target before the physical release.
+            Action::DragBy(0., 0., true)
+        }
         Fleet => Tap("tab-fleet"),
         Training => Tap("tab-training"),
         Econ => Tap("tab-econ"),
@@ -848,12 +900,67 @@ impl Workbook {
     }
 }
 
+#[derive(Debug, PartialEq)]
+struct Graph {
+    cfg: loom::graph::Config,
+    node: usize,
+    sheet: Option<Input>,
+}
+impl Graph {
+    fn read<S: Demo>(rt: &Runtime<S>, live: impl Fn(&str) -> bool) -> Option<Self> {
+        let s = (&rt.state as &dyn std::any::Any).downcast_ref::<loom::Loom>()?;
+        let sheet = match (live("memory-panel"), live("confirm")) {
+            (true, true) => return None,
+            (true, false) => Some(Input::Memory),
+            (false, true) => Some(Input::Reset),
+            _ => None,
+        };
+        Some(Self {
+            cfg: s.model().cfg,
+            node: s.selected,
+            sheet,
+        })
+    }
+    fn advance(&mut self, input: Input) {
+        use Input::*;
+        use loom::graph::{Config, N};
+        match input {
+            Left => self.node = (self.node + N - 1) % N,
+            Right => self.node = (self.node + 1) % N,
+            Flash => self.cfg.flash ^= true,
+            Checkpoint => self.cfg.checkpoint ^= true,
+            Device => self.cfg.h200 ^= true,
+            Fp8 => self.cfg.dtype = 2,
+            Fp32 => self.cfg.dtype = 0,
+            Llama | Moe | Vit | ConfirmReset => {
+                let preset = match input {
+                    Moe => 1,
+                    Vit => 2,
+                    _ => 0,
+                };
+                self.cfg = Config::preset(preset);
+                self.node = if preset == 1 { 6 } else { 3 };
+                self.sheet = None;
+            }
+            Memory | Reset => self.sheet = Some(input),
+            Escape => self.sheet = None,
+            _ => {}
+        }
+    }
+}
+
 fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
     use Input::*;
     let mut faults = Vec::new();
     let mut rt = a.mount::<S>(c, false);
     rt.frame(0.);
     let mut interrupted = false;
+    let mut graph =
+        (S::ID == "loom" && !steps.iter().any(|s| matches!(s.0, Tape(_)))).then(|| Graph {
+            cfg: loom::graph::Config::preset(0),
+            node: 3,
+            sheet: None,
+        });
     let mut workbook =
         (S::ID == "ledger" && !steps.iter().any(|s| matches!(s.0, Tape(_)))).then(Workbook::new);
     let mut studio = (!steps.iter().any(|s| matches!(s.0, Tape(_))))
@@ -914,6 +1021,18 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
                 .iter()
                 .any(|e| !e.exiting && e.key.as_deref() == Some(k))
         };
+        if let Some(model) = &mut graph {
+            model.advance(input);
+            let actual = Graph::read(&rt, live);
+            if actual.as_ref() != Some(model) {
+                faults.push(Fault {
+                    index,
+                    rule: "loom transition",
+                    detail: format!("{input:?}: expected {model:?}, got {actual:?}"),
+                });
+                break;
+            }
+        }
         if let Some(model) = &mut workbook {
             model.advance(input);
             if !model.matches(&rt, live) {
@@ -988,6 +1107,16 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
 fn parse(c: Case, raw: &str) -> Result<Vec<Step>> {
     use Input::*;
     const NAMES: &[Input] = &[
+        Llama,
+        Moe,
+        Vit,
+        Flash,
+        Checkpoint,
+        Device,
+        Memory,
+        ConfirmReset,
+        Fp8,
+        Fp32,
         Fleet,
         Training,
         Econ,
@@ -1085,8 +1214,8 @@ pub fn check<S: Demo>(o: &crate::Options, cases: &[Case]) -> Result {
     let mut count = 0;
     let mut total = 0;
     while count < o.steps {
-        let domain =
-            matches!(S::ID, "meridian" | "atelier" | "synth" | "ledger") && o.name.is_none();
+        let domain = matches!(S::ID, "meridian" | "atelier" | "synth" | "ledger" | "loom")
+            && o.name.is_none();
         let c = if domain {
             cases[0]
         } else {
@@ -1170,6 +1299,9 @@ mod tests {
                 panic!("{raw} @{} {} {}", f.index, f.rule, f.detail);
             }
         }
+        exercise::<loom::Loom>(
+            "Moe@12,Right@8,Flash@6,Memory@50,Escape@54,Reset@44,EarlyRelease@30,ConfirmReset@54,Wait@240",
+        );
         exercise::<ledger::Ledger>(
             "Assumption@8,EditCell@4,Cycle@6,SaveCell@8,Training@16,Range@6,Currency@12,Fleet@16,Report@48,Escape@60,Wait@240",
         );

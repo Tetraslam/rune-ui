@@ -22,7 +22,7 @@ impl Appearance {
         self.mount::<App>(CASES[0], false)
     }
     pub fn mount<S: Demo>(self, c: Case, reduced: bool) -> Runtime<S> {
-        self.scene::<S>(c.scene(), reduced)
+        self.scene::<S>(c.scene::<S>(), reduced)
     }
     pub fn scene<S: Demo>(self, name: &str, reduced: bool) -> Runtime<S> {
         let env = Env::new(self.dark, self.scale);
@@ -577,6 +577,95 @@ impl Demo for atelier::Atelier {
         }
     }
 }
+impl Demo for loom::Loom {
+    const ID: &'static str = "loom";
+    const CASES: &'static [Case] = &[
+        Case {
+            name: "node-traverse-inspect",
+            roi: "inspector",
+            tape: &[
+                (6, Right),
+                (22, Char("j")),
+                (38, Tap("downstream")),
+                (58, Tap("bypass")),
+                (86, Tap("undo")),
+                (108, Leave),
+            ],
+        },
+        Case {
+            name: "param-scrub-flashattn",
+            roi: "batch",
+            tape: &[
+                (6, Down("batch")),
+                (12, DragBy(8., 0., false)),
+                (18, DragBy(8., 0., true)),
+                (42, Tap("flash")),
+                (70, Tap("checkpoint")),
+                (90, Leave),
+            ],
+        },
+        Case {
+            name: "preset-moe-memory-sheet",
+            roi: "tab-moe",
+            tape: &[
+                (6, Tap("tab-moe")),
+                (42, Char(" ")),
+                (100, Escape),
+                (146, Leave),
+            ],
+        },
+        Case {
+            name: "reset-hold-guard",
+            roi: "reset",
+            tape: &[
+                (6, Tap("flash")),
+                (28, Tap("reset")),
+                (76, Down("confirm")),
+                (96, Up("confirm")),
+                (132, Down("confirm")),
+                (204, Up("confirm")),
+                (256, Tap("undo")),
+                (272, Leave),
+            ],
+        },
+    ];
+    fn spec() -> rune::AppSpec<Self> {
+        loom::spec()
+    }
+    fn state(&self) -> String {
+        format!("{} {:?} {:?}", self.selected, self.model().cfg, self.pos)
+    }
+    fn verify(rt: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        let s = &rt.state;
+        let cfg = || s.model().cfg;
+        let ok = match (c.name, t) {
+            ("node-traverse-inspect", 12) => {
+                s.selected == 4 && rt.presented_focus_key() == Some("out")
+            }
+            ("node-traverse-inspect", 28) => s.selected == 5,
+            ("node-traverse-inspect", 48) => s.selected == 6 && rt.presented("bypass").is_some(),
+            ("node-traverse-inspect", 66) => cfg().bypass[6] && s.model().nodes[6].flops == 0,
+            ("node-traverse-inspect", 96) => !cfg().bypass[6] && s.model().nodes[6].flops > 0,
+            ("param-scrub-flashattn", 30) => cfg().dims[0] > 2 && cfg().flash,
+            ("param-scrub-flashattn", 54) => !cfg().flash && s.model().nodes[3].hbm(),
+            ("param-scrub-flashattn", 78) => cfg().checkpoint && !cfg().flash,
+            ("preset-moe-memory-sheet", 24) => {
+                cfg() == loom::graph::Config::preset(1) && s.selected == 6
+            }
+            ("preset-moe-memory-sheet", 84) => rt.presented("total-rule").is_some(),
+            ("preset-moe-memory-sheet", 144) => {
+                rt.presented("memory-panel").is_none() && rt.presented_focus_key() == Some("mlp")
+            }
+            ("reset-hold-guard", 120 | 202) => !cfg().flash && rt.presented("confirm").is_some(),
+            ("reset-hold-guard", 250) => {
+                cfg() == loom::graph::Config::preset(0) && rt.presented("confirm").is_none()
+            }
+            ("reset-hold-guard", 264) => !cfg().flash,
+            _ => return None,
+        };
+        (!ok).then_some("Loom state or focus diverged")
+    }
+}
 impl Demo for meridian::Meridian {
     const ID: &'static str = "meridian";
     const CASES: &'static [Case] = &[
@@ -900,7 +989,10 @@ const DESK: &[Case] = &[
     },
 ];
 impl Case {
-    pub fn scene(self) -> &'static str {
+    pub fn scene<S: Demo>(self) -> &'static str {
+        if S::ID == "loom" {
+            return "graph";
+        }
         match self.name {
             "formula-edit-recalc"
             | "range-selection-stats"
@@ -1076,6 +1168,7 @@ mod tests {
     }
     #[test]
     fn tapes_reach_their_targets() {
+        exercise::<loom::Loom>();
         exercise::<ledger::Ledger>();
         exercise::<synth::Synth>();
         exercise::<atelier::Atelier>();
@@ -1087,7 +1180,7 @@ mod tests {
     }
     fn exercise<S: Demo>() {
         for &c in S::CASES {
-            assert!(S::spec().scenes.iter().any(|(k, _)| *k == c.scene()));
+            assert!(S::spec().scenes.iter().any(|(k, _)| *k == c.scene::<S>()));
             let mut rt = Appearance::default().mount::<S>(c, false);
             rt.frame(0.);
             for t in 0..=c.end() + 48 {
