@@ -8,6 +8,26 @@ use rune_ui::{
     tree::TreeItem,
 };
 
+fn selected_action_ink(p: Paint) -> rune::Color {
+    // NERV's tree uses an inverted cursor instead of the list's outline.
+    match (p.theme, p.dark()) {
+        (DirectionTheme::EvangelionNerv, false) | (DirectionTheme::RetroWin95, _) => {
+            rune::Color::WHITE
+        }
+        (DirectionTheme::EvangelionNerv, true) => p.accent_on(),
+        _ => rune_ui::ornament::selected_inks(p).0,
+    }
+}
+
+#[test]
+fn nerv_tree_actions_match_the_inverted_cursor() {
+    let theme = DirectionTheme::EvangelionNerv;
+    for (dark, expected) in [(false, rune::Color::WHITE), (true, rune::Color::BLACK)] {
+        let p = Paint::themed(theme, dark, theme.recommended_density(), 2.);
+        assert_eq!(selected_action_ink(p), expected);
+    }
+}
+
 fn tree(s: &Atelier, p: Paint) -> El {
     let hovered = s.hovered_node.clone();
     let nodes = s.nodes.clone();
@@ -31,7 +51,7 @@ fn tree(s: &Atelier, p: Paint) -> El {
                 };
                 let exceptional = if lock { n.locked } else { !n.visible };
                 let color = if r.selected {
-                    rune_ui::ornament::selected_inks(p).0
+                    selected_action_ink(p)
                 } else if exceptional {
                     viewport::accent(p)
                 } else if hovered.as_deref() == Some(r.id) {

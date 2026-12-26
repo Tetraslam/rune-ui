@@ -138,14 +138,18 @@ struct Line<'a> {
     src: &'a str,
     peer: Option<&'a str>,
 }
+fn paper(p: Paint) -> Color {
+    p.spec.bg_well.unwrap_or(p.spec.bg_panel)
+}
 fn wash(p: Paint, deletion: bool) -> Color {
     let tint = if deletion { p.danger() } else { p.success() };
     let strength = match (p.dark(), p.theme, deletion) {
+        (_, DirectionTheme::GameBoyDmg, true) => 0.23,
         (true, DirectionTheme::Blueprint, true) => 0.17,
         (true, _, _) => 0.11,
         _ => 0.08,
     };
-    mix_srgb(p.spec.bg_panel, tint, strength)
+    mix_srgb(paper(p), tint, strength)
 }
 fn line(p: Paint, l: Line<'_>, split: bool) -> El {
     let (mark, tint) = match (l.old, l.new) {
@@ -155,7 +159,7 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
         _ => (" ", p.muted()),
     };
     let bg = if mark == " " {
-        p.spec.bg_panel
+        paper(p)
     } else {
         wash(p, l.new == 0)
     };
@@ -185,6 +189,9 @@ fn line(p: Paint, l: Line<'_>, split: bool) -> El {
         .pr(if split { 5. } else { 10. });
     if mark != " " {
         r = r.fill(bg);
+        if p.theme == DirectionTheme::GameBoyDmg && l.new == 0 {
+            r = r.border_sides([0., 0., 0., 3.], ink(tint, bg));
+        }
     }
     if !split {
         r = r.child(number(l.old));
@@ -449,11 +456,7 @@ pub(super) fn view(s: &Meridian, p: Paint, cx: &Cx<Meridian>) -> El {
             let first_old = if before == 0 { 0 } else { old };
             let first_new = if after == 0 { 0 } else { new };
             let active = s.hunk == h;
-            let bg = mix_srgb(
-                p.spec.bg_panel,
-                p.spec.bg_control,
-                if active { 1. } else { 0.55 },
-            );
+            let bg = mix_srgb(paper(p), p.spec.bg_control, if active { 1. } else { 0.55 });
             list = list.child(
                 row()
                     .w_full()
@@ -588,7 +591,7 @@ pub(super) fn view(s: &Meridian, p: Paint, cx: &Cx<Meridian>) -> El {
                     format!("Hunk {} / {}", s.hunk + 1, file.threads.len()),
                 )),
         )
-        .child(
+        .child(surface::well(
             col()
                 .key("patch-slot")
                 .grow(1.)
@@ -605,7 +608,8 @@ pub(super) fn view(s: &Meridian, p: Paint, cx: &Cx<Meridian>) -> El {
                         .scroll_fade(surface::edge_fade(p))
                         .child(list),
                 ),
-        )
+            p,
+        ))
 }
 
 #[test]

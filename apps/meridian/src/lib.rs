@@ -276,15 +276,23 @@ fn action(k: &str, t: &str) -> Button {
         .tone(ButtonTone::GhostMuted)
 }
 fn selected_stat(p: Paint, ink: rune::Color) -> rune::Color {
+    if p.theme == DirectionTheme::RetroWin95 {
+        return rune::Color::WHITE;
+    }
     if p.theme == DirectionTheme::EvangelionNerv {
         // The light tree uses a darker cursor than the theme's accent fill.
-        return if p.dark() { p.accent_on() } else { rune::Color::WHITE };
+        return if p.dark() {
+            p.accent_on()
+        } else {
+            rune::Color::WHITE
+        };
     }
-    if matches!(p.spec.idiom.selection, Selection::Invert | Selection::Gloss) {
+    if ornament::selection_is_solid(p) {
         return ornament::selected_inks(p).0;
     }
     // Allow for the tree's contrast-enhanced selection wash.
-    rune_kit::legible_on_all(ink, &[p.spec.bg_sidebar], 6.5)
+    let ink = rune_kit::legible_on_all(ink, &[p.spec.bg_sidebar], 6.5);
+    diff::ink(ink, p.spec.select_fill)
 }
 fn stats(p: Paint, a: usize, d: usize, selected: bool) -> El {
     let count = |label: String, c| {
@@ -379,11 +387,16 @@ fn sidebar(s: &Meridian, p: Paint) -> El {
     let matches = s.files.iter().filter(|f| s.tree.contains(f.path)).count();
     let plus = s.files.iter().map(|f| f.plus).sum::<usize>();
     let minus = s.files.iter().map(|f| f.minus).sum::<usize>();
+    let removed = if p.theme == DirectionTheme::GameBoyDmg {
+        color::mix_srgb(p.spec.bg_sidebar, p.danger(), 0.55)
+    } else {
+        p.danger()
+    };
     let track = SegmentedTrack::new("changes")
         .label("Patch composition")
         .height(5.)
         .segment("Added", plus as f32, p.success())
-        .segment("Removed", minus as f32, p.danger())
+        .segment("Removed", minus as f32, removed)
         .build(p);
     col()
         .w_full()

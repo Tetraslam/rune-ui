@@ -312,24 +312,72 @@ fn escape_during_merge_lock_cancels_even_after_the_deadline() {
 }
 
 #[test]
-fn nerv_light_file_stats_use_the_selected_filename_ink() {
+fn selected_file_stats_are_legible_across_vanguard() {
     let mut r = mount("unified");
-    r.update(|s, _| s.appearance(rune_ui::DirectionTheme::EvangelionNerv, false));
-    settle(&mut r);
-    let elements = r.elements();
-    let row = elements
-        .iter()
-        .find(|e| e.role == "treeitem" && e.item_selected)
-        .unwrap_or_else(|| panic!("missing selected file"));
-    let prefix = format!("{}/", row.path);
-    for token in ["atmosphere.rs", "+12", "−12", "M"] {
-        let ink = elements
-            .iter()
-            .find(|e| e.path.starts_with(&prefix) && e.text.as_deref() == Some(token))
-            .and_then(|e| e.text_color)
-            .unwrap_or_else(|| panic!("missing {token} in {prefix}"));
-        assert_eq!(ink, rune::Color::WHITE, "{token}");
-        assert!(rune_ui::color::wcag(ink, row.fill) >= 4.5, "{token}");
+    for &theme in rune_ui::DirectionTheme::VANGUARD {
+        for dark in [false, true] {
+            r.update(|s, _| s.appearance(theme, dark));
+            settle(&mut r);
+            let elements = r.elements();
+            let row = elements
+                .iter()
+                .find(|e| e.role == "treeitem" && e.item_selected)
+                .unwrap_or_else(|| panic!("missing selected file"));
+            let prefix = format!("{}/", row.path);
+            let p = rune_ui::Paint::themed(theme, dark, theme.recommended_density(), 2.);
+            let mut filename = None;
+            for token in ["atmosphere.rs", "+12", "−12", "M"] {
+                let ink = elements
+                    .iter()
+                    .find(|e| e.path.starts_with(&prefix) && e.text.as_deref() == Some(token))
+                    .and_then(|e| e.text_color)
+                    .unwrap_or_else(|| panic!("missing {token} in {prefix}"));
+                if rune_ui::ornament::selection_is_solid(p)
+                    || theme == rune_ui::DirectionTheme::EvangelionNerv
+                {
+                    assert_eq!(
+                        ink,
+                        *filename.get_or_insert(ink),
+                        "{theme:?} dark={dark} {token}"
+                    );
+                }
+                let ratio = rune_ui::color::wcag(ink, row.fill);
+                assert!(ratio >= 4.5, "{theme:?} dark={dark} {token}: {ratio}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dmg_distinguishes_additions_from_deletions() {
+    let mut r = mount("unified");
+    for dark in [false, true] {
+        r.update(|s, _| s.appearance(rune_ui::DirectionTheme::GameBoyDmg, dark));
+        settle(&mut r);
+        let elements = r.elements();
+        let segment = |key| {
+            elements
+                .iter()
+                .find(|e| e.path.contains("/changes/") && e.key.as_deref() == Some(key))
+                .unwrap()
+                .fill
+        };
+        assert_ne!(segment("segment-0"), segment("segment-1"));
+        let wash = |mark| {
+            let marker = elements
+                .iter()
+                .find(|e| e.path.contains("/patch/") && e.text.as_deref() == Some(mark))
+                .unwrap();
+            let bg = elements
+                .iter()
+                .filter(|e| marker.path.starts_with(&e.path) && e.fill.a == 1.)
+                .max_by_key(|e| e.path.len())
+                .unwrap()
+                .fill;
+            assert!(rune_ui::color::wcag(marker.text_color.unwrap(), bg) >= 4.5);
+            bg
+        };
+        assert_ne!(wash("+"), wash("−"));
     }
 }
 

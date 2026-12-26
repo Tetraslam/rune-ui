@@ -171,21 +171,8 @@ fn labels(s: &Deck, p: Paint) -> El {
     field
 }
 fn estimate_field(s: &Deck, p: Paint) -> El {
-    let mut field = s
-        .points
-        .build(p, "points", "Story points", |s: &mut Deck| &mut s.points);
-    if field.role_name() == "spinbutton"
-        && let Some(mark) = field.children.first_mut()
-    {
-        let arrow = rune::Shape::new()
-            .stroke(vec![[4., 1.], [1., 4.], [4., 7.]], 1.2, p.muted())
-            .stroke(vec![[1., 4.], [13., 4.]], 1.2, p.muted())
-            .stroke(vec![[10., 1.], [13., 4.], [10., 7.]], 1.2, p.muted());
-        *mark = rune::canvas(arrow.view_box(14., 8.))
-            .size(14., 8.)
-            .a11y_hidden();
-    }
-    field
+    s.points
+        .build(p, "points", "Story points", |s: &mut Deck| &mut s.points)
 }
 pub fn panel(s: &Deck, p: Paint) -> El {
     let info = if let Some(i) = s.selected() {
