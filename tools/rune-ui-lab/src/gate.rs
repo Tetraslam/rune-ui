@@ -38,7 +38,7 @@ pub fn check<S: Demo>(c: Case, a: Appearance, theme: rune_ui::DirectionTheme) ->
     let mut problems = Vec::new();
     // The mail-specific witnesses need Showcase state. Universal checks run
     // in paired() regardless of application, including settings and overlays.
-    if c.scene() == "view" && c.name != "settings" {
+    if c.scene::<S>() == "view" && c.name != "settings" {
         match cell(c, a) {
             Ok(0) => (),
             Ok(n) => problems.push(format!("{n} structural findings")),

@@ -363,7 +363,7 @@ pub fn paired<S: Demo>(c: Case, a: Appearance, theme: rune_ui::DirectionTheme) -
                 }
                 tracks.0.retain(|k, _| active.contains(k));
             }
-            if !reduced_mode && (c.scene() != "view" || c.name == "settings") {
+            if !reduced_mode && (c.scene::<S>() != "view" || c.name == "settings") {
                 for issue in rt.a11y_audit_with(&rune::A11yAuditOptions::all()) {
                     if !seen.insert(format!("{:?} {:?}", issue.key, issue.rule)) {
                         continue;

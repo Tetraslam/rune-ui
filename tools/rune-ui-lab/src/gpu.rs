@@ -8,8 +8,8 @@ pub mod shader;
 use std::{fs, path::Path};
 pub mod pixels;
 type Stepper<S> = HeadlessStepper<S>;
-fn config(a: Appearance, c: Case, fps: usize) -> HeadlessStepperConfig {
-    scene_config(a, c.scene(), fps)
+fn config<S: Demo>(a: Appearance, c: Case, fps: usize) -> HeadlessStepperConfig {
+    scene_config(a, c.scene::<S>(), fps)
 }
 fn scene_config(a: Appearance, scene: &str, fps: usize) -> HeadlessStepperConfig {
     HeadlessStepperConfig::default()
@@ -35,7 +35,7 @@ fn sequence<S: Demo>(
 ) -> Result {
     let mut gpu = None;
     for &c in cases {
-        let cfg = config(a, c, fps).gpu_timestamps(timing);
+        let cfg = config::<S>(a, c, fps).gpu_timestamps(timing);
         let mut s = match gpu.take() {
             Some(g) => S::app(S::spec()).headless_stepper_with_gpu(g, cfg)?,
             None => S::app(S::spec()).headless_stepper(cfg)?,
@@ -239,7 +239,7 @@ pub fn capture<S: Demo>(c: Case, o: &crate::Options, many: bool) -> Result {
         path = path.join(c.name)
     }
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    let mut s = S::app(S::spec()).headless_stepper(config(o.a, c, 120))?;
+    let mut s = S::app(S::spec()).headless_stepper(config::<S>(o.a, c, 120))?;
     let mut count = 0;
     let mut errors = vec![];
     for t in 0..=c.end() {
@@ -281,7 +281,7 @@ fn strip<S: Demo>(c: Case, o: &crate::Options, key: &str, path: &Path) -> Result
     }
     // Measure every presented frame (including unsampled peaks), then replay on
     // the same GPU, retaining only the last tile for the signed difference.
-    let cfg = config(o.a, c, fps);
+    let cfg = config::<S>(o.a, c, fps);
     let mut s = S::app(S::spec()).headless_stepper(cfg.clone())?;
     let mut roi = [
         f32::INFINITY,

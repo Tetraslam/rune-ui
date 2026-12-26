@@ -127,7 +127,8 @@ fn plate<S: Demo, const MODE: u8>(
     let mut cfg = S::spec();
     cfg.view = probe::<S, MODE>;
     // Recreate the initial projection, not the already-dispatched state being sampled.
-    let mut other = S::app(cfg).headless_stepper_with_gpu(s.gpu().clone(), config(a, c, 120))?;
+    let mut other =
+        S::app(cfg).headless_stepper_with_gpu(s.gpu().clone(), config::<S>(a, c, 120))?;
     for t in 0..=tick {
         step(&mut other, c, t, 120)?;
     }
@@ -662,7 +663,7 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
     let scenes: Vec<_> = cases
         .iter()
         .copied()
-        .filter(|c| seen.insert(c.scene()))
+        .filter(|c| seen.insert(c.scene::<S>()))
         .collect();
     let mut errors = vec![];
     sequence::<S>(a, &scenes, 120, false, |s, c| {
@@ -674,7 +675,7 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
             format!(
                 "{id} {app} {} {mode} {} {selector}: {detail}",
                 theme.id(),
-                c.scene()
+                c.scene::<S>()
             )
         };
         let frame = s.read_rgba_buffer()?;
@@ -727,7 +728,7 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
             .map(|(_, e)| (e.path.as_str(), e.rect))
             .collect();
         let plates = Plates::render(a, s, c, 4, &frame, &regions)?;
-        println!("{} selected={}", c.scene(), selected.len());
+        println!("{} selected={}", c.scene::<S>(), selected.len());
         let vectors: std::collections::HashSet<_> = tree
             .walk_present_nodes()
             .filter(|(_, n)| n.vis.has_shape() || n.vis.cold.icon.is_some())
