@@ -232,7 +232,11 @@ pub fn sidebar(s: &Atelier, p: Paint, h: f32, cx: &Cx<Atelier>, layers: &mut Vec
         .child(track.build(p))
         .child(legend);
     // Snap the scrollport, not the rows: never leave half a label above the rule.
-    let stride = match p.density {
+    let mut outliner = p;
+    if outliner.density == rune_ui::Density::Roomy && h < 880. {
+        outliner.density = rune_ui::Density::Standard;
+    }
+    let stride = match outliner.density {
         rune_ui::Density::Compact => 25.,
         rune_ui::Density::Standard => 31.,
         rune_ui::Density::Roomy => 39.,
@@ -300,7 +304,7 @@ pub fn sidebar(s: &Atelier, p: Paint, h: f32, cx: &Cx<Atelier>, layers: &mut Vec
                         .grow(1.)
                         .min_h(0.)
                         .pb(trim)
-                        .child(tree(s, p)),
+                        .child(tree(s, outliner)),
                 ),
         )
         .child(p.divider().key("budget-rule"))
@@ -360,6 +364,29 @@ pub fn parameter<const I: usize>(s: &Atelier, p: Paint, key: &str) -> El {
         field
     }
 }
+const CHIPS: [&str; 4] = ["SK-01", "EXT", "FIL", "ARR"];
+const WIRE: f32 = 12.;
+fn chip_padding(p: Paint) -> f32 {
+    // Written buttons already carry a space on either side of the label.
+    if p.theme == DirectionTheme::RawText {
+        1.
+    } else {
+        ButtonSize::Small.padding_x()
+    }
+}
+fn chip_widths(p: Paint) -> [f32; 4] {
+    CHIPS.map(|label| {
+        let copy = if p.theme == DirectionTheme::RawText {
+            format!("[ {label} ]")
+        } else {
+            label.into()
+        };
+        (fonts::measure_cached(p.strong(), &copy).ceil() + 2. * chip_padding(p)).max(52.)
+    })
+}
+pub fn panel_width(p: Paint) -> f32 {
+    chip_widths(p).iter().sum::<f32>() + 3. * WIRE + 28.
+}
 fn dag(s: &Atelier, p: Paint) -> El {
     let selected = match s.tool {
         Tool::Fillet => 2,
@@ -371,9 +398,16 @@ fn dag(s: &Atelier, p: Paint) -> El {
             .unwrap_or(1),
     };
     let mut wires = Shape::new();
-    let mut nodes = row().key("feature-dag").size(244., 58.).center_y().gap(12.);
-    for i in 0..3 {
-        let x = 52. + 64. * i as f32;
+    let widths = chip_widths(p);
+    let width = panel_width(p) - 28.;
+    let mut nodes = row()
+        .key("feature-dag")
+        .size(width, 58.)
+        .center_y()
+        .gap(WIRE);
+    let mut x = 0.;
+    for (i, chip) in widths.iter().take(3).enumerate() {
+        x += chip;
         let ink = if i < selected {
             viewport::accent(p)
         } else {
@@ -382,17 +416,18 @@ fn dag(s: &Atelier, p: Paint) -> El {
         wires = wires
             .stroke([[x + 2., 29.], [x + 10., 29.]], 1., ink)
             .stroke([[x + 6., 26.], [x + 10., 29.], [x + 6., 32.]], 1., ink);
+        x += WIRE;
     }
     nodes = nodes.child(
-        canvas(wires.view_box(244., 58.))
+        canvas(wires.view_box(width, 58.))
             .a11y_hidden()
             .absolute(0., 0.)
-            .size(244., 58.)
+            .size(width, 58.)
             .inert(),
     );
     for (i, id) in DAG.iter().copied().enumerate() {
         nodes = nodes.child(
-            Button::new(["SK-01", "EXT", "FIL", "ARR"][i])
+            Button::new(CHIPS[i])
                 .key(format!("dag-{id}"))
                 .label(format!("Select {id}"))
                 .help("Shift-click to bypass")
@@ -406,7 +441,8 @@ fn dag(s: &Atelier, p: Paint) -> El {
                     }
                 })
                 .build(p)
-                .w(52.)
+                .px(chip_padding(p))
+                .w(widths[i])
                 .opacity(if s.visible(id) { 1. } else { 0.5 }),
         );
     }
@@ -439,7 +475,7 @@ pub fn panel(s: &Atelier, p: Paint) -> El {
     };
     let panel = col()
         .key("inspector")
-        .w(hud::PANEL_WIDTH)
+        .w(panel_width(p))
         .padding(14.)
         .child(p.section_label("Feature graph"))
         .child(dag(s, p))

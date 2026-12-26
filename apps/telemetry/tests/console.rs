@@ -184,6 +184,8 @@ fn scene_matrix_has_live_content() {
         BraunFunctionalism,
         LiveDither,
         SwissTypographic,
+        Lens,
+        IlluminatedManuscript,
         Blueprint,
         RetroWin95,
     ] {
@@ -196,7 +198,7 @@ fn scene_matrix_has_live_content() {
                 rt.frame(0.);
                 rt.frame(0.02);
                 let key = match *id {
-                    "rest" => "journal",
+                    "rest" => "replicator",
                     "alarm" => "lag-action",
                     "decision" => "approve",
                     "waterfall" => "track-12",

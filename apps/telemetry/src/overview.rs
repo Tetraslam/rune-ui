@@ -235,13 +235,19 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
         ["−6h", "−4h30", "−3h", "−90m", "Now"],
         ["−60m", "−45m", "−30m", "−15m", "Now"],
     ];
+    let unit_label = match (p.theme == DirectionTheme::EvangelionNerv, rate) {
+        (true, true) => "\u{2002}k/s",
+        (true, false) => "\u{2002}ms",
+        (false, true) => "k/s",
+        (false, false) => "ms",
+    };
     let graph = LineChart::new(key, w - 40., h)
         .series(Series::new(
             if rate { "5 k/s" } else { "100 ms" },
             guide.clone(),
             p.muted().alpha(0.62),
         ))
-        .series(Series::new(if rate { "k/s" } else { "ms" }, values.clone(), ink).lead())
+        .series(Series::new(unit_label, values.clone(), ink).lead())
         .range(0., ticks[4])
         .y_ticks(&ticks)
         .x_labels(&labels[f.range])
@@ -406,7 +412,11 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
         .child(el().w(216.).child(range));
     let alert_h = cx.layout_size("lag").map_or(156., |size| size[1]);
     // Reserve the full fleet when space permits, then scroll by whole rows.
-    let (stride, header) = match p.density {
+    let mut fleet = p;
+    if fleet.density == rune_ui::Density::Roomy && h < 820. {
+        fleet.density = rune_ui::Density::Standard;
+    }
+    let (stride, header) = match fleet.density {
         rune_ui::Density::Compact => (26., 30.),
         rune_ui::Density::Standard => (34., 36.),
         rune_ui::Density::Roomy => (42., 44.),
@@ -483,7 +493,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
             .min_h(0.)
             .pb(trim)
             .px(20.)
-            .child(table(s, p, w).grow(1.).min_h(0.)),
+            .child(table(s, fleet, w).grow(1.).min_h(0.)),
     )
 }
 

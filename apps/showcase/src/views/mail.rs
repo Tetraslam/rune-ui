@@ -186,6 +186,9 @@ fn list_pane(s: &App, p: Paint, cx: &Cx<App>) -> El {
             })
             .on_double_press(|s: &mut App, _: &mut Tx| s.reader.open = true);
         // Beside the reader the subject needs the room; alone, the row can say how it begins.
+        if peek && p.theme == rune_ui::DirectionTheme::SwissTypographic {
+            item = item.lead_width(116.0).trailing_width(44.0);
+        }
         if s.settings.snippets && !peek {
             item = item.snippet(t.snippet);
         }
@@ -254,7 +257,10 @@ fn reply_height(cx: &Cx<App>, t: &Thread, p: Paint, open: bool) -> f32 {
     for (i, m) in t.messages.iter().enumerate() {
         let key = format!("msg-{i}");
         let who = cx.layout(&format!("{key}/who"));
-        if let (Some(edge), Some([_, y, _, h])) = (edge, who) && y < edge && edge < y + h {
+        // Keep attribution and the first line together, including the gap between them.
+        let body = cx.layout(&format!("{key}/body"));
+        if let (Some(edge), Some([_, y, _, h])) = (edge, who)
+            && y < edge && edge < body.map_or(y + h, |r| r[1] + reading_font(p).line_height) {
             return base + edge - y;
         }
         for n in 1..=m.body.split("\n\n").count() {
@@ -386,7 +392,7 @@ fn reply(s: &App, t: &Thread, people: &[&str], p: Paint, height: f32) -> El {
             .role("button")
             .label(format!("Reply to {to}"))
             .on_press(|s: &mut App, tx: &mut Tx| s.open_reply(tx))
-            .child(icon(&icons::REPLY, 15.0).color(p.muted()).a11y_hidden())
+            .children((p.theme != rune_ui::DirectionTheme::RawText).then(|| icon(&icons::REPLY, 15.0).color(p.muted()).a11y_hidden()))
             .child(text(format!("Reply to {to}")).key("reply-label").font(p.row_title()).color(p.muted()).truncate().grow(1.0).shrink().min_w(0.0))
             .child(surface::mini_caps(p, "reply-key", &["R"], 17.0))
     };
@@ -468,6 +474,12 @@ fn reader_opens_on_a_whole_line_before_any_input() {
         }).max_by(|a, b| a.rect[1].total_cmp(&b.rect[1])).unwrap();
         assert!(last.key.as_deref().unwrap().starts_with("row-"), "{theme:?}: {}", last.path);
         let [_, y, _, h] = rt.presented("reader-scroll").unwrap().0;
+        let who = rt.presented("msg-2/who").unwrap().0;
+        let first = rt.presented("msg-2/body/p-1").unwrap().0;
+        let edge = y + h;
+        // The complete-line check below also applies to this first paragraph.
+        assert!(who[1] >= edge - 1.0 || first[1] < edge - 1.0,
+            "{theme:?}: orphaned attribution {who:?}, body {first:?}, edge {edge}");
         for e in rt.elements().into_iter().filter(|e| e.path.contains("/reader-scroll/") && e.text.is_some()) {
             let exposed = y + h - e.rect[1];
             if exposed <= 0.0 || exposed >= e.rect[3] - 1.0 { continue; }

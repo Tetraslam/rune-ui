@@ -33,10 +33,13 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
                         line_height: 10.,
                         ..p.mono()
                     })
-                    .color(if active {
-                        ButtonTone::Primary.material(p).ink
-                    } else {
-                        p.muted()
+                    .color(match (active, p.theme) {
+                        (false, _) => p.muted(),
+                        (true, DirectionTheme::RawText | DirectionTheme::TufteDataInk) => {
+                            p.accent()
+                        }
+                        (true, DirectionTheme::RetroWin95) => p.text(),
+                        _ => ButtonTone::Primary.material(p).ink,
                     })
                     .pin(None, None, Some(4.), Some(3.))
                     .inert()
@@ -65,7 +68,12 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
         Some(s.camera.proj as usize),
     )
     .label("Projection")
-    .width(Some(252.))
+    .width(Some(252.));
+    let views = if views.labels_fit(p) {
+        views
+    } else {
+        views.fit()
+    }
     .on_pick(|s: &mut Atelier, i, _| s.camera.proj = VIEWS[i])
     .build(p);
     let sheet = Button::new("Blueprint")
@@ -114,7 +122,7 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
         }
         .absolute(14., h - 48.),
     ];
-    let right = w - 14. - PANEL_WIDTH;
+    let right = w - 14. - inspector::panel_width(p);
     if s.inspector_open {
         out.push(inspector::panel(s, p).absolute(right, 80.));
     }
@@ -182,7 +190,7 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
     }
     out
 }
-pub const PANEL_WIDTH: f32 = 272.;
+
 fn card(s: &Atelier, mut p: Paint) -> El {
     p.m.row_h_compact = p.m.row_h_compact.max(32.);
     let fillet = s.tool == Tool::Fillet;
@@ -248,7 +256,7 @@ fn card(s: &Atelier, mut p: Paint) -> El {
     bay(
         col()
             .key("command-card")
-            .w(PANEL_WIDTH)
+            .w(inspector::panel_width(p))
             .px(14.)
             .py(12.)
             .gap(8.)

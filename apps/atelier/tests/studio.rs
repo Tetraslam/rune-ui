@@ -163,6 +163,34 @@ fn matrix() {
         for dark in [false, true] {
             for &(scene, _) in spec().scenes {
                 let r = mount(t, dark, scene);
+                if scene == "viewport" {
+                    let [_, top, _, height] = rect(&r, "outliner-slot");
+                    let [_, y, _, h] = rect(&r, "vis-polar-array");
+                    assert!(y + h <= top + height, "{t:?}: clipped modifier");
+                    let p = rune_ui::Paint::themed(t, dark, r.state.ws.density, 2.);
+                    let mut checked = 0;
+                    for e in r.elements().into_iter().filter(|e| {
+                        e.key.as_deref() == Some("label")
+                            && (e.path.contains("/projection/") || e.path.contains("/feature-dag/"))
+                    }) {
+                        checked += 1;
+                        let width = rune_ui::fonts::measure_cached(
+                            if e.path.contains("/projection/") {
+                                p.row_title()
+                            } else {
+                                p.strong()
+                            },
+                            e.text.as_deref().unwrap(),
+                        );
+                        assert!(
+                            width <= e.rect[2] + 1.,
+                            "{t:?}: {} needs {width}, got {}",
+                            e.path,
+                            e.rect[2]
+                        );
+                    }
+                    assert_eq!(checked, 8, "{t:?}");
+                }
                 let audit = r.a11y_audit_with(&A11yAuditOptions::all());
                 assert!(audit.is_empty(), "{t:?} {dark} {scene}: {audit:?}");
                 assert!(

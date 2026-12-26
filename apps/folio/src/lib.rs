@@ -188,8 +188,8 @@ fn view(s: &Folio, cx: &mut Cx<Folio>) -> El {
         let tree = TreeView::new(|s: &Folio| &s.tree, |s| &mut s.tree)
             .configure(|t| t.on_select(|s, id, _| s.go(id)))
             .build(p, s);
-        let vault = col().h((cx.window_size().1 - 178.).min(380.)).child(tree);
-        append(&mut frame, "nav", &mut Some(vault));
+        // The shell's flexible spacer occupies exactly the lane above the footer.
+        append(&mut frame, "spacer", &mut Some(tree));
     }
     let slot = if p.layout.compact_nav {
         "nav"

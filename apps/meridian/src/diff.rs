@@ -239,6 +239,9 @@ fn thread(s: &Meridian, p: Paint, h: usize, n: usize) -> El {
         )
         .gap(6.)
         .fill(p.spec.bg_card);
+    if p.theme == DirectionTheme::RetroWin95 {
+        body = surface::bevel(body, p, true);
+    }
     let mut head = row()
         .w_full()
         .gap(8.)
