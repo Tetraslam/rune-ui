@@ -66,6 +66,27 @@ pub fn signal_color(p: Paint) -> Color {
         _ => p.accent_fill(),
     }
 }
+// Keep the original samples for measurement, but send only chords whose
+// vertical error stays below a tenth of a point to the stroke tessellator.
+fn chords(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let mut start = points[0];
+    let mut result = vec![start];
+    let (mut low, mut high) = (f32::NEG_INFINITY, f32::INFINITY);
+    for (i, &[x, y]) in points.iter().enumerate().skip(1) {
+        let slope = (y - start[1]) / (x - start[0]);
+        if slope < low || slope > high {
+            start = points[i - 1];
+            result.push(start);
+            low = f32::NEG_INFINITY;
+            high = f32::INFINITY;
+        }
+        let dx = x - start[0];
+        low = low.max((y - start[1] - 0.1) / dx);
+        high = high.min((y - start[1] + 0.1) / dx);
+    }
+    result.push(points[points.len() - 1]);
+    result
+}
 pub fn screen(s: &Synth, p: Paint, scope: bool, w: f32, h: f32) -> El {
     let [cut, res, drive, env, _, _] = s.knobs.map(|k| k.value());
     let ink = p.text();
@@ -91,7 +112,7 @@ pub fn screen(s: &Synth, p: Paint, scope: bool, w: f32, h: f32) -> El {
     }
     // Sample both periods on the same phase grid, including both edges.
     let count = ((w * 2.) as usize).max(4).next_multiple_of(4);
-    let mut points = Vec::with_capacity(count + 1);
+    let mut points: Vec<[f32; 2]> = Vec::with_capacity(count + 1);
     let partials = if scope {
         oscillator(s.wave, count / 2)
     } else {
@@ -99,6 +120,10 @@ pub fn screen(s: &Synth, p: Paint, scope: bool, w: f32, h: f32) -> El {
     };
     for i in 0..=count {
         let t = i as f32 / count as f32;
+        if scope && i >= count / 2 {
+            points.push([w * t, points[i - count / 2][1]]);
+            continue;
+        }
         let y = if scope {
             0.5 - 0.42 * trace(&partials, 0.5 + 2. * t, cut, res, drive, env)
         } else {
@@ -106,9 +131,14 @@ pub fn screen(s: &Synth, p: Paint, scope: bool, w: f32, h: f32) -> El {
         };
         points.push([w * t, h * y.clamp(0.01, 0.99)]);
     }
-    if !scope {
+    let marker = if !scope {
         let x = w * (cut / 20.).log10() / 3.;
-        let y = points[(x / w * count as f32) as usize][1];
+        Some((x, points[(x / w * count as f32) as usize][1]))
+    } else {
+        None
+    };
+    let points = chords(&points);
+    if let Some((x, y)) = marker {
         let mut fill = points.clone();
         fill.extend([[w, h], [0., h]]);
         shape = shape
@@ -182,6 +212,23 @@ pub fn meter(s: &Synth, p: Paint, height: f32) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chords_preserve_ramps_and_transients() {
+        let samples: Vec<_> = (0..=1000)
+            .map(|i| {
+                let x = i as f32 / 2.;
+                [x, if i == 500 { 80. } else { (x / 32.).sin() * 20. }]
+            })
+            .collect();
+        let line = chords(&samples);
+        assert!(line.len() < 100);
+        for pair in line.windows(2) {
+            let [[a, b], [c, d]] = [pair[0], pair[1]];
+            for &[x, y] in &samples[(a * 2.) as usize..=(c * 2.) as usize] {
+                assert!((b + (x - a) * (d - b) / (c - a) - y).abs() <= 0.101);
+            }
+        }
+    }
     #[test]
     fn knee_follows_cutoff_and_peak_follows_resonance() {
         let db = response;

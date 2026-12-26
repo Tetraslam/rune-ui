@@ -77,6 +77,9 @@ pub struct Params {
 }
 impl Params {
     pub fn evaluate(self) -> Assembly {
+        self.evaluate_at(f32::INFINITY)
+    }
+    pub(crate) fn evaluate_at(self, zoom: f32) -> Assembly {
         let h = self.extrude as f32;
         let r = self.fillet as f32;
         let cut = (h * 0.16).min(4.);
@@ -86,11 +89,14 @@ impl Params {
             .map(|i| {
                 let (s, c) = (TAU * i as f32 / n as f32).sin_cos();
                 let center = [35. * c, 35. * s];
+                // Bound the extra faceting of small rings to 0.35 pt even
+                // along the long axis of the isometric projection.
+                let ring = |r| polygon(center, r, ring_sides(r * zoom));
                 Boss {
                     center,
-                    shell: circle(center, 6.),
-                    bevel: circle(center, 4.8),
-                    bore: circle(center, 3.),
+                    shell: ring(6.),
+                    bevel: ring(4.8),
+                    bore: ring(3.),
                 }
             })
             .collect();
@@ -146,10 +152,22 @@ pub fn profile(x: f32, y: f32, r: f32, g2: bool) -> Vec<Pt> {
     }
     v
 }
-pub fn circle([x, y]: Pt, r: f32) -> Vec<Pt> {
-    (0..32)
+fn ring_sides(radius: f32) -> usize {
+    if radius <= 14. {
+        16
+    } else if radius <= 30. {
+        24
+    } else {
+        32
+    }
+}
+pub fn circle(center: Pt, r: f32) -> Vec<Pt> {
+    polygon(center, r, 32)
+}
+fn polygon([x, y]: Pt, r: f32, sides: usize) -> Vec<Pt> {
+    (0..sides)
         .map(|i| {
-            let (s, c) = (TAU * i as f32 / 32.).sin_cos();
+            let (s, c) = (TAU * i as f32 / sides as f32).sin_cos();
             [x + r * c, y + r * s]
         })
         .collect()
@@ -157,6 +175,15 @@ pub fn circle([x, y]: Pt, r: f32) -> Vec<Pt> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn projected_ring_error() {
+        for radius in [14., 30.] {
+            let half_angle = TAU / (2. * ring_sides(radius) as f32);
+            let iso_radius = radius * 1.5_f32.sqrt();
+            assert!(iso_radius * (1. - half_angle.cos()) < 0.35);
+        }
+        assert_eq!(ring_sides(31.), 32);
+    }
     #[test]
     fn anchor() {
         for proj in VIEWS {

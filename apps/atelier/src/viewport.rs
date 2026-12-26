@@ -387,7 +387,42 @@ impl Draft {
             }
         }
     }
-    fn assembly(&mut self, s: &Atelier, a: &Assembly) {
+    // The centered 960 × 580 blueprint sits in an opaque panel with 24 pt
+    // margins and a caption. Keep a conservative inner box through the
+    // entrance (minimum scale 0.92, rise up to 14.4 pt) and stroke widths.
+    fn covered(&self, s: &Atelier, a: &Assembly, [w, h]: Pt) -> bool {
+        let sidebar = if s.ws.sidebar.open {
+            s.ws.sidebar.width
+        } else {
+            0.
+        };
+        if !s.blueprint_open
+            || self.p.reduced_motion
+            || !rune_ui::motion::opaque_sheets(self.p)
+            || w + sidebar < 1080.
+            || h < 760.
+        {
+            return false;
+        }
+        // Orthographic projection is affine. Check the corners of the
+        // entire model, including the raised rib and translated copies.
+        let cx = (w - sidebar) / 2.;
+        for x in [-48., 48.] {
+            for y in [-48., 48.] {
+                for z in [0., a.h + 16.] {
+                    let [u, v] = self.point([x, y, z]);
+                    if (v - h / 2.).abs() > 265.
+                        || (u - cx).abs() > 420.
+                        || s.nodes.iter().any(|n| (u + n.offset - cx).abs() > 420.)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+    fn assembly(&mut self, s: &Atelier, a: &Assembly, covered: bool) {
         let p = self.p;
         let ink = accent(p);
         let h = a.h;
@@ -396,14 +431,16 @@ impl Draft {
             self.fill(plane.clone(), ink.alpha(0.025));
             self.dash(&closed(plane), ink.alpha(0.23));
         }
-        for kind in [BASE, "clevis-rib", "boss-collar"] {
-            if kind == "clevis-rib" {
-                self.holes(s, a)
-            }
-            for n in s.nodes.iter().filter(|n| n.visible && n.kind == kind) {
-                self.c[0] += n.offset;
-                self.body(s, n, a);
-                self.c[0] -= n.offset;
+        if !covered {
+            for kind in [BASE, "clevis-rib", "boss-collar"] {
+                if kind == "clevis-rib" {
+                    self.holes(s, a)
+                }
+                for n in s.nodes.iter().filter(|n| n.visible && n.kind == kind) {
+                    self.c[0] += n.offset;
+                    self.body(s, n, a);
+                    self.c[0] -= n.offset;
+                }
             }
         }
         let sketch = s.tool == Tool::Sketch || s.tree.is_selected("sketch-profile");
@@ -452,7 +489,7 @@ impl Draft {
     }
 }
 pub fn drawing(s: &Atelier, p: Paint, cam: Camera, size: Pt) -> El {
-    let a = s.effective().evaluate();
+    let a = s.effective().evaluate_at(cam.zoom);
     let mut d = Draft {
         shape: Shape::new(),
         p,
@@ -461,7 +498,7 @@ pub fn drawing(s: &Atelier, p: Paint, cam: Camera, size: Pt) -> El {
         notes: vec![],
         paper: true,
     };
-    d.assembly(s, &a);
+    d.assembly(s, &a, false);
     d.finish(size)
 }
 impl Draft {
@@ -799,7 +836,6 @@ impl Atelier {
 }
 pub fn build(s: &Atelier, p: Paint, size: Pt) -> El {
     let [w, h] = size;
-    let a = s.effective().evaluate();
     // Fit the drawing including witness lines between the floating instruments.
     let available = w - if s.inspector_open { 286. } else { 0. };
     let fit = ((available - 174.) / 700.)
@@ -809,6 +845,7 @@ pub fn build(s: &Atelier, p: Paint, size: Pt) -> El {
         zoom: s.camera.zoom * fit,
         ..s.camera
     };
+    let a = s.effective().evaluate_at(cam.zoom);
     let c = center(
         Camera {
             zoom: 4.2 * fit,
@@ -826,7 +863,7 @@ pub fn build(s: &Atelier, p: Paint, size: Pt) -> El {
         paper: false,
     };
     d.grid(size);
-    d.assembly(s, &a);
+    d.assembly(s, &a, d.covered(s, &a, size));
     let [x, y] = a.base[4];
     let pt = d.point([x, y, a.h - a.cut]);
     let [ex, ey] = a.base[31];
@@ -961,4 +998,39 @@ pub fn build(s: &Atelier, p: Paint, size: Pt) -> El {
             plane
         })
         .children(ui)
+}
+
+#[test]
+fn blueprint_occlusion_requires_full_coverage() {
+    let mut s = Atelier::default();
+    s.ws.sidebar.open = true;
+    let a = s.effective().evaluate();
+    let size = [1044., 800.];
+    let mut d = Draft {
+        shape: Shape::new(),
+        p: Paint::themed(
+            DirectionTheme::BraunFunctionalism,
+            true,
+            rune_ui::Density::Standard,
+            1.5,
+        ),
+        cam: Camera {
+            zoom: 3.,
+            ..Camera::default()
+        },
+        c: [404., 400.],
+        notes: vec![],
+        paper: false,
+    };
+    assert!(!d.covered(&s, &a, size));
+    s.sheet();
+    assert!(d.covered(&s, &a, size));
+    d.cam.pan[0] = -200.;
+    assert!(!d.covered(&s, &a, size));
+    d.cam.pan[0] = 0.;
+    s.nodes[0].offset = 200.;
+    assert!(!d.covered(&s, &a, size));
+    s.nodes[0].offset = 0.;
+    d.p = d.p.with_reduced_motion(true);
+    assert!(!d.covered(&s, &a, size));
 }
