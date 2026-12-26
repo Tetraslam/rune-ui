@@ -80,6 +80,7 @@ impl Ledger {
     }
     fn choose(&mut self, i: usize, extend: bool) {
         self.editing = false;
+        self.sample = None;
         self.active = i;
         if !extend {
             self.anchor = i
@@ -93,6 +94,7 @@ impl Ledger {
         }
     }
     fn start(&mut self) {
+        self.anchor = self.active;
         self.draft = TextEdit::new(&self.sheet().raw[self.active]);
         self.draft.anchor = 0;
         self.draft.focus = self.draft.text.len();
@@ -249,21 +251,34 @@ fn view(s: &Ledger, cx: &mut Cx<Ledger>) -> El {
         .child(space())
         .child(
             action("theme", s.ws.theme.label())
+                .icon(&icons::CHEVRON_UP_DOWN)
                 .label("Next theme")
                 .build(p),
         )
-        .child(action("dark", if p.dark() { "Light" } else { "Dark" }).build(p))
+        .child(
+            action("dark", if p.dark() { "Light" } else { "Dark" })
+                .icon(if p.dark() { &icons::SUN } else { &icons::MOON })
+                .build(p),
+        )
         .child(
             action("commands", "Commands")
                 .shortcut_caps(&["Ctrl", "K"])
                 .build(p),
         )
-        .child(
-            action("report", "Report")
-                .tone(ButtonTone::Primary)
-                .shortcut_caps(&["Space"])
-                .build(p),
-        );
+        .child({
+            let button = action("report", "Report").tone(ButtonTone::Primary);
+            let button = if p.theme == DirectionTheme::RetroClassicMac {
+                button.shortcut("Space").min_width(88.)
+            } else {
+                button.shortcut_caps(&["Space"])
+            };
+            let button = button.build(p);
+            if p.theme == DirectionTheme::BraunFunctionalism && p.dark() {
+                button.fill(p.text())
+            } else {
+                button
+            }
+        });
     let split = SplitPane::new(
         "workbook",
         grid::table(s, p),
@@ -286,22 +301,11 @@ fn view(s: &Ledger, cx: &mut Cx<Ledger>) -> El {
         .child(grid::status(s, p));
     let mut layers = vec![];
     match s.overlay {
-        Overlay::Report => QuickLook::new(
-            "summary",
-            report::panel(s, p, 640., true, cx.window_size().1),
-            TABS[s.tab].1,
-            |s: &mut Ledger| s.overlay = Overlay::None,
-        )
-        .meta("January – August   /   USD")
-        .focus_return(address(s.active))
-        .mount(p, &mut layers),
+        Overlay::Report => report::mount(s, p, &mut layers),
         Overlay::Reset => {
-            let hold = HoldButton::new(
-                "confirm",
-                "Hold to reset workbook",
-                s.hold,
-                |s: &mut Ledger| &mut s.hold,
-            )
+            let mut hold = HoldButton::new("confirm", "Hold to reset", s.hold, |s: &mut Ledger| {
+                &mut s.hold
+            })
             .hold_duration(0.55)
             .on_confirm(|s, tx| {
                 if s.overlay == Overlay::Reset {
@@ -309,11 +313,32 @@ fn view(s: &Ledger, cx: &mut Cx<Ledger>) -> El {
                     s.dismiss(tx)
                 }
             })
-            .build(p);
+            .build(p)
+            .min_w(128.);
+            // Keep the native hold gesture, wash and locked knockout. The resting
+            // danger ink needs more contrast on the tinted face than on plain paper.
+            if hold.vis.fill.a < 1. {
+                hold = hold.border(1.5, p.danger());
+                for child in &mut hold.children {
+                    if child.text.as_ref().is_some_and(|t| t.color == p.danger()) {
+                        *child = std::mem::replace(child, el()).color(color::mix_srgb(
+                            p.danger(),
+                            p.text(),
+                            0.45,
+                        ));
+                    }
+                }
+            }
             let card = ModalPanel::alert("guard", "Reset workbook?", ModalWidth::Medium)
-                .description("Restore all three sheets to their original values, formulas and formats. This reset can be undone.")
-                .button(Button::new("Cancel").key("cancel").on_press_tx(Ledger::dismiss).build(p))
-                .button(hold).build(p);
+                .description("Restore all three sheets to defaults. You can undo this.")
+                .button(
+                    Button::new("Cancel")
+                        .key("cancel")
+                        .on_press_tx(Ledger::dismiss)
+                        .build(p),
+                )
+                .button(hold)
+                .build(p);
             ModalSheet::new("modal", card)
                 .bounds(ScrimBounds::Window)
                 .on_close_tx(Ledger::dismiss)
@@ -373,7 +398,10 @@ pub fn spec() -> AppSpec<Ledger> {
         poll: Some(|s: &mut Ledger, now, tx| s.ws.tick(now, tx, &mut []) | s.hold.tick(now, tx)),
         scenes: &[
             ("sheet", |_| {}),
-            ("formula-edit", Ledger::start),
+            ("formula-edit", |s| {
+                s.start();
+                s.draft.anchor = s.draft.focus;
+            }),
             ("range-stats", |s| {
                 s.anchor = 9;
                 s.active = 53
