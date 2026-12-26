@@ -73,6 +73,16 @@ fn skins() {
                     "{theme:?} {dark} {scene} chart bottom {}",
                     y + h
                 );
+                for e in r.elements() {
+                    for t in e.text.iter().chain(e.label.iter()) {
+                        for digits in t.split('.').skip(1) {
+                            assert!(
+                                digits.bytes().take_while(u8::is_ascii_digit).count() <= 2,
+                                "{theme:?} {scene} {t}"
+                            );
+                        }
+                    }
+                }
                 let issues = r.a11y_audit_with(&rune::A11yAuditOptions::all());
                 assert!(issues.is_empty(), "{scene} {theme:?} {dark} {issues:?}");
                 assert!(r.next_wake().is_none(), "{scene} {theme:?}");
@@ -85,7 +95,7 @@ fn skins() {
 fn proofs() -> Result<(), String> {
     use DirectionTheme::*;
     use rune::{FramePixels, tooling::headless::HeadlessStepperConfig};
-    let path = "/tmp/opencode/w17b-loom";
+    let path = "/tmp/opencode/w18a-loom";
     std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
     for (theme, dark, name) in [
         (BraunFunctionalism, false, "braun-functionalism-light"),
@@ -362,4 +372,56 @@ fn drag_budget() -> Result<(), String> {
         assert!(p95 < 1000. / 120.);
     }
     Ok(())
+}
+
+#[test]
+fn fitted_overview_and_drag() {
+    let mut r = mount("graph");
+    let [x, y, w, h] = r.presented("minimap").unwrap().0;
+    let [a, b, c, d] = r.presented("minimap-frustum").unwrap().0;
+    assert!(x < a && y < b && a + c < x + w && b + d < y + h);
+    let (x, y) = center(&r, "minimap");
+    r.pointer_down(x, y);
+    r.pointer_move(x + 10., y - 8.);
+    r.pointer_up(x + 10., y - 8.);
+    settle(&mut r);
+    assert!(r.state.pan[0] < -1. && r.state.pan[1] > 1.);
+    click(&mut r, "fit");
+    assert_eq!(r.state.pan, [0.; 2]);
+}
+#[test]
+fn chart_units_follow_live_device() {
+    let mut r = mount("bottleneck");
+    let label = |r: &Desk| {
+        r.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("context"))
+            .unwrap()
+            .label
+            .unwrap()
+    };
+    assert!(label(&r).contains("141 GB"));
+    click(&mut r, "scale-unit-1");
+    assert!(label(&r).contains("ms") && !label(&r).contains("GB"));
+    click(&mut r, "device");
+    click(&mut r, "scale-unit-0");
+    assert!(label(&r).contains("80 GB") && !label(&r).contains("ms"));
+}
+#[test]
+fn reset_preserves_current_preset_and_undo_baseline() {
+    let mut r = mount("moe-preset");
+    let preset = r.state.model().cfg;
+    click(&mut r, "FP8");
+    click(&mut r, "reset");
+    let (x, y) = center(&r, "confirm");
+    r.pointer_down(x, y);
+    r.frame(0.);
+    r.frame(0.551);
+    r.frame(0.05);
+    r.pointer_up(x, y);
+    settle(&mut r);
+    assert_eq!(r.state.model().cfg, preset);
+    click(&mut r, "undo");
+    assert_eq!(r.state.model().cfg.dtype, 2);
+    assert_eq!(r.state.model().cfg.preset, 1);
 }

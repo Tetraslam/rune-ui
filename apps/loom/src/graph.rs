@@ -309,17 +309,65 @@ pub struct Model {
     dh: u64,
 }
 impl Model {
+    pub(crate) fn updated_params(&self) -> u64 {
+        self.nodes.iter().map(|n| n.params).sum()
+    }
     pub fn shape(&self, i: usize) -> String {
         let [b, s, d, h] = self.cfg.dims;
         match i {
             2 => format!("[{b}, {}, {s}, {}]", h + 2 * self.kv, self.dh),
             3 => format!("[{b}, {h}, {s}, {}]", self.dh),
             7 => "[]  FP32 scalar".into(),
-            8 => format!("{} parameters", self.memory[0] / [4, 2, 1][self.cfg.dtype]),
+            8 => format!("{} params", params(self.updated_params())),
             _ => format!("[{b}, {s}, {d}]"),
         }
     }
     pub fn gb(&self) -> f64 {
         self.memory.iter().sum::<u64>() as f64 / 1e9
     }
+}
+
+pub(crate) fn bytes(n: u64) -> String {
+    let v = n as f64;
+    match n {
+        0..1000 => format!("{n} B"),
+        1000..1_000_000 => format!("{:.1} KB", v / 1e3),
+        1_000_000..1_000_000_000 => format!("{:.1} MB", v / 1e6),
+        1_000_000_000..1_000_000_000_000 => format!("{:.2} GB", v / 1e9),
+        _ => format!("{:.2} TB", v / 1e12),
+    }
+}
+pub(crate) fn params(n: u64) -> String {
+    let v = n as f64;
+    match n {
+        0..1000 => n.to_string(),
+        1000..1_000_000 => format!("{:.1}K", v / 1e3),
+        1_000_000..1_000_000_000 => format!("{:.1}M", v / 1e6),
+        _ => format!("{:.2}B", v / 1e9),
+    }
+}
+pub(crate) fn flops(n: u64) -> String {
+    let v = n as f64;
+    match n {
+        0 => "0 TF".into(),
+        1..1_000_000_000 => format!("{:.1} MF", v / 1e6),
+        1_000_000_000..1_000_000_000_000 => format!("{:.1} GF", v / 1e9),
+        1_000_000_000_000..1_000_000_000_000_000 => format!("{:.2} TF", v / 1e12),
+        _ => format!("{:.2} PF", v / 1e15),
+    }
+}
+impl Model {
+    pub(crate) fn severe(&self, i: usize) -> bool {
+        let n = self.nodes[i];
+        n.hbm() && (n.ms > self.ms * 0.30 || n.active > self.memory[3] / 4)
+    }
+}
+#[test]
+fn decimal_si() {
+    assert_eq!(bytes(100_663_296), "100.7 MB");
+    assert_eq!(bytes(1_250_000_000), "1.25 GB");
+    assert_eq!(params(402_685_952), "402.7M");
+    let m = Config::preset(0).estimate();
+    assert_eq!(m.shape(8), "1.27B params");
+    assert_eq!(flops(m.nodes[3].flops), "1.66 TF");
 }

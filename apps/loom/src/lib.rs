@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod canvas;
 pub mod graph;
+mod ink;
 mod inspector;
 use graph::*;
 use rune::{AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row, text};
@@ -64,6 +65,7 @@ pub struct Loom {
     drag: Option<(Option<usize>, Pt)>,
     hover: Option<usize>,
     panel: bool,
+    step_chart: bool,
     menu: ContextMenu,
     sheet: Sheet,
     hold: HoldState,
@@ -85,6 +87,7 @@ impl Default for Loom {
             drag: None,
             hover: None,
             panel: true,
+            step_chart: false,
             menu: ContextMenu::default(),
             sheet: Sheet::None,
             hold: HoldState::default(),
@@ -279,21 +282,70 @@ fn action(id: &'static str, title: &str) -> Button {
     Button::new(title)
         .key(id)
         .size(ButtonSize::Small)
-        .tone(ButtonTone::Ghost)
+        .tone(ButtonTone::Neutral)
         .min_width(30.)
         .on_press_tx(move |s: &mut Loom, tx| s.run(id, tx))
 }
 fn space() -> El {
     el().grow(1.)
 }
-fn switch(p: Paint, id: &'static str, label: &str, on: bool) -> El {
-    let b = action(id, label).active(on);
-    if on { b.icon(&icons::CHECK) } else { b }.build(p)
+fn toggle(p: Paint, id: &'static str, label: &str, on: bool) -> Button {
+    let b = action(id, label).active(on && p.theme != DirectionTheme::RetroClassicMac);
+    if on { b.icon(&icons::CHECK) } else { b }
+}
+fn precision(p: Paint, selected: usize) -> El {
+    // Preserve stable individual command keys and native Win95 latching.
+    row()
+        .gap(2.)
+        .center_y()
+        .px(2.)
+        .py(2.)
+        .border(1., p.spec.border_strong)
+        .radius(p.round(6.))
+        .role("group")
+        .label("Precision")
+        .children(DTYPES.into_iter().enumerate().map(|(i, d)| {
+            let on = i == selected;
+            let mut b = action(d, d)
+                .active(on && p.theme != DirectionTheme::RetroClassicMac)
+                .build(p)
+                .checked(on);
+            if on && p.theme == DirectionTheme::RetroClassicMac {
+                b = b.fill(p.text());
+                for child in &mut b.children {
+                    if child.text.is_some() {
+                        *child = std::mem::replace(child, el()).color(p.spec.bg_panel);
+                    }
+                }
+            }
+            b
+        }))
 }
 fn view(s: &Loom, cx: &mut Cx<Loom>) -> El {
     let p = s.ws.paint(cx);
     let m = s.model();
     let [w, h] = cx.layout_size("plane").unwrap_or([918., 628.]);
+    let mut memory = action("memory", "Memory")
+        .shortcut_caps(&["Space"])
+        .tone(ButtonTone::Primary)
+        .build(p);
+    if p.theme == DirectionTheme::GameBoyDmg {
+        // A reverse-video LCD key reads more sharply than a translucent wash.
+        if let Some(chord) = memory
+            .children
+            .iter_mut()
+            .find(|c| c.key_ref() == Some("shortcut"))
+        {
+            *chord = row()
+                .key("shortcut")
+                .px(4.)
+                .h(18.)
+                .center()
+                .fill(p.spec.bg_window)
+                .child(text("Space").font(p.meta()).color(p.text()).nowrap())
+                .a11y_hidden();
+        }
+    }
     let header = row()
         .w_full()
         .h(56.)
@@ -329,13 +381,19 @@ fn view(s: &Loom, cx: &mut Cx<Loom>) -> El {
                 .build(p),
         )
         .child(action("dark", if p.dark() { "Light" } else { "Dark" }).build(p))
-        .child(action("commands", "Commands").build(p))
         .child(
-            action("memory", "Memory")
-                .shortcut_caps(&["Space"])
-                .tone(ButtonTone::Primary)
+            action("commands", "Commands")
+                .shortcut_caps(&[
+                    if cfg!(target_os = "macos") {
+                        "⌘"
+                    } else {
+                        "Ctrl"
+                    },
+                    "K",
+                ])
                 .build(p),
-        );
+        )
+        .child(memory);
     let mut params = row()
         .w_full()
         .h(52.)
@@ -344,25 +402,51 @@ fn view(s: &Loom, cx: &mut Cx<Loom>) -> El {
         .gap(10.)
         .fill(p.spec.bg_panel);
     for (i, (id, label)) in FIELDS.into_iter().enumerate() {
-        params = params
-            .child(text(label).font(p.meta()).color(p.text()))
-            .child(
-                s.fields[i]
-                    .build(p, id, label, move |s: &mut Loom| &mut s.fields[i])
-                    .w(if i % 2 == 0 { 68. } else { 76. }),
-            );
+        if i != 0 {
+            params = params.child(el().size(1., 20.).fill(p.spec.border_strong));
+        }
+        params = params.child(
+            row()
+                .center_y()
+                .gap(6.)
+                .child(
+                    text(label)
+                        .font(p.meta())
+                        .color(ink::quiet(p, p.spec.bg_panel)),
+                )
+                .child(
+                    s.fields[i]
+                        .build(p, id, label, move |s: &mut Loom| &mut s.fields[i])
+                        .w(if i % 2 == 0 { 68. } else { 76. }),
+                ),
+        );
     }
     params = params
         .child(space())
-        .children(
-            DTYPES
-                .into_iter()
-                .enumerate()
-                .map(|(i, d)| action(d, d).active(m.cfg.dtype == i).build(p)),
+        .child(precision(p, m.cfg.dtype))
+        .child(el().size(1., 22.).fill(p.spec.border_strong))
+        .child(
+            toggle(p, "flash", "FlashAttn", s.cfg.flash)
+                .build(p)
+                .checked(s.cfg.flash),
         )
-        .child(el().size(1., 22.).fill(p.spec.border))
-        .child(switch(p, "flash", "FlashAttn", s.cfg.flash))
-        .child(switch(p, "checkpoint", "Act. ckpt", s.cfg.checkpoint));
+        .child(
+            toggle(p, "checkpoint", "Act. ckpt", s.cfg.checkpoint)
+                .build(p)
+                .checked(s.cfg.checkpoint),
+        );
+    let history_button = |id, label: &str, enabled: bool| {
+        if !enabled && p.theme == DirectionTheme::EvangelionNerv {
+            Button::new(label)
+                .key(id)
+                .size(ButtonSize::Small)
+                .build(p)
+                .disabled(true)
+                .layer_opacity(0.68)
+        } else {
+            action(id, label).disabled(!enabled).build(p)
+        }
+    };
     let footer = row()
         .h(42.)
         .px(12.)
@@ -376,23 +460,16 @@ fn view(s: &Loom, cx: &mut Cx<Loom>) -> El {
                 .color(p.text()),
         )
         .child(action("in", "+").label("Zoom in").build(p))
-        .child(action("fit", "Fit  [0]").build(p))
+        .child(action("fit", "Fit").shortcut_caps(&["0"]).build(p))
         .child(space())
-        .child(
-            action("undo", "Undo")
-                .disabled(!s.history.can_undo())
-                .build(p),
-        )
-        .child(
-            action("redo", "Redo")
-                .disabled(!s.history.can_redo())
-                .build(p),
-        )
+        .child(history_button("undo", "Undo", s.history.can_undo()))
+        .child(history_button("redo", "Redo", s.history.can_redo()))
         .child(action("reset", "Reset…").build(p))
         .child(
             action("toggle-inspector", "Inspector")
-                .active(s.panel)
-                .build(p),
+                .icon(&icons::LAYOUT_RIGHT)
+                .build(p)
+                .checked(s.panel),
         );
     let mut main = row().w_full().grow(1.).min_h(0.).child(
         col()
