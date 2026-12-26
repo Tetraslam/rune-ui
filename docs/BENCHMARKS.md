@@ -1,6 +1,6 @@
 # 120 Hz frame timings
 
-All 16 app/scale pairs passed across 32,082 warm frames. Atelier at 1.5× came closest to the limit: 8.237 ms CPU p99, with 14 of 1,506 CPU frames over 1/120 s.
+All 18 app/scale pairs passed across 36,834 warm frames. Atelier at 1.5× came closest to the limit: 8.237 ms CPU p99, with 14 of 1,506 CPU frames over 1/120 s.
 
 Intel Core Ultra 9 285H, Intel(R) Graphics (ARL), Vulkan. Headless release build at 1280 × 800 logical points (1600 × 1000 and 1920 × 1200 pixels). One GPU worker, one cell at a time, with the adapter reserved for this suite.
 
@@ -26,6 +26,8 @@ The budget is **< 8.33 ms** for each warm p99 independently. This measures CPU w
 | synth | braun-functionalism light | 1.5× | 2052 | 1.422 | 6.715 | 1.571 | 4.827 | 37.001 | 1.747 |
 | ledger | braun-functionalism light | 1.25× | 2382 | 1.155 | 3.713 | 0.649 | 3.203 | 24.501 | 0.294 |
 | ledger | braun-functionalism light | 1.5× | 2382 | 1.488 | 5.033 | 1.131 | 4.264 | 28.934 | 1.104 |
+| loom | braun-functionalism light | 1.25× | 2376 | 1.423 | 5.172 | 1.441 | 3.387 | 39.326 | 2.198 |
+| loom | braun-functionalism light | 1.5× | 2376 | 1.547 | 6.191 | 1.901 | 4.661 | 34.177 | 3.030 |
 
 ## What changed
 
@@ -44,13 +46,13 @@ export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json
 out=/tmp/opencode/w16b-bench
 mkdir -p "$out"
 cargo build --release -p rune-ui-lab
-for app in showcase kaleidoscope telemetry folio meridian atelier synth ledger; do
+for app in showcase kaleidoscope telemetry folio meridian atelier synth ledger loom; do
   case "$app" in
     showcase|kaleidoscope) theme=lens ;;
     telemetry) theme=evangelion-nerv ;;
     folio) theme=editorial-grandeur ;;
     meridian) theme=hardware-specimen ;;
-    atelier|synth|ledger) theme=braun-functionalism ;;
+    atelier|synth|ledger|loom) theme=braun-functionalism ;;
   esac
   for scale in 1.25 1.5; do
     case "$scale" in 1.25) dpi=125 ;; 1.5) dpi=150 ;; esac
