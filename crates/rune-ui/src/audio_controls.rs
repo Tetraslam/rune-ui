@@ -392,18 +392,16 @@ fn arc(r: f32, a: f32, b: f32) -> Vec<[f32; 2]> {
         .map(|i| point(r, a + (b - a) * i as f32 / count as f32))
         .collect()
 }
-fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
+fn dial_style(p: Paint, ink: Color) -> (Color, Color, Color, usize, f32) {
     use Theme::*;
-    let ink = legend(p);
     let paper = p.spec.bg_panel;
-    let tech = matches!(p.theme, HardwareSpecimen | EvangelionNerv | Blueprint);
-    let (cap, signal, needle, ticks, width) = match p.theme {
+    match p.theme {
         BraunFunctionalism => (srgb(0x333431), srgb(0xff571d), srgb(0xff752e), 24, 2.5),
         HardwareSpecimen => (srgb(0x10191a), srgb(0x81ffc2), Color::WHITE, 32, 3.),
         EvangelionNerv => (srgb(0x23162b), srgb(0xff751d), srgb(0xffbe35), 32, 3.),
         Blueprint => (srgb(0x184784), p.accent_fill(), Color::WHITE, 32, 2.),
         FrutigerAero => (surface::sapphire(p), srgb(0x00dffd), Color::WHITE, 8, 3.),
-        RetroWin95 => (srgb(0xdadada), srgb(0x000080), Color::BLACK, 12, 2.),
+        RetroWin95 => (srgb(0xdadada), if p.dark() { p.accent_fill() } else { srgb(0x000080) }, Color::BLACK, 12, 2.),
         RetroClassicMac => (paper, ink, ink, 12, 2.),
         RisographZine => (srgb(0x3255a4), srgb(0xff48b0), srgb(0xfff6d9), 8, 4.),
         TufteDataInk => (paper, ink, ink, 4, 1.),
@@ -415,7 +413,13 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
         LiveDither => (ink, p.accent_fill(), paper, 32, 2.),
         Lens => (mix_srgb(paper, ink, 0.09), p.accent(), ink, 8, 2.),
         _ => (paper, p.accent(), ink, 12, 2.),
-    };
+    }
+}
+fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
+    use Theme::*;
+    let ink = legend(p);
+    let tech = matches!(p.theme, HardwareSpecimen | EvangelionNerv | Blueprint);
+    let (cap, signal, needle, ticks, width) = dial_style(p, ink);
     let mut shape = Shape::new();
     if pulse > 0. {
         shape = shape.stroke(arc(31., 0., 360.), 3., signal.alpha(pulse));
@@ -1059,6 +1063,16 @@ impl LevelMeter {
 mod tests {
     use super::*;
     use rune::{Env, KeyEvent, Mods, PhysicalInput, Runtime};
+
+    #[test]
+    fn win95_active_arc_reads_on_the_synth_panel() {
+        for dark in [false, true] {
+            let p = Paint::themed(Theme::RetroWin95, dark, crate::Density::Standard, 2.);
+            let (_, signal, ..) = dial_style(p, legend(p));
+            assert_eq!(signal, p.accent_fill());
+            assert!(wcag(signal, p.spec.bg_panel) >= 4.5);
+        }
+    }
 
     #[test]
     fn accented_pads_keep_their_signal_across_vanguard() {

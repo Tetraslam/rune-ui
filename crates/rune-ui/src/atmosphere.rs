@@ -64,7 +64,7 @@ pub fn layer_for(p: Paint, renderer: RendererKind) -> Option<El> {
             plane().child(el().w_full().h(216.).linear_gradient(
                 std::f32::consts::PI,
                 [
-                    (0., sky.alpha(0.52)),
+                    (0., sky.alpha(if p.dark() { 0.52 } else { 0.24 })),
                     (0.46, sky.alpha(0.04)),
                     (0.66, horizon.alpha(0.23)),
                     (1., horizon.alpha(0.)),

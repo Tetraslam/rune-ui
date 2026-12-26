@@ -200,7 +200,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                     info: role(0x0e4f78, 0x0e4f78),
                 })
         })
-        .primary(if dark { 0xff8a1f } else { 0xd84600 })
+        .primary(if dark { 0xff8a1f } else { 0xc83e00 })
         .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
@@ -332,6 +332,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         _ => d,
     };
     let mut spec = draft.build();
+    if theme == DirectionTheme::EvangelionNerv && !dark {
+        spec.primary_ink = rune::Color::WHITE;
+    }
     if theme == DirectionTheme::TransitSignage && !dark {
         spec.select_ink = spec.bg_card;
     }

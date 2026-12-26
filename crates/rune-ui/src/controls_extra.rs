@@ -314,6 +314,7 @@ impl ScrubNumber {
                         .stroke(vec![[7., 1.], [10., 4.], [7., 7.]], 1., p.muted())
                         .view_box(10., 8.),
                 )
+                .key("scrub-mark")
                 .size(10., 8.)
                 .group_opacity(0.55, 1.)
                 .a11y_hidden(),

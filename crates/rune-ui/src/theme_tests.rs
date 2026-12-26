@@ -5,6 +5,21 @@ use super::*;
 use crate::color::{self, Cvd, StatusPalette, delta_e, luminance, simulate, stevens, wcag};
 
 #[test]
+fn light_header_and_sidebar_inks_clear_their_painted_grounds() {
+    use crate::color::srgb;
+    let nerv = DirectionTheme::EvangelionNerv.spec(false);
+    assert_eq!((nerv.primary_fill, nerv.primary_ink), (srgb(0xc83e00), rune::Color::WHITE));
+    assert!(wcag(nerv.primary_fill, nerv.primary_ink) >= 5.);
+    let aero = DirectionTheme::FrutigerAero.spec(false);
+    assert!(wcag(aero.status.success.ink, srgb(0x71c1f3)) >= 4.6);
+    let wood = DirectionTheme::UkiyoeWoodblock.spec(false);
+    let sky = color::mix_srgb(wood.material.backdrop.unwrap().0, srgb(0x123f68), 0.24);
+    for ink in [wood.ink_muted, wood.ink_faint] {
+        assert!(wcag(ink, sky) >= 4.5);
+    }
+}
+
+#[test]
 fn all_27_directions_have_unique_ids_and_round_trip() {
     let mut ids = std::collections::BTreeSet::new();
     for theme in DirectionTheme::ALL {
@@ -165,7 +180,7 @@ fn signal_inks_and_knockouts_survive_contrast_calibration() {
         }
         let win = RetroWin95.spec(dark).type_voice;
         assert_eq!(win.body_family, crate::fonts::WIN95);
-        assert_eq!(win.reading_family, win.body_family);
+        assert_eq!(win.reading_family, rune::tok::Family::Sans);
         assert!(!TufteDataInk.spec(dark).type_voice.label_italic);
         let hardware = HardwareSpecimen.spec(dark);
         assert_ne!(hardware.accent, hardware.status.success.signal);

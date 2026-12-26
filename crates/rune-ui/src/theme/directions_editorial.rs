@@ -198,8 +198,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         } else {
             d.surfaces(0xece2ca, 0xefe6d0, 0xf5eedc, 0xf9f4e6, 0xfdf9ee)
                 .inks(0x1b1a1c, 0x1f4e79)
+                .quiet_inks(0x343333, 0x403e3a)
                 .border_strong(0x1b1a1c)
-                .backdrop(0x9db7c9, 0xefe6d0)
+                .backdrop(0xbad0db, 0xefe6d0)
                 .header(0xb23a2b)
                 .primary(0xb23a2b)
         })

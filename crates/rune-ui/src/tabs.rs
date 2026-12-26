@@ -121,7 +121,6 @@ impl TabBar {
             let quiet = (p.muted(), p.muted());
             let (fg, count_fg) = match (on, style) {
                 (false, _) => quiet,
-                (true, _) if p.theme == crate::DirectionTheme::EvangelionNerv && !p.dark() => (Color::WHITE, Color::WHITE),
                 (true, _) if p.theme == crate::DirectionTheme::RisographZine => {
                     let ink = if p.dark() { spec.bg_panel } else { Color::WHITE };
                     (ink, ink)
@@ -177,9 +176,6 @@ impl TabBar {
                     p.corner(plate, radius).fill(spec.select_fill).border_sides([0., 0., 2., 0.], spec.accent),
                 (true, TabStyle::Underline) if p.theme == crate::DirectionTheme::TufteDataInk =>
                     plate.absolute(left, STRIP_PAD + h - p.hair).h(p.hair).fill(spec.accent),
-                // Full signal orange is for marks; white text needs a deeper plate.
-                (true, TabStyle::Invert) if p.theme == crate::DirectionTheme::EvangelionNerv && !p.dark() =>
-                    plate.fill(crate::color::srgb(0xc93f00)),
                 (true, TabStyle::Invert) if p.theme == crate::DirectionTheme::RisographZine =>
                     plate.fill(crate::color::srgb(if p.dark() { 0x36d6e7 } else { 0x2d1678 }))
                         .box_shadow(Shadow { x: 1.2, y: 1.2, color: spec.accent, ..Shadow::default() }),

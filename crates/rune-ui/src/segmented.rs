@@ -297,9 +297,24 @@ impl Segmented {
     /// The width each segment needs to show its label whole, set in the selected weight so a
     /// pick never moves a boundary.
     pub(crate) fn needs(&self, p: Paint) -> Vec<f32> {
-        let (font, pad) = (selected_font(p), 2.0 * self.padding_x(p));
-        // Written choices carry their mark in the text, so it is measured with them.
-        let mark = if SegLook::of(p) == SegLook::Written { crate::fonts::measure_cached(font, "(*) ").ceil() } else { 0.0 };
+        self.measured(p, self.short_marks(p))
+    }
+
+    // Fill has no width until layout. Reserve just one cell for the selected mark
+    // there and in narrow fixed strips, independent of which option is selected.
+    fn short_marks(&self, p: Paint) -> bool {
+        SegLook::of(p) == SegLook::Written && match self.width {
+            Width::Fit => false,
+            Width::Fill => true,
+            Width::Points(w) => self.measured(p, false).iter().sum::<f32>() > Self::room(w),
+        }
+    }
+
+    fn measured(&self, p: Paint, short: bool) -> Vec<f32> {
+        let (font, pad) = (selected_font(p), 2.0 * if short { 1.0 } else { self.padding_x(p) });
+        let mark = if SegLook::of(p) == SegLook::Written {
+            crate::fonts::measure_cached(font, if short { "*" } else { "(*) " }).ceil()
+        } else { 0.0 };
         let floor = self.floor;
         let needs: Vec<f32> = self.labels.iter().map(|l| (crate::fonts::measure_cached(font, l).ceil() + pad + mark).max(floor)).collect();
         if SegLook::of(p) == SegLook::Written && floor > 0.0 {
@@ -331,7 +346,7 @@ impl Segmented {
         let needs = self.needs(p);
         match self.width {
             Width::Fit => needs.into_iter().map(GridTrack::fixed).collect(),
-            Width::Points(_) if self.labels_fit(p) => needs.into_iter().map(|n| GridTrack::new(n, 1.0)).collect(),
+            Width::Points(w) if needs.iter().sum::<f32>() <= Self::room(w) + 0.01 => needs.into_iter().map(|n| GridTrack::new(n, 1.0)).collect(),
             Width::Points(_) | Width::Fill => needs.iter().map(|_| GridTrack::new(0.0, 1.0)).collect(),
         }
     }
@@ -351,7 +366,8 @@ impl Segmented {
         };
         let inner_h = height - 2.0 * inset_y;
         let inner_r = (p.m.radii.md - INSET).max(0.0);
-        let pad = self.padding_x(p);
+        let short = self.short_marks(p);
+        let pad = if short { 1.0 } else { self.padding_x(p) };
         let on: Rc<[bool]> = (0..self.labels.len()).map(|i| self.on(i)).collect();
         let knocked = crate::ornament::selection_is_solid(p) && p.spec.surface_style != crate::theme::SurfaceStyle::BevelClassic;
 
@@ -405,6 +421,8 @@ impl Segmented {
             let live = on[i];
             let help = self.help_for(i).map(str::to_owned);
             let shown = match (look, checked) {
+                (SegLook::Written, true) if short => format!("*{label}"),
+                (SegLook::Written, false) if short => label.clone(),
                 (SegLook::Written, true) => format!("(*) {label}"),
                 (SegLook::Written, false) => format!("( ) {label}"),
                 _ => label.clone(),
@@ -456,7 +474,7 @@ impl Segmented {
                 seg = seg.help(help.clone());
             }
             // Written marks stand in a column: `(*)` under `( )`, whatever the label's length.
-            let seg = if look == SegLook::Written { seg } else { seg.justify_center() };
+            let seg = if look == SegLook::Written && !short { seg } else { seg.justify_center() };
             let seg = p.k.disabled_dim_alpha(seg.child(ink), !live, DISABLED_DIM);
             let mut item = SegmentedItem::new(keys[i].clone(), label.clone()).visual(seg).disabled(!live);
             if let Some(help) = help {

@@ -76,6 +76,33 @@ fn fit_sizes_each_segment_to_its_label() {
 }
 
 #[test]
+fn written_choices_fit_synth_strips_and_the_deck_inspector() {
+    let p = Paint::themed(crate::DirectionTheme::RawText, false, Density::Standard, 2.);
+    for (labels, width, fill) in [
+        (["A", "B", "C", "D"], 168., false),
+        (["SAW", "SQR", "TRI", "SINE"], 244., false),
+        (["Backlog", "Doing", "Review", "Done"], 280., true),
+        (["Urgent", "High", "Medium", "Low"], 280., true),
+    ] {
+        for selected in 0..4 {
+            let mut rt = Runtime::new((labels, selected, width, fill, p), |&(labels, selected, width, fill, p), _| {
+                let control = Segmented::new("seg", &labels, Some(selected)).width((!fill).then_some(width)).compact(fill);
+                col().w(width).child(control.build(p))
+            }, (width, 48.), Env::new(false, 2.));
+            rt.frame(0.);
+            let elements = rt.elements();
+            for (i, label) in labels.iter().enumerate() {
+                let shown = if i == selected { format!("*{label}") } else { label.to_string() };
+                let node = elements.iter().find(|e| e.text.as_deref() == Some(&shown)).unwrap();
+                let font = if i == selected { selected_font(p) } else { p.row_title() };
+                assert!(crate::fonts::measure_cached(font, &shown) <= node.rect[2] + 0.5, "{shown}: {:?}", node.rect);
+            }
+        }
+    }
+    assert!(!Segmented::new("wide", &DENSITIES, Some(0)).width(Some(600.)).short_marks(p));
+}
+
+#[test]
 fn a_fixed_width_shares_equally_and_never_cuts_a_label_it_can_hold() {
     let p = paint(false);
     let s = Segmented::new("s", &DENSITIES, Some(1)).width(Some(320.0));
