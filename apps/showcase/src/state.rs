@@ -432,7 +432,7 @@ impl App {
         self.sample = None;
     }
 
-    /// The runs the table shows, as indices into [`data::RUNS`].
+    /// The runs the table shows, as indices into `data::RUNS`.
     pub fn visible_runs(&self) -> Vec<usize> {
         (0..data::RUNS.len()).filter(|&i| self.run_filter.holds(&data::RUNS[i])).collect()
     }

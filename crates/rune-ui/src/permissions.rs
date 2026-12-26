@@ -298,7 +298,7 @@ fn quiet_mark(p: Paint, tone: Tone) -> Color {
 
 /// A soft status dot and its muted word in meta type, for beside a row's title. Nothing here
 /// loops, except a live [`PermissionStatus::Waiting`] dot (and never under Reduce Motion): a
-/// checklist at rest draws no frames. A granted status is [`granted_mark`] instead.
+/// checklist at rest draws no frames. A granted status is a granted mark instead.
 pub fn status_chip(p: Paint, status: PermissionStatus) -> El {
     if status.is_granted() {
         return granted_mark(p);

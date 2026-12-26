@@ -5,7 +5,7 @@ use crate::behaviors::{Nav, RovingFocus};
 use rune::Icon;
 
 use crate::behaviors::{PointerGate,Typeahead};
-/// One choice in a [`Picker`].
+/// One choice in a [`super::Picker`].
 #[derive(Clone)]
 pub struct PickerOption {
     pub id: String,
