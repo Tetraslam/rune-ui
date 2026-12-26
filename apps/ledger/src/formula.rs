@@ -1,7 +1,7 @@
 //! A bounded expression compiler and memoized dependency walk. No UI state.
 #![forbid(unsafe_code)]
 pub const COLS: usize = 6;
-pub const ROWS: usize = 12;
+pub const ROWS: usize = 16;
 pub const SIZE: usize = ROWS * COLS;
 pub fn address(i: usize) -> String {
     format!("{}{}", (b'A' + (i % COLS) as u8) as char, i / COLS + 1)
@@ -204,6 +204,20 @@ impl Parser<'_> {
         }
         Ok(())
     }
+}
+/// Reuse the compiler's expanded range operands, even in an unfinished draft.
+pub(crate) fn precedents(raw: &str) -> [bool; SIZE] {
+    let mut cells = [false; SIZE];
+    if let Some(tail) = raw.trim_start().strip_prefix('=') {
+        let mut parser = Parser { tail, ops: vec![] };
+        let _partial = parser.expr(0, 0);
+        for op in parser.ops {
+            if let Op::Cell(i) = op {
+                cells[i] = true;
+            }
+        }
+    }
+    cells
 }
 fn compile(raw: &str) -> Res<Vec<Op>> {
     let mut p = Parser {

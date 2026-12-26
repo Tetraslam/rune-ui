@@ -1,21 +1,71 @@
 use super::*;
 use model::MONTHS;
+// QuickLook requires fixed-size media and supplies its own ghost close button.
+// Use the same modal host with an intrinsic-height document and a workbook footer.
+pub fn mount(s: &Ledger, p: Paint, layers: &mut Vec<El>) {
+    let close = |s: &mut Ledger, tx: &mut Tx| {
+        s.overlay = Overlay::None;
+        tx.focus_when_shown(address(s.active), true);
+    };
+    let footer = row()
+        .w_full()
+        .center_y()
+        .px(24.)
+        .py(14.)
+        .gap(16.)
+        .child(text(TABS[s.tab].1).font(p.strong()).color(p.text()))
+        .child(
+            text("January – August   /   USD")
+                .font(p.meta())
+                .color(p.muted()),
+        )
+        .child(space())
+        .child(
+            Button::new("Close")
+                .key("summary-close")
+                .shortcut_caps(&["Esc"])
+                .on_press_tx(close)
+                .build(p),
+        );
+    let card = col()
+        .key("summary-panel")
+        .role("dialog")
+        .label(TABS[s.tab].1)
+        .w(640.)
+        .child(panel(s, p, 640., true, 0.))
+        .child(p.divider())
+        .child(footer)
+        .on_key_preview(move |s: &mut Ledger, e, tx| {
+            if matches!(&e.key,Key::Text(t) if t==" ") {
+                close(s, tx);
+                true
+            } else {
+                false
+            }
+        });
+    ModalSheet::new("summary", card)
+        .bounds(ScrimBounds::Window)
+        .focus_return(address(s.active))
+        .on_close_tx(close)
+        .mount(p, layers);
+}
 pub fn panel(s: &Ledger, p: Paint, width: f32, report: bool, height: f32) -> El {
     let sheet = s.sheet();
     let money = |v| Format::Currency.show(v);
     let v = |i: usize| sheet.values[i].number().filter(|x| x.abs() < 1e30);
     let series = (1..=8).map(|r| v(r * 6 + 5)).collect::<Option<Vec<_>>>();
     let mut panel = col()
+        .fill(p.spec.bg_panel)
         .w(width)
         .px(24.)
         .py(22.)
-        .gap(12.)
-        .fill(p.spec.bg_panel);
-    panel = if report {
-        panel.h(580.)
+        .gap(12.);
+    if report {
+        let radius = p.round(modal::MODAL_RADIUS);
+        panel = panel.corners([radius, radius, 0., 0.]);
     } else {
-        panel.h_full()
-    };
+        panel = panel.h_full();
+    }
     let revenue = s.tab == 2;
     let title = if revenue {
         "Monthly revenue"
@@ -55,39 +105,73 @@ pub fn panel(s: &Ledger, p: Paint, width: f32, report: bool, height: f32) -> El 
     let ticks = (0..=4)
         .map(|i| (lo + (hi - lo) * i as f64 / 4.) as f32)
         .collect::<Vec<_>>();
-    let chart = LineChart::new(
+    let sample = s.sample.unwrap_or_else(|| match s.active / COLS {
+        r @ 1..=8 => r - 1,
+        _ => 7,
+    });
+    // A half-month lattice puts each transition midway between the two readings.
+    let stepped = matches!(chart::style_of(p), ChartStyle::Cells | ChartStyle::Stepped);
+    let samples = if stepped { 15 } else { 8 };
+    let values = (0..samples)
+        .map(|i: usize| (series[if stepped { i.div_ceil(2) } else { i }] / 1000.) as f32)
+        .collect();
+    let mut chart = LineChart::new(
         if report { "report-plot" } else { "plot-months" },
         width - 48.,
         if report {
             156.
         } else {
-            (height - 644.).clamp(96., 240.)
+            (height - 602.).clamp(96., 240.)
         },
     )
     .series(Series::new(
         guide,
-        vec![(budget / 1000.) as f32; 8],
+        vec![(budget / 1000.) as f32; samples],
         p.muted(),
     ))
-    .series(
-        Series::new(
-            if revenue { "Sales" } else { "Spend" },
-            series.iter().map(|n| (n / 1000.) as f32).collect(),
-            p.accent(),
-        )
-        .lead(),
-    )
+    .series(Series::new(if revenue { "Sales" } else { "Spend" }, values, p.accent()).lead())
     .range(lo as f32, hi as f32)
     .y_ticks(&ticks)
     .x_labels(if width >= 390. {
         &MONTHS
     } else {
-        &["Jan", "", "Mar", "", "May", "", "", "Aug"]
+        &["J", "F", "M", "A", "M", "J", "J", "A"]
     })
     .description(format!("{title}, peak {}", money(peak)))
-    .inspect(s.sample, |s: &mut Ledger, i| s.sample = i)
+    .inspect(
+        Some(if stepped { sample * 2 } else { sample }),
+        if stepped {
+            |s: &mut Ledger, i| s.sample = i.map(|v| v.div_ceil(2))
+        } else {
+            |s: &mut Ledger, i| s.sample = i
+        },
+    )
     .build(p);
-    let sample = s.sample.unwrap_or(7).min(7);
+
+    // Inspection normally replaces both end labels with the sampled values.
+    // The readout below already shows those. Keep the labels at August truthful.
+    for label in chart
+        .children
+        .iter_mut()
+        .flat_map(|el| &mut el.children)
+        .filter(|el| el.key.as_deref() == Some("plot"))
+        .flat_map(|plot| &mut plot.children)
+        .filter(|el| matches!(el.key.as_deref(), Some("name-0" | "name-1")))
+    {
+        if let Some(spec) = &label.text {
+            let value = if spec.color == p.text() {
+                series[7]
+            } else {
+                budget
+            };
+            label.text = text(format!("{:.1}", value / 1000.))
+                .font(p.tabular(p.meta()))
+                .color(spec.color)
+                .nowrap()
+                .text
+                .take();
+        }
+    }
     panel = panel
         .child(chart)
         .child(
@@ -141,39 +225,49 @@ pub fn panel(s: &Ledger, p: Paint, width: f32, report: bool, height: f32) -> El 
         .child(track.build(p))
         .child(legend)
         .child(p.divider().key("fact-divider"));
-    let mut facts = if report { row() } else { col() }.w_full().gap(12.);
-    for (k, n) in [
-        ("Total", total),
-        ("Peak", peak),
-        ("Variance", total - budget * 8.),
+    let delta = total - budget * 8.;
+    let variance = if delta.abs() < 0.005 {
+        p.text()
+    } else if (delta > 0.) == revenue {
+        p.success()
+    } else {
+        p.danger()
+    };
+    let mut signed = money(delta);
+    if delta >= 0.005 {
+        signed.insert(0, '+');
+    }
+    if budget != 0. {
+        signed.push_str(&format!("  ({:+.1}%)", delta / (budget.abs() * 8.) * 100.));
+    }
+    let mut facts = if report { row() } else { col() }.w_full().gap(10.);
+    for (k, value, ink) in [
+        ("Total", money(total), p.text()),
+        ("Peak", money(peak), p.text()),
+        ("Variance", signed, variance),
     ] {
-        let fact = FactRow::new(k, k, money(n))
-            .tabular(true)
-            .build(p)
-            .px(0.)
-            .py(0.)
-            .min_h(40.);
-        facts = facts.child(if report { fact.w(0.).grow(1.) } else { fact });
-    }
-    panel = panel.child(facts);
-    if report {
-        let delta = total - budget * 8.;
-        let relation = if delta.abs() < 0.005 {
-            "on plan".to_owned()
+        let mut fact = if report {
+            col().w(0.).grow(1.).gap(4.)
         } else {
-            format!(
-                "{} {} plan",
-                money(delta.abs()),
-                if delta < 0. { "below" } else { "above" }
-            )
+            row().w_full().center_y()
         };
-        let over = series.iter().filter(|&&n| n > budget).count();
-        let message = format!(
-            "{} of 8 months exceeded the monthly {}. The period closed {relation}.",
-            over,
-            guide.to_lowercase(),
+        fact = fact.key(k).child(text(k).font(p.meta()).color(p.muted()));
+        if !report {
+            fact = fact.child(space());
+        }
+        facts = facts.child(
+            fact.child(
+                text(value)
+                    .font(p.tabular(p.strong()))
+                    .color(ink)
+                    .truncate(),
+            ),
         );
-        panel = panel.child(text(message).font(p.row_title()).color(p.text()).wrap());
     }
-    panel
+    let over = series.iter().filter(|&&n| n > budget).count();
+    panel.child(facts).child(
+        text(format!("{over} of 8 months above {}", guide.to_lowercase()))
+            .font(p.meta())
+            .color(p.muted()),
+    )
 }

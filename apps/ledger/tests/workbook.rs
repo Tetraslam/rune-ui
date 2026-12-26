@@ -209,8 +209,12 @@ fn vanguard() {
                     s.ws.dark = Some(dark)
                 });
                 settle(&mut r);
+                assert!(
+                    has(&r, "738.7") && has(&r, "450.0"),
+                    "incorrect end labels: {theme:?} {dark}"
+                );
                 let issues = r.a11y_audit_with(&rune::A11yAuditOptions::all());
-                assert!(issues.is_empty(), "{theme:?} {dark}: {issues:?}");
+                assert!(issues.is_empty(), "{scene} {theme:?} {dark}: {issues:?}");
                 assert!(r.next_wake().is_none());
                 let [_, y, _, h] = r
                     .presented("Variance")
@@ -351,4 +355,39 @@ fn minimum_size_and_command_navigation() {
     key(&mut r, Key::Text("Training Run".into()), false);
     key(&mut r, Key::Enter, false);
     assert_eq!(r.state.tab, 1);
+}
+
+#[test]
+fn scratch_rows_and_selection_summary() {
+    let mut r = mount("sheet");
+    assert!(has(&r, "Mar   $366,322"));
+    assert!(!has(&r, "Avg") && !has(&r, "Count"));
+    for row in 1..=ROWS {
+        let h = r
+            .presented(&format!("A{row}"))
+            .unwrap_or_else(|| panic!("missing row {row}"))
+            .0[3];
+        assert!((34.0..=38.0).contains(&h), "row {row}: {h}");
+    }
+    edit(&mut r, "A13", "2");
+    edit(&mut r, "F16", "=A13*3");
+    assert_eq!(r.state.sheet().display(95), "6");
+    click(&mut r, "F2");
+    assert!(has(&r, &format!("Jan   {}", r.state.sheet().display(11))));
+    key(&mut r, Key::Left, true);
+    let (x, y) = center(&r, "fill-handle");
+    let [left, top, width, height] = r.presented("F2").unwrap_or_else(|| panic!("missing F2")).0;
+    assert!((left + width - x).abs() < 6. && (top + height - y).abs() < 6.);
+}
+
+#[test]
+fn report_can_close_via_footer_or_space() {
+    let mut r = mount("sheet");
+    click(&mut r, "report");
+    click(&mut r, "summary-close");
+    assert_eq!(r.presented_focus_key(), Some("F4"));
+    key(&mut r, Key::Text(" ".into()), false);
+    key(&mut r, Key::Text(" ".into()), false);
+    assert!(r.presented("summary-panel").is_none());
+    assert_eq!(r.presented_focus_key(), Some("F4"));
 }
