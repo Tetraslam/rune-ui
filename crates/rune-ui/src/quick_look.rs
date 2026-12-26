@@ -67,18 +67,20 @@ impl<S: 'static> QuickLook<S> {
             count,
             select,
         } = self;
+        const MARGIN: f32 = 24.;
         let mut bar = row()
             .w_full()
             .center_y()
             .gap(6.)
-            .padding(10.)
+            .py(10.)
+            .px(MARGIN)
             .border_sides([p.hair, 0., 0., 0.], p.spec.border)
             .child(
                 col()
                     .min_w(0.)
                     .grow(1.)
                     .shrink()
-                    .child(text(&caption).font(p.strong()).color(p.text()).truncate())
+                    .child(text(&caption).key(format!("{key}-caption")).font(p.strong()).color(p.text()).truncate())
                     .children(meta.map(|m| text(m).font(p.meta()).color(p.muted()).truncate())),
             );
         if let Some(f) = &select
@@ -134,10 +136,10 @@ impl<S: 'static> QuickLook<S> {
         let mut stage = col().w_full().min_h(0.).shrink().clip_soft(0.).center();
         if size.height.into_raw().is_length() {
             let width = size.width.into_raw().resolve_to_option(None).unwrap_or(1200.);
-            panel = panel.max_w((width + 48.).clamp(420., 1200.));
+            panel = panel.max_w((width + 2. * MARGIN).clamp(420., 1200.));
             // Centering supplies the side margins, which can give way first
             // when a wide drawing already occupies the entire viewport.
-            stage = stage.py(24.);
+            stage = stage.py(MARGIN);
         } else {
             panel = panel.max_w(1200.).h_full();
             stage = stage.grow(1.);
@@ -191,6 +193,7 @@ mod tests {
         let [x, y, w, h] = rt.presented("look-panel").unwrap().0;
         let sheet = rt.presented("sheet").unwrap().0;
         assert_eq!(sheet, [x + 24., y + 24., 960., 580.]);
+        assert_eq!(rt.presented("look-caption").unwrap().0[0], sheet[0]);
         assert_eq!(w, 1008.);
         assert!((670. ..710.).contains(&h), "{h}");
     }

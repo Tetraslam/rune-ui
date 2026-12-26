@@ -13,6 +13,10 @@ use crate::theme::Paint;
 
 type SubmitCb<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
+pub(crate) fn leading_icon(p: Paint, glyph: &'static Icon, ink: Color) -> Option<El> {
+    (p.theme != crate::DirectionTheme::RawText).then(|| icon(glyph, 14.).color(ink).a11y_hidden())
+}
+
 /// A single-line themed text input with optional label, leading icon, placeholder, and inline
 /// validation error ([`field_error`]).
 pub struct TextField<S: 'static> {
@@ -102,8 +106,8 @@ impl<S: 'static> TextField<S> {
             p.m.radii.md,
             self.value.focused,
         );
-        if let Some(glyph) = self.icon && p.theme != crate::DirectionTheme::RawText {
-            field = field.child(icon(glyph, 14.0).color(p.muted()).a11y_hidden());
+        if let Some(glyph) = self.icon {
+            field = field.children(leading_icon(p, glyph, p.muted()));
         }
         field = field.child(input);
 

@@ -214,19 +214,26 @@ impl<S: 'static> DataTable<S> {
             .style(style)
             .scroll_fade(crate::surface::edge_fade(p))
             .build(s, p.k);
-        style_header(&mut table, p.theme == crate::DirectionTheme::TufteDataInk);
+        style_header(&mut table, p);
         crate::surface::well(table, p)
     }
 }
 
 // Rune Kit shares one rule ink across both axes and pins the native
 // resize grabber to 9pt. Keep its handlers and horizontal rule intact.
-fn style_header(node: &mut El, horizontal_only: bool) {
+fn style_header(node: &mut El, p: Paint) {
     if node.key_ref() != Some("header") {
         for child in &mut node.children {
-            style_header(child, horizontal_only);
+            style_header(child, p);
         }
         return;
+    }
+    use crate::DirectionTheme::*;
+    let horizontal_only = p.theme == TufteDataInk;
+    if !p.dark() && matches!(p.theme, LiveDither | Lens | Painterly | FrutigerAero) {
+        // A sticky header must occlude the rows scrolling underneath it.
+        let stock = crate::color::mix_srgb(p.spec.bg_panel, p.spec.bg_sidebar, 0.5);
+        *node = std::mem::replace(node, rune::el()).fill(stock);
     }
     for cell in &mut node.children {
         if horizontal_only {
@@ -354,6 +361,18 @@ mod tests {
                 assert!(els.iter().any(|e| e.key.as_deref() == Some("rule")));
                 assert!(!els.iter().any(|e| e.key.as_deref() == Some("line")));
             }
+        }
+    }
+    #[test]
+    fn light_atmospheric_headers_use_opaque_stock() {
+        use crate::DirectionTheme::*;
+        for theme in [LiveDither, Lens, Painterly, FrutigerAero] {
+            let p = Paint::themed(theme, false, Density::Standard, 1.);
+            let mut header = rune::row().key("header").fill(rune::Color::WHITE);
+            style_header(&mut header, p);
+            assert_ne!(header.vis.fill, rune::Color::WHITE);
+            assert_eq!(header.vis.fill.a, 1.);
+            assert!(crate::color::wcag(p.label_ink(), header.vis.fill) >= 4.5);
         }
     }
     #[test]

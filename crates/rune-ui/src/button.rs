@@ -36,7 +36,14 @@ impl ButtonTone {
             // The ring, not a reversed face, identifies the default action.
             return Self::Neutral.material(p);
         }
-        if s.surface_style == SurfaceStyle::AquaGloss && matches!(self, Self::Primary | Self::Neutral) {
+        // External tool legends also read this material, before Button::build.
+        if self == Self::Primary && matches!(p.theme, crate::DirectionTheme::RawText | crate::DirectionTheme::TufteDataInk) {
+            let mut m = Self::Ghost.material(p);
+            m.ink = p.accent();
+            m.icon = m.ink;
+            return m;
+        }
+        if s.surface_style == SurfaceStyle::AquaGloss && self == Self::Primary {
             let fill = crate::surface::sapphire(p);
             return ButtonMaterial {
                 fill, hover: mix_srgb(fill, white, 0.06), pressed: mix_srgb(fill, black, 0.12),
@@ -81,7 +88,13 @@ impl ButtonTone {
             }
             Self::Neutral => {
                 // A 1995 push button is cut from the window's own grey, not from a field's white.
-                let fill = if s.surface_style == SurfaceStyle::BevelClassic { s.bg_panel } else { s.bg_control };
+                let fill = match p.theme {
+                    crate::DirectionTheme::FrutigerAero => s.bg_panel.alpha(if dark { 0.74 } else { 0.68 }),
+                    crate::DirectionTheme::WarmPaper | crate::DirectionTheme::LiveDither if !dark =>
+                        mix_srgb(s.bg_panel, s.bg_sidebar, 0.55),
+                    _ if s.surface_style == SurfaceStyle::BevelClassic => s.bg_panel,
+                    _ => s.bg_control,
+                };
                 let hover = if s.surface_style == SurfaceStyle::BevelClassic {
                     fill
                 } else if dark {
@@ -96,6 +109,9 @@ impl ButtonTone {
                     }
                     SurfaceStyle::BevelClassic => Some((s.bevel_light, s.bevel_dark)),
                     SurfaceStyle::TechnicalHairline => Some((s.border_strong, s.border_strong)),
+                    SurfaceStyle::AquaGloss => Some((s.accent.alpha(0.42), s.accent.alpha(0.68))),
+                    _ if !dark && matches!(p.theme, crate::DirectionTheme::WarmPaper | crate::DirectionTheme::LiveDither) =>
+                        Some((s.border_strong.alpha(0.6), s.border_strong)),
                     _ => Some(if dark {
                         (white.alpha(0.14), white.alpha(0.07))
                     } else {
@@ -246,11 +262,21 @@ pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El 
             el.border_sides([0., 0., p.hair, 0.], Color::TRANSPARENT).hover_border(p.text()).press_color(p.accent())
         } else { el };
     }
-    if style == SurfaceStyle::AquaGloss && matches!(tone, ButtonTone::Primary | ButtonTone::Neutral) {
+    if style == SurfaceStyle::AquaGloss && tone == ButtonTone::Primary {
         let face = crate::surface::aqua_gel(el, p, radius);
         return if live { crate::interact::control(face, p, m.hover, m.pressed) } else { face };
     }
     let mut el = p.corner(el, radius).fill(m.fill);
+    if tone == ButtonTone::Neutral && !p.dark() {
+        match p.theme {
+            crate::DirectionTheme::WarmPaper => el = el.radius(2.),
+            crate::DirectionTheme::LiveDither => {
+                let content = std::mem::take(&mut el.children);
+                el = el.child(crate::surface::bayer(p, 0.085).radius(radius)).children(content);
+            }
+            _ => {}
+        }
+    }
 
     if p.theme == crate::DirectionTheme::RetroClassicMac && tone == ButtonTone::Primary {
         // Keep the halo outside layout, including on small controls. The paper
@@ -532,18 +558,15 @@ impl Button {
 
     pub fn build(self, p: Paint) -> El {
         let tone = if self.active == Some(true) { ButtonTone::Primary } else { self.tone };
-        let mut m = tone.material(p);
-        let raw = p.theme == crate::DirectionTheme::RawText;
-        if raw || p.theme == crate::DirectionTheme::TufteDataInk {
-            m.ink = match tone {
-                ButtonTone::Primary => p.accent(), ButtonTone::Danger => p.danger(),
-                ButtonTone::GhostMuted => p.muted(), _ => p.text(),
-            };
-            m.icon = m.ink;
-            if raw { m.lit = Some(p.spec.bg_panel); }
-        }
-        let size = self.size;
         let latched = self.active == Some(true) && p.theme == crate::DirectionTheme::RetroWin95;
+        let mut m = if latched { ButtonTone::Neutral } else { tone }.material(p);
+        let raw = p.theme == crate::DirectionTheme::RawText;
+        if tone == ButtonTone::Danger && (raw || p.theme == crate::DirectionTheme::TufteDataInk) {
+            m.ink = p.danger();
+            m.icon = m.ink;
+        }
+        if raw { m.lit = Some(p.spec.bg_panel); }
+        let size = self.size;
         let font = if latched {
             rune::TextStyle { weight: 700., ..p.strong() }
         } else if self.tone == ButtonTone::GhostMuted { p.row_title() } else { p.strong() };
@@ -627,7 +650,7 @@ impl Button {
                 ]);
             }
             let face = CHECKS.with(|tile| el.fill(p.spec.bg_panel).pixels_tile(tile, [2., 2.])
-                .pixels_tint(p.spec.bevel_light.alpha(0.6)).image_filter(rune::ImageFilter::Nearest));
+                .pixels_tint(latch_checks(p)).image_filter(rune::ImageFilter::Nearest));
             crate::surface::bevel(face, p, false)
         } else {
             dress(el, p, tone, radius, live)
@@ -649,6 +672,10 @@ impl Button {
         }
         motion::tactile_press(el, p)
     }
+}
+
+fn latch_checks(p: Paint) -> Color {
+    p.spec.bevel_light.alpha(if p.dark() { 0.28 } else { 0.6 })
 }
 
 fn cap_wash(m: ButtonMaterial) -> Color {
@@ -686,6 +713,60 @@ fn face_caps(p: Paint, keys: &[String], m: ButtonMaterial) -> El {
 #[cfg(test)]
 #[path = "button_tests.rs"]
 mod tests;
+
+#[test]
+fn aqua_reserves_the_meniscus_for_primary_and_active_faces() {
+    for dark in [true, false] {
+        let p = Paint::themed(crate::DirectionTheme::FrutigerAero, dark, crate::Density::Standard, 1.);
+        let neutral = Button::new("Find").build(p);
+        assert!(neutral.vis.fill.a < 1.);
+        assert_eq!(ButtonTone::Neutral.material(p).ink, p.text());
+        assert!(!neutral.children.iter().any(|c| c.key_ref() == Some("meniscus")));
+        for button in [Button::new("EXT").active(true), Button::new("Apply").tone(ButtonTone::Primary)] {
+            let face = button.build(p);
+            assert_eq!(face.vis.fill, crate::surface::sapphire(p));
+            assert!(face.children.iter().any(|c| c.key_ref() == Some("meniscus")));
+        }
+    }
+}
+
+#[test]
+fn win95_latched_ink_reads_on_both_checker_squares() {
+    for dark in [true, false] {
+        let p = Paint::themed(crate::DirectionTheme::RetroWin95, dark, crate::Density::Standard, 1.);
+        let face = Button::new("EXT").active(true).build(p);
+        let ink = face.children.iter().find_map(|c| c.text.as_ref()).unwrap().color;
+        assert_eq!(ink, p.text());
+        for bg in [face.vis.fill, rune_kit::over(latch_checks(p), face.vis.fill)] {
+            assert!(crate::color::wcag(ink, bg) >= 4.5, "{dark} {bg:?}");
+        }
+    }
+}
+
+#[test]
+fn unfilled_tools_share_their_ink_with_external_legends() {
+    for theme in [crate::DirectionTheme::RawText, crate::DirectionTheme::TufteDataInk] {
+        for dark in [false, true] {
+            let p = Paint::themed(theme, dark, crate::Density::Standard, 1.);
+            let m = ButtonTone::Primary.material(p);
+            let tool = Button::icon_only("select", &crate::icons::PENCIL, "Select").active(true).build(p);
+            assert_eq!(tool.children[0].vis.icon.as_ref().unwrap().1, m.ink);
+            assert!(crate::color::wcag(m.ink, p.spec.bg_panel) >= 4.5);
+        }
+    }
+}
+
+#[test]
+fn light_stock_buttons_leave_the_white_field_behind() {
+    for theme in [crate::DirectionTheme::WarmPaper, crate::DirectionTheme::LiveDither] {
+        let p = Paint::themed(theme, false, crate::Density::Standard, 1.);
+        let face = Button::new("New message").build(p);
+        assert_ne!(face.vis.fill, p.spec.bg_control);
+        if theme == crate::DirectionTheme::LiveDither {
+            assert_eq!(face.children[0].key_ref(), Some("grain"));
+        }
+    }
+}
 
 #[test]
 fn braun_primary_shortcut_reads_on_its_own_face() {
