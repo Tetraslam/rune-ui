@@ -55,8 +55,8 @@
 //! ## Benchmarks
 //!
 //! `bench --app showcase --theme lens --runs 3 --jobs 1` in release mode on Intel ARL
-//! Vulkan measured warm CPU/GPU p99 of 7.230/4.375 ms at 1.25× and 8.004/4.973 ms
-//! at 1.5× (Light, 1280 × 800). See `docs/BENCHMARKS.md` for all 20 measured pairs.
+//! Vulkan measured warm CPU/GPU p99 of 8.027/4.244 ms at 1.25× and 6.409/5.149 ms
+//! at 1.5× (Light, 1280 × 800, commit `07e0af2`). See `docs/BENCHMARKS.md` for all 20 measured pairs.
 
 #![forbid(unsafe_code)]
 

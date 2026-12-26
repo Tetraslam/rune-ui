@@ -87,14 +87,14 @@ cargo run --release -p rune-ui-lab -- gallery --app showcase --out target/galler
 
 ## Benchmarks
 
-The [10-app benchmark](docs/BENCHMARKS.md) covers 42,462 warm frames on Intel(R) Graphics (ARL), Vulkan, in release mode. All 20 app/scale pairs met the **120 Hz budget of < 8.33 ms** for CPU and GPU p99 separately. Atelier at 1.5× came closest: 8.237 ms CPU p99, with 14 of 1,506 CPU frames over 1/120 s.
+The [10-app benchmark](docs/BENCHMARKS.md) covers 42,462 warm frames on Intel(R) Graphics (ARL), Vulkan, in release mode (`07e0af2`). All 20 app/scale pairs met the **120 Hz budget of < 8.33 ms** for CPU and GPU p99 separately (worst CPU p99: 8.027 ms; worst GPU p99: 7.679 ms).
 
 Showcase in Lens Light at 1280 × 800 logical points, three passes per scale:
 
 | Scale | Warm frames | CPU p99 | GPU p99 | Cold CPU | Cold GPU |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 1.25× | 2,865 | 7.230 ms | 4.375 ms | 49.820 ms | 3.930 ms |
-| 1.5× | 2,865 | 8.004 ms | 4.973 ms | 56.111 ms | 4.258 ms |
+| 1.25× | 2,865 | 8.027 ms | 4.244 ms | 53.067 ms | 5.669 ms |
+| 1.5× | 2,865 | 6.409 ms | 5.149 ms | 47.521 ms | 3.865 ms |
 
 ## Development
 
