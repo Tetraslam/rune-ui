@@ -1,5 +1,5 @@
 use super::*;
-pub const LANES: [&str; 4] = ["Backlog", "In Progress", "In Review", "Done"];
+pub const LANES: [&str; 4] = ["Backlog", "Doing", "Review", "Done"];
 pub const PRIORITIES: [&str; 4] = ["Urgent", "High", "Medium", "Low"];
 pub const OWNERS: [&str; 4] = ["MK", "TR", "AS", "WL"];
 pub const POINTS: [usize; 5] = [1, 2, 3, 5, 8];
@@ -63,7 +63,7 @@ impl Deck {
             (match self.filter {
                 "Urgent" => i.priority == 0,
                 "High" => i.priority == 1,
-                "Active" => i.lane != 3,
+                "Open" => i.lane != 3,
                 _ => true,
             }) && (self.label.is_empty() || i.labels.contains(&self.label))
                 && (q.is_empty()
