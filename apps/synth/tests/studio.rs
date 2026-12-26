@@ -229,3 +229,17 @@ fn focused_space_edits_without_starting_the_clock() {
     assert_eq!(r.state.grid().velocity(0, 1), Some(0));
     assert_eq!(r.state.grid().playhead, None);
 }
+
+#[test]
+fn stereo_bus_and_step_banks_align() {
+    let r = mount("studio");
+    let bounds = |id: &str| r.presented(id).unwrap_or_else(|| panic!("missing {id}")).0;
+    let [x, _, w, h] = bounds("out");
+    let [wx, _, ww, _] = bounds("wave");
+    assert_eq!((w, h), (23., 168.));
+    assert!((x + w - wx - ww).abs() <= 0.5);
+    for step in 1..16 {
+        let pitch = bounds(&format!("seq-{step}"))[0] - bounds(&format!("seq-{}", step - 1))[0];
+        assert_eq!(pitch, if step % 4 == 0 { 42. } else { 32. });
+    }
+}

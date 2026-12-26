@@ -11,6 +11,14 @@ use crate::{
 use rune::{Color, Cursor, Drag, El, Key, Phase, Shape, Tx, canvas, col, el, row, text};
 use std::rc::Rc;
 
+/// Positive ranges support equal travel per octave. Other ranges stay linear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Taper {
+    #[default]
+    Linear,
+    Log,
+}
+
 /// Call `tick` from the host tick (or include in a `TickGroup`) for the snap halo.
 #[derive(Clone, Copy, Debug)]
 pub struct KnobState {
@@ -62,8 +70,22 @@ impl KnobState {
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
-    fn units(&self) -> f32 {
-        (self.max - self.min) / 160.
+    fn fraction(&self, taper: Taper) -> f32 {
+        if taper == Taper::Log && self.min > 0. {
+            ((self.value as f64 / self.min as f64).ln() / (self.max as f64 / self.min as f64).ln())
+                as f32
+        } else {
+            (self.value - self.min) / (self.max - self.min)
+        }
+    }
+    fn increment(&self, taper: Taper, steps: f32) -> f32 {
+        if taper == Taper::Log && self.min > 0. {
+            // One step at the lower stop defines the ratio everywhere else.
+            (self.value as f64 * (1. + self.step as f64 / self.min as f64).powf(steps as f64))
+                as f32
+        } else {
+            self.value + self.step * steps
+        }
     }
 
     fn capture(
@@ -72,6 +94,7 @@ impl KnobState {
         tx: &mut Tx,
         detents: &[Detent],
         reset: Option<f32>,
+        taper: Taper,
         reduced: bool,
     ) -> Option<f32> {
         if d.cancelled() {
@@ -81,11 +104,17 @@ impl KnobState {
             self.stop = Hitstop::default();
             return None;
         }
-        let units = self.units();
+        let log = taper == Taper::Log && self.min > 0.;
+        let units = if log {
+            1.
+        } else {
+            (self.max - self.min) / 160.
+        };
         if matches!(d.phase, Phase::Down) {
             self.drag = Some((
                 self.value,
-                DragDeadband::start(self.value, Input::from_drag(d)).units_per_point(units),
+                DragDeadband::start(if log { 0. } else { self.value }, Input::from_drag(d))
+                    .units_per_point(units),
             ));
             self.stop = Hitstop::default();
             return None;
@@ -93,6 +122,14 @@ impl KnobState {
         let (origin, mut gesture) = self.drag?;
         let mods = tx.mods();
         if let Some(DragOutcome::Drag(raw)) = gesture.update(-d.dy, mods.shift, &[], true) {
+            let (raw, units) = if log {
+                let slope = (self.max as f64 / self.min as f64).ln() / 160.;
+                let value =
+                    ((origin as f64 * (slope * raw as f64).exp()) as f32).clamp(self.min, self.max);
+                (value, value * slope as f32)
+            } else {
+                (raw, units)
+            };
             let snap =
                 self.stop
                     .evaluate_scaled(raw, detents, mods.alt, tx.clock(), reduced, units);
@@ -132,6 +169,8 @@ pub struct RotaryKnob<S> {
     state: Lens<S, KnobState>,
     reset: Option<f32>,
     bipolar: bool,
+    taper: Taper,
+    formatter: Option<Box<dyn Fn(f32) -> String>>,
     unit: String,
     decimals: usize,
     detents: Vec<Detent>,
@@ -150,6 +189,8 @@ impl<S: 'static> RotaryKnob<S> {
             state,
             reset: None,
             bipolar: false,
+            taper: Taper::Linear,
+            formatter: None,
             unit: String::new(),
             decimals: 2,
             detents: vec![],
@@ -163,6 +204,20 @@ impl<S: 'static> RotaryKnob<S> {
     }
     pub fn bipolar(mut self, b: bool) -> Self {
         self.bipolar = b;
+        self
+    }
+    /// Changes dial angle, drag scaling and arrow increments together. Log steps
+    /// multiply by `1 + step/min`; nonpositive ranges fall back to linear.
+    pub fn taper(mut self, taper: Taper) -> Self {
+        self.taper = taper;
+        self
+    }
+    pub fn log(self) -> Self {
+        self.taper(Taper::Log)
+    }
+    /// Replaces the numeric readout and accessible value, including units.
+    pub fn format_value(mut self, f: impl Fn(f32) -> String + 'static) -> Self {
+        self.formatter = Some(Box::new(f));
         self
     }
     pub fn unit(mut self, u: impl Into<String>) -> Self {
@@ -204,7 +259,10 @@ impl<S: 'static> RotaryKnob<S> {
     pub fn build(self, s: &S, p: Paint) -> El {
         let state = self.state;
         let n = (state.get)(s);
-        let display = format!("{:.*}{}", self.decimals, n.value, self.unit);
+        let display = self.formatter.as_ref().map_or_else(
+            || format!("{:.*}{}", self.decimals, n.value, self.unit),
+            |f| f(n.value),
+        );
         let ink = legend(p);
         let mut control = col()
             .key(self.key.clone())
@@ -217,7 +275,7 @@ impl<S: 'static> RotaryKnob<S> {
             .focusable(true)
             .cursor(Cursor::ResizeNs)
             .range_value(n.value.into(), n.min.into(), n.max.into())
-            .range_step(n.step.into())
+            .range_step((n.increment(self.taper, 1.) - n.value).into())
             .a11y_value(display.clone())
             .child(
                 text(self.label.clone())
@@ -237,7 +295,7 @@ impl<S: 'static> RotaryKnob<S> {
                     .a11y_hidden(),
             );
         } else {
-            let frac = (n.value - n.min) / (n.max - n.min);
+            let frac = n.fraction(self.taper);
             control = control
                 .child(
                     canvas(dial(p, frac, self.bipolar, n.stop.pulse))
@@ -262,14 +320,21 @@ impl<S: 'static> RotaryKnob<S> {
             .on_drag(move |s: &mut S, d, tx| {
                 let n = (state.get_mut)(s);
                 let old = n.value;
-                let origin = n.capture(d, tx, &drag.detents, drag.reset, p.reduced_motion);
+                let origin = n.capture(
+                    d,
+                    tx,
+                    &drag.detents,
+                    drag.reset,
+                    drag.taper,
+                    p.reduced_motion,
+                );
                 drag.notify(s, old, origin);
             })
             .on_step(move |s: &mut S, delta, _| {
                 let n = (state.get_mut)(s);
                 if !n.is_dragging() {
                     let old = n.value;
-                    n.set(old + n.step * delta as f32);
+                    n.set(n.increment(steps.taper, delta as f32));
                     steps.notify(s, old, Some(old));
                 }
             })
@@ -288,10 +353,10 @@ impl<S: 'static> RotaryKnob<S> {
                     return false;
                 }
                 let old = n.value;
-                let step = n.step * if e.mods.shift { 0.1 } else { 1. };
+                let step = if e.mods.shift { 0.1 } else { 1. };
                 n.set(match e.key {
-                    Key::Up | Key::Right => old + step,
-                    Key::Down | Key::Left => old - step,
+                    Key::Up | Key::Right => n.increment(keys.taper, step),
+                    Key::Down | Key::Left => n.increment(keys.taper, -step),
                     Key::Home => n.min,
                     Key::End => n.max,
                     _ => return false,
@@ -330,12 +395,13 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
     let paper = p.spec.bg_panel;
     let tech = matches!(p.theme, HardwareSpecimen | EvangelionNerv | Blueprint);
     let (cap, signal, needle, ticks, width) = match p.theme {
-        BraunFunctionalism => (srgb(0x333431), srgb(0xff571d), srgb(0xff752e), 40, 2.5),
+        BraunFunctionalism => (srgb(0x333431), srgb(0xff571d), srgb(0xff752e), 24, 2.5),
         HardwareSpecimen => (srgb(0x10191a), srgb(0x81ffc2), Color::WHITE, 32, 3.),
         EvangelionNerv => (srgb(0x23162b), srgb(0xff751d), srgb(0xffbe35), 32, 3.),
-        Blueprint => (srgb(0x184784), Color::WHITE, Color::WHITE, 32, 2.),
+        Blueprint => (srgb(0x184784), p.accent_fill(), Color::WHITE, 32, 2.),
         FrutigerAero => (surface::sapphire(p), srgb(0x00dffd), Color::WHITE, 8, 3.),
-        RetroWin95 => (srgb(0xc0c0c0), ink, Color::BLACK, 12, 2.),
+        RetroWin95 => (srgb(0xdadada), srgb(0x000080), Color::BLACK, 12, 2.),
+        RetroClassicMac => (paper, ink, ink, 12, 2.),
         RisographZine => (srgb(0x3255a4), srgb(0xff48b0), srgb(0xfff6d9), 8, 4.),
         TufteDataInk => (paper, ink, ink, 4, 1.),
         SwissTypographic => (ink, p.accent_fill(), paper, 0, 4.),
@@ -351,21 +417,32 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
     if pulse > 0. {
         shape = shape.stroke(arc(31., 0., 360.), 3., signal.alpha(pulse));
     }
-    if p.theme == RisographZine {
+    if matches!(p.theme, RisographZine | RetroClassicMac) {
         let shadow = arc(21., 0., 360.)
             .into_iter()
-            .map(|[x, y]| [x + 2., y + 2.])
+            .map(|[x, y]| [x + 1., y + 1.])
             .collect::<Vec<_>>();
-        shape = shape.fill(shadow, signal);
+        shape = shape.fill(shadow, ink);
     }
     if p.theme != TufteDataInk {
-        shape = shape
-            .fill(arc(21., 0., 360.), cap)
-            .stroke(arc(21., 0., 360.), 1., ink.alpha(0.6));
+        shape = shape.fill(arc(21., 0., 360.), cap).stroke(
+            arc(21., 0., 360.),
+            1.,
+            if p.theme == BraunFunctionalism {
+                Color::BLACK.alpha(0.6)
+            } else {
+                ink
+            },
+        );
     }
     match p.theme {
-        BraunFunctionalism | RetroWin95 => {
-            let w = if p.theme == RetroWin95 { 2. } else { 1. };
+        BraunFunctionalism => {
+            shape = shape
+                .stroke(arc(20., -125., 35.), 1., Color::WHITE.alpha(0.16))
+                .stroke(arc(21.5, 65., 205.), 1.5, Color::BLACK.alpha(0.4));
+        }
+        RetroWin95 => {
+            let w = 2.;
             for (r, top, bottom) in [
                 (22., Color::BLACK, Color::WHITE),
                 (19., Color::WHITE, Color::BLACK),
@@ -378,13 +455,9 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
             }
         }
         FrutigerAero | Lens => {
-            let mut gloss = arc(19., -74., 74.);
-            gloss.extend(arc(13., 86., -86.));
-            shape = shape.fill(gloss, Color::WHITE.alpha(0.46)).stroke(
-                arc(18., 126., 234.),
-                2.,
-                signal,
-            );
+            let mut gloss = arc(18., -65., 65.);
+            gloss.extend(arc(13., 40., -40.));
+            shape = shape.fill(gloss, Color::WHITE.alpha(0.28));
         }
         IlluminatedManuscript => shape = shape.stroke(arc(18., 0., 360.), 1., signal),
         _ => {}
@@ -392,11 +465,15 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
     if ticks > 0 {
         for i in 0..=ticks {
             let a = -135. + 270. * i as f32 / ticks as f32;
-            let major = i % 4 == 0;
+            let major = i * 2 == ticks || i % (if ticks == 12 { 3 } else { 4 }) == 0;
             shape = shape.stroke(
                 vec![point(29., a), point(if major { 33. } else { 30.5 }, a)],
                 if major { 1.5 } else { 1. },
-                ink.alpha(if major { 1. } else { 0.65 }),
+                ink.alpha(if major || p.theme == FrutigerAero {
+                    1.
+                } else {
+                    0.65
+                }),
             );
         }
     }
@@ -419,10 +496,18 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
         shape = shape.stroke(arc(25.5, start, angle), width, signal);
     }
     let notch = p.theme == BraunFunctionalism;
+    if bipolar {
+        shape = shape.stroke(vec![point(23.5, 0.), point(27.5, 0.)], 2., signal);
+    }
+    if !notch {
+        shape = shape
+            .fill(arc(3., 0., 360.), needle)
+            .fill(arc(1.5, 0., 360.), cap);
+    }
     shape
         .stroke(
             vec![
-                point(if notch { 10. } else { 0. }, angle),
+                point(if notch { 10. } else { 3. }, angle),
                 point(19., angle),
             ],
             if notch { 3. } else { 2. },
@@ -434,7 +519,7 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
 const PAD: f32 = 28.;
 const PITCH: f32 = 32.;
 fn left(step: usize) -> f32 {
-    step as f32 * PITCH + (step / 4) as f32 * 5.
+    step as f32 * PITCH + (step / 4) as f32 * 10.
 }
 
 #[derive(Clone, Debug)]
@@ -592,6 +677,23 @@ impl StepMatrix {
                 true
             },
         );
+        for first in (4..self.steps).step_by(8) {
+            let last = (first + 3).min(self.steps - 1);
+            grid = grid.child(
+                el().absolute(left(first) - 4., -4.)
+                    .size(left(last) - left(first) + PAD + 8., h + 8.)
+                    .fill(legend(p).alpha(0.08))
+                    .inert(),
+            );
+        }
+        if let Some(c) = self.playhead.filter(|&c| c < self.steps) {
+            grid = grid.child(
+                el().absolute(left(c) + 2., -5.)
+                    .size(24., 3.)
+                    .fill(legend(p))
+                    .inert(),
+            );
+        }
         let prefix = Rc::new(key.to_owned());
         for (i, &v) in self.cells.iter().enumerate() {
             let c = i % self.steps;
@@ -603,7 +705,7 @@ impl StepMatrix {
                 1 => "active",
                 _ => "off",
             };
-            let pad = pad_face(p, v, self.playhead == Some(c))
+            let pad = pad_face(p, v)
                 .key(id.clone())
                 .absolute(left(c), r as f32 * PITCH)
                 .size(PAD, PAD)
@@ -638,7 +740,7 @@ impl StepMatrix {
     }
 }
 
-fn pad_face(p: Paint, v: u8, playing: bool) -> El {
+fn pad_face(p: Paint, v: u8) -> El {
     use Theme::*;
     let ink = legend(p);
     let on = v > 0;
@@ -646,6 +748,7 @@ fn pad_face(p: Paint, v: u8, playing: bool) -> El {
         BraunFunctionalism | EvangelionNerv => srgb(0xff6428),
         HardwareSpecimen => srgb(0x70ffc0),
         RisographZine => srgb(0xff48b0),
+        RetroClassicMac => ink,
         _ => p.accent_fill(),
     };
     let idle = mix_srgb(p.spec.bg_panel, ink, 0.1);
@@ -669,42 +772,76 @@ fn pad_face(p: Paint, v: u8, playing: bool) -> El {
             .inert(),
         ),
         RetroWin95 => surface::bevel(base.fill(fill), p, !on),
-        FrutigerAero if on => surface::aqua_gel(base, p, 14.),
+        FrutigerAero if on => surface::aqua_gel(base, p, surface::AQUA_CIRCLE),
         FrutigerAero => base
             .radius(14.)
-            .gradient(Color::WHITE, idle)
+            .gradient(
+                if p.dark() {
+                    srgb(0x284664)
+                } else {
+                    Color::WHITE
+                },
+                if p.dark() { srgb(0x091b30) } else { idle },
+            )
             .border(1., p.spec.border_strong),
-        RisographZine => base.fill(fill).border(1., ink).child(
-            el().absolute(2., 26.)
-                .size(27., 3.)
-                .fill(srgb(0x3255a4))
-                .inert(),
-        ),
+        RisographZine => base
+            .child(el().absolute(2., 2.).size(PAD, PAD).fill(ink).inert())
+            .child(
+                el().absolute(0., 0.)
+                    .size(PAD, PAD)
+                    .fill(fill)
+                    .border(1., ink)
+                    .inert(),
+            ),
         BraunFunctionalism | HardwareSpecimen | EvangelionNerv => {
-            let radius = if p.theme == BraunFunctionalism {
+            let stone = p.theme == BraunFunctionalism && !p.dark();
+            let nerv = p.theme == EvangelionNerv;
+            let radius: f32 = if p.theme == BraunFunctionalism {
                 5.
             } else {
                 1.
             };
-            base.fill(srgb(0x222326))
+            let (well, top, bottom) = if stone {
+                (0xb4afa2, 0xeeeae1, 0xd2cdc2)
+            } else if nerv {
+                (0x110f16, 0x211c23, 0x120e18)
+            } else {
+                (0x222326, 0x55575a, 0x393b3e)
+            };
+            base.fill(srgb(well))
                 .radius(radius)
-                .border(1., p.spec.border_strong)
+                .border(
+                    1.,
+                    if nerv {
+                        led.alpha(0.56)
+                    } else {
+                        p.spec.border_strong
+                    },
+                )
                 .child(
                     el().size(22., 22.)
-                        .radius(radius)
+                        .radius((radius - 3.).max(0.))
                         .gradient(
-                            if on { led } else { srgb(0x55575a) },
+                            if on { led } else { srgb(top) },
                             if on {
-                                mix_srgb(led, Color::BLACK, 0.33)
+                                mix_srgb(led, Color::BLACK, 0.28)
                             } else {
-                                srgb(0x393b3e)
+                                srgb(bottom)
                             },
                         )
                         .inert()
                         .child(
                             el().absolute(6., 4.)
                                 .size(10., 2.)
-                                .fill(if on { Color::WHITE } else { Color::BLACK })
+                                .fill(if on {
+                                    Color::WHITE
+                                } else if nerv {
+                                    srgb(0x948037)
+                                } else if stone {
+                                    srgb(0x999589)
+                                } else {
+                                    Color::BLACK
+                                })
                                 .inert(),
                         ),
                 )
@@ -716,16 +853,30 @@ fn pad_face(p: Paint, v: u8, playing: bool) -> El {
     };
     if v == 2 && p.theme != RawText {
         face = face.child(
-            el().absolute(10., 12.)
-                .size(8., 8.)
-                .radius(4.)
-                .fill(Color::WHITE)
-                .border(1., Color::BLACK)
-                .inert(),
+            el().absolute(
+                10.,
+                if matches!(
+                    p.theme,
+                    BraunFunctionalism | HardwareSpecimen | EvangelionNerv
+                ) {
+                    12.
+                } else {
+                    10.
+                },
+            )
+            .size(8., 8.)
+            .radius(4.)
+            .fill(Color::WHITE)
+            .border(
+                1.,
+                if p.theme == Blueprint {
+                    srgb(0x143b6d)
+                } else {
+                    mix_srgb(led, Color::BLACK, 0.42)
+                },
+            )
+            .inert(),
         );
-    }
-    if playing {
-        face = face.child(el().absolute(2., -3.).size(24., 2.).fill(ink).inert());
     }
     face
 }
@@ -738,18 +889,37 @@ pub struct LevelMeter {
     peaks: [Option<f32>; 2],
     stereo: bool,
     horizontal: bool,
+    length: f32,
 }
 fn db(v: f32) -> f32 {
     if v.is_nan() { -60. } else { v.clamp(-60., 0.) }
 }
-fn segment_color(at: f32) -> Color {
-    srgb(if at >= 0. {
-        0xe12346
-    } else if at >= -6. {
-        0xffb321
-    } else {
-        0x22bd73
-    })
+// -60 dB is silence. Each complete 2 dB lights one cell; only 0 lights clip.
+fn lit(level: f32) -> usize {
+    (30. - (-db(level) / 2.).ceil()) as usize
+}
+fn segment_color(p: Paint, at: f32) -> Color {
+    let status = p.spec.status;
+    match p.theme {
+        Theme::RetroClassicMac => legend(p),
+        Theme::RisographZine => {
+            if at >= -6. {
+                srgb(0xff48b0)
+            } else {
+                legend(p)
+            }
+        }
+        Theme::Blueprint if at < 0. => {
+            if at >= -6. {
+                legend(p)
+            } else {
+                p.accent_fill()
+            }
+        }
+        _ if at >= 0. => status.danger.signal,
+        _ if at >= -6. => status.warning.signal,
+        _ => status.success.signal,
+    }
 }
 impl LevelMeter {
     pub fn new(key: impl Into<String>, level: f32) -> Self {
@@ -760,6 +930,7 @@ impl LevelMeter {
             peaks: [None; 2],
             stereo: false,
             horizontal: false,
+            length: 120.,
         }
     }
     pub fn stereo(key: impl Into<String>, left: f32, right: f32) -> Self {
@@ -784,11 +955,18 @@ impl LevelMeter {
         self.horizontal = horizontal;
         self
     }
+    /// Length along the level axis (width for horizontal meters).
+    pub fn height(mut self, height: f32) -> Self {
+        if height.is_finite() {
+            self.length = height.max(60.);
+        }
+        self
+    }
     fn channel(&self, p: Paint, i: usize) -> El {
         let (w, h) = if self.horizontal {
-            (120., 10.)
+            (self.length, 10.)
         } else {
-            (10., 120.)
+            (10., self.length)
         };
         let level = self.levels[i];
         let mut shape = Shape::new();
@@ -799,19 +977,28 @@ impl LevelMeter {
                 [0., h - at - len, w, len]
             }
         };
+        let pitch = self.length / 30.;
+        let well = mix_srgb(
+            p.spec.bg_panel,
+            Color::BLACK,
+            if p.dark() { 0.42 } else { 0.12 },
+        );
+        shape = shape.rect([0., 0., w, h], well);
+        let unlit = mix_srgb(well, legend(p), if p.dark() { 0.24 } else { 0.18 });
         for j in 0..30 {
-            let at = -58. + 2. * j as f32;
-            let color = if level >= at {
-                segment_color(at)
+            let color = if j < lit(level) {
+                segment_color(p, 2. * (j + 1) as f32 - 60.)
             } else {
-                p.spec.border_strong.alpha(0.32)
+                unlit
             };
-            shape = shape.rect(rect(j as f32 * 4., 3.), color);
+            shape = shape.rect(rect(j as f32 * pitch, pitch - 1.), color);
         }
         let mut display = format!("{level:.1} dB");
         if let Some(peak) = self.peaks[i] {
-            let pos = (peak + 60.) / 60. * 118.;
-            shape = shape.rect(rect(pos, 2.), legend(p));
+            let cells = lit(peak);
+            if cells > 0 {
+                shape = shape.rect(rect(cells as f32 * pitch - 2., 1.), legend(p));
+            }
             display.push_str(&format!(", peak {peak:.1} dB"));
         }
         let (key, label) = if self.stereo {
@@ -1079,10 +1266,25 @@ mod tests {
         let stereo = LevelMeter::stereo("out", -100., 5.).peaks(-9., 1.);
         assert_eq!(stereo.levels, [-60., 0.]);
         assert_eq!(stereo.peaks, [Some(-9.), Some(0.)]);
-        assert_eq!(segment_color(-8.), srgb(0x22bd73));
-        assert_eq!(segment_color(-6.), srgb(0xffb321));
-        assert_eq!(segment_color(-0.1), segment_color(-6.));
-        assert_eq!(segment_color(0.), srgb(0xe12346));
+        let p = Paint::themed(Theme::HardwareSpecimen, true, crate::Density::Standard, 1.);
+        assert_eq!(segment_color(p, -8.), p.spec.status.success.signal);
+        assert_eq!(segment_color(p, -6.), p.spec.status.warning.signal);
+        assert_eq!(segment_color(p, 0.), p.spec.status.danger.signal);
+        assert_eq!(
+            [-60., -58., -4.15, -4., -0.01, 0.].map(lit),
+            [0, 1, 27, 28, 29, 30]
+        );
+    }
+    #[test]
+    fn log_sweep_and_keyboard_preserve_ratios() {
+        let mut knob = KnobState::new(1800., 80., 14000., 10.);
+        assert!((knob.fraction(Taper::Log) - 0.603).abs() < 0.001);
+        knob.set(knob.increment(Taper::Log, 1.));
+        assert_eq!(knob.value(), 2025.);
+        knob.set(knob.increment(Taper::Log, -1.));
+        assert_eq!(knob.value(), 1800.);
+        let bipolar = KnobState::new(0., -1., 1., 0.1);
+        assert_eq!(bipolar.fraction(Taper::Log), 0.5);
     }
     #[test]
     fn panel_semantics_and_targets_across_vanguard() {
