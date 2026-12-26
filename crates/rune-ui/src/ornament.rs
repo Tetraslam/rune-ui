@@ -395,6 +395,8 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
             ("select-slab", under("select-slab").fill(fill).slant(LEAN)
                 .border_sides([0., 0., 0., 4.], s.shadow_color)),
         ],
+        Selection::Rules if p.theme == crate::DirectionTheme::EditorialGrandeur => vec![("select-rules",
+            under("select-rules").fill(fill).border_sides([p.hair, 0., p.hair, 2.], s.accent))],
         Selection::Rules if p.theme == crate::DirectionTheme::ArtDeco => vec![("select-rules",
             under("select-rules").fill(fill).border_sides([1., 0., 1., 2.], s.border_strong))],
         Selection::Rules => {

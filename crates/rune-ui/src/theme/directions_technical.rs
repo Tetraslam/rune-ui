@@ -297,7 +297,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         } else {
             d.surfaces(0xeeeeea, 0xeeeeea, 0xf7f7f5, 0xffffff, 0xffffff)
                 .inks(0x111111, 0x0039a6)
-                .select(0x111111)
+                .select(0x0039a6)
                 .header(0x111111)
                 .status(StatusPalette {
                     success: role(0x00642a, 0x00933c),
@@ -317,8 +317,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .reading(Family::Sans, 14.0, 23.0),
         )
         .idiom(
-            // In the light box, set the headline directly on enamel and light the route bands.
-            (if dark { Idiom::new() } else { Idiom::new().band_titles() })
+            Idiom::new().band_titles()
                 .quiet_marks().nav(NavMark::Bullet)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
@@ -333,6 +332,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         _ => d,
     };
     let mut spec = draft.build();
+    if theme == DirectionTheme::TransitSignage && !dark {
+        spec.select_ink = spec.bg_card;
+    }
     if matches!(theme, DirectionTheme::SwissTypographic | DirectionTheme::BraunFunctionalism) {
         spec.status.info.signal = srgb(if dark { 0x80b6ff } else { 0x2856a1 });
     }

@@ -10,6 +10,31 @@ fn mono(p: Paint, v: impl Into<String>) -> El {
 fn title(p: Paint, v: &str) -> El {
     text(v).font(p.title()).color(p.text()).nowrap()
 }
+fn section(p: Paint, number: &str, name: &str) -> El {
+    match p.theme {
+        DirectionTheme::TransitSignage => row()
+            .center_y()
+            .gap(6.)
+            .child(rune_ui::ornament::route_bullet(p, number, 22.))
+            .child(p.section_label(name)),
+        DirectionTheme::ReceiptThermal => p.section_label(&format!("0{number} {name}")),
+        _ => title(p, &format!("0{number}   {name}")),
+    }
+}
+// Keep the toggle's sliding rule and hit targets, but print the rule in the tab accent.
+fn selector(p: Paint, toggle: SegmentedToggle) -> El {
+    let mut strip = toggle.build(p);
+    if p.theme == DirectionTheme::EditorialGrandeur
+        && let Some(rule) = strip
+            .children
+            .iter_mut()
+            .flat_map(|pill| &mut pill.children)
+            .find(|part| part.key_ref() == Some("underline"))
+    {
+        *rule = std::mem::replace(rule, el()).fill(p.accent_fill());
+    }
+    strip
+}
 fn secondary(p: Paint) -> ButtonTone {
     if p.theme == DirectionTheme::FrutigerAero {
         ButtonTone::Ghost
@@ -72,13 +97,13 @@ fn rail(s: &Synth, p: Paint) -> El {
         )
         .child(space())
         .child(mono(p, "Pattern"))
-        .child(
+        .child(selector(
+            p,
             SegmentedToggle::new("pattern", &BANKS, Some(s.bank))
                 .label("Pattern")
                 .width(Some(168.))
-                .on_pick(|s: &mut Synth, i, _| s.select(i))
-                .build(p),
-        )
+                .on_pick(|s: &mut Synth, i, _| s.select(i)),
+        ))
         .child(space())
         .child(
             action(p, "undo", "Undo")
@@ -154,23 +179,22 @@ fn bay(s: &Synth, p: Paint, w: f32, h: f32, scope: bool) -> El {
         .w_full()
         .center_y()
         .h(42.)
-        .child(title(
-            p,
-            if scope {
-                "02   Oscilloscope"
-            } else {
-                "01   Low-pass filter"
-            },
-        ))
+        .child(if scope {
+            section(p, "2", "Oscilloscope")
+        } else {
+            section(p, "1", "Low-pass filter")
+        })
         .child(space());
     head = if scope {
-        head.child(mono(p, "A2 · 110 Hz")).child(space()).child(
-            SegmentedToggle::new("wave", &WAVES, Some(s.wave))
-                .label("Waveform")
-                .width(Some(244.))
-                .on_pick(|s: &mut Synth, i, _| s.wave = i)
-                .build(p),
-        )
+        head.child(mono(p, "A2 · 110 Hz"))
+            .child(space())
+            .child(selector(
+                p,
+                SegmentedToggle::new("wave", &WAVES, Some(s.wave))
+                    .label("Waveform")
+                    .width(Some(244.))
+                    .on_pick(|s: &mut Synth, i, _| s.wave = i),
+            ))
     } else {
         head.child(mono(p, "LP 12 dB/oct"))
     };
@@ -389,7 +413,7 @@ fn tracks(s: &Synth, p: Paint) -> El {
                         .w_full()
                         .h(32.)
                         .center_y()
-                        .child(title(p, "03   Sequencer"))
+                        .child(section(p, "3", "Sequencer"))
                         .child(space())
                         .child(action(p, "clear", "Clear…").build(p)),
                 )
@@ -406,7 +430,7 @@ fn tracks(s: &Synth, p: Paint) -> El {
                         .w_full()
                         .h(32.)
                         .center_y()
-                        .child(title(p, "04   DSP voices"))
+                        .child(section(p, "4", "DSP voices"))
                         .child(space())
                         .child(mono(p, format!("{count} / 32"))),
                 )
@@ -414,15 +438,19 @@ fn tracks(s: &Synth, p: Paint) -> El {
         )
 }
 pub fn studio(s: &Synth, p: Paint, (w, h): (f32, f32)) -> El {
-    let double = matches!(p.spec.idiom.divider, rune_ui::Divider::Double);
+    use rune_ui::Divider;
+    let styled = matches!(
+        p.spec.idiom.divider,
+        Divider::Double | Divider::Dashed | Divider::Thick
+    );
     let rule = |key: &str| {
-        if double {
+        if styled {
             rune_ui::ornament::divider(p, key)
         } else {
             el().w_full().h(1.).fill(p.spec.border)
         }
     };
-    let extra = if double {
+    let extra = if styled {
         rune_ui::ornament::divider_height(p) - 1.
     } else {
         0.
