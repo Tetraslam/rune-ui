@@ -16,14 +16,14 @@ use std::{
 use tape::*;
 type Result<T = ()> = std::result::Result<T, String>;
 const HELP: &str = "rune-ui-lab gate|audit-gpu|loupe|filmstrip|perf|bench|gallery|fuzz [CASE|--all]
-  --app showcase|kaleidoscope|telemetry|folio|meridian|atelier|synth|ledger|loom|all --theme ID|vanguard|all
+  --app showcase|kaleidoscope|telemetry|folio|meridian|atelier|synth|ledger|loom|deck|all --theme ID|vanguard|all
   --appearance light|dark|both --scale 1|1.25|1.5|2 --size WxH [--jobs N]
   loupe --out DIR [--strict] [--key SELECTOR] [--zoom 4|8] [--pad PX]
   filmstrip --out FILE.png [--crop SELECTOR] [--frames N] [--fps N] [--diff]
   audit-gpu [--out DIR] [--jobs N]
   perf [--runs N] [--json FILE] [--budget-p99-ms MS] [--budget-cold-ms MS]
   bench [--scale 1.25|1.5] [--runs 3] [--budget 8.33] [--budget-cold-ms MS] [--json FILE] (release only)
-  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio|meridian|atelier|synth|ledger|loom] [--scene NAME] [--contact-sheet] [--min-delta-e 1.5]
+  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio|meridian|atelier|synth|ledger|loom|deck] [--scene NAME] [--contact-sheet] [--min-delta-e 1.5]
   fuzz [--seed N] [--steps N] [--trace Compose,Esc,Wait]
   shader-proof [--scale N]
 
@@ -60,6 +60,7 @@ const APPS: &[Registration] = &[
     register::<synth::Synth>(BraunFunctionalism, false),
     register::<ledger::Ledger>(BraunFunctionalism, false),
     register::<loom::Loom>(BraunFunctionalism, false),
+    register::<deck::Deck>(BraunFunctionalism, false),
 ];
 const VANGUARD: &[DirectionTheme] = DirectionTheme::VANGUARD;
 fn main() -> ExitCode {

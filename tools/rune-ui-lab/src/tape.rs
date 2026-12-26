@@ -577,6 +577,106 @@ impl Demo for atelier::Atelier {
         }
     }
 }
+impl Demo for deck::Deck {
+    const ID: &'static str = "deck";
+    const CASES: &'static [Case] = &[
+        Case {
+            name: "triage-move-undo",
+            roi: "RUN-418",
+            tape: &[
+                (6, Down("RUN-418")),
+                (14, Move("lane-2")),
+                (30, Up("lane-2")),
+                (72, Tap("undo")),
+                (110, Leave),
+            ],
+        },
+        Case {
+            name: "filter-priority-search",
+            roi: "triage-1",
+            tape: &[
+                (6, Tap("tag-perf")),
+                (32, Tap("clear")),
+                (60, Tap("triage-2")),
+                (82, Char("/")),
+                (96, Char("run-419")),
+                (126, Escape),
+                (150, Tap("clear")),
+                (178, Leave),
+            ],
+        },
+        Case {
+            name: "cycle-summary-sheet",
+            roi: "cycle-panel",
+            tape: &[
+                (40, Escape),
+                (92, Right),
+                (116, Char(" ")),
+                (166, Tap("cycle-close")),
+                (220, Leave),
+            ],
+        },
+        Case {
+            name: "archive-hold-guard",
+            roi: "confirm",
+            tape: &[
+                (42, Down("confirm")),
+                (62, Up("confirm")),
+                (100, Down("confirm")),
+                (172, DragBy(0., 0., true)),
+                (226, Tap("undo")),
+                (254, Leave),
+            ],
+        },
+    ];
+    fn spec() -> rune::AppSpec<Self> {
+        deck::spec()
+    }
+    fn state(&self) -> String {
+        format!(
+            "{:?} {:?} {:?}",
+            self.issues(),
+            self.selected(),
+            self.visible().map(|i| i.id).collect::<Vec<_>>()
+        )
+    }
+    fn verify(rt: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        let s = &rt.state;
+        let selected = s.selected().map(|i| (i.id, i.lane));
+        let focus = rt.presented_focus_key();
+        let ok = match (c.name, t) {
+            ("triage-move-undo", 24) => s.target() == Some(2) && selected == Some((418, 1)),
+            ("triage-move-undo", 58) => selected == Some((418, 2)) && s.target().is_none(),
+            ("triage-move-undo", 102) => selected == Some((418, 1)) && focus == Some("RUN-418"),
+            ("filter-priority-search", 22) => s.visible().map(|i| i.id).eq([418]),
+            ("filter-priority-search", 74) => {
+                s.visible().count() == 5 && s.visible().all(|i| i.priority == 1)
+            }
+            ("filter-priority-search", 114) => {
+                s.visible().map(|i| i.id).eq([419]) && focus == Some("search-input")
+            }
+            ("filter-priority-search", 174) => s.visible().count() == 15,
+            ("cycle-summary-sheet", 84) => focus == Some("RUN-418"),
+            ("cycle-summary-sheet", 152) => {
+                selected == Some((414, 2)) && rt.presented("total-rule").is_some()
+            }
+            ("cycle-summary-sheet", 218) => {
+                focus == Some("RUN-414") && rt.presented("cycle-panel").is_none()
+            }
+            ("archive-hold-guard", 90 | 164) => {
+                s.issues().len() == 15 && rt.presented("confirm").is_some()
+            }
+            ("archive-hold-guard", 220) => {
+                s.issues().len() == 11
+                    && s.issues().iter().all(|i| i.lane != 3)
+                    && rt.presented("confirm").is_none()
+            }
+            ("archive-hold-guard", 250) => s.issues() == Self::default().issues(),
+            _ => return None,
+        };
+        (!ok).then_some("Deck state or focus diverged")
+    }
+}
 impl Demo for loom::Loom {
     const ID: &'static str = "loom";
     const CASES: &'static [Case] = &[
@@ -994,6 +1094,10 @@ impl Case {
             return "graph";
         }
         match self.name {
+            "triage-move-undo" => "board",
+            "filter-priority-search" => "triage-filter",
+            "cycle-summary-sheet" => "cycle-sheet",
+            "archive-hold-guard" => "archive-guard",
             "formula-edit-recalc"
             | "range-selection-stats"
             | "sheet-switch-report"
@@ -1168,6 +1272,7 @@ mod tests {
     }
     #[test]
     fn tapes_reach_their_targets() {
+        exercise::<deck::Deck>();
         exercise::<loom::Loom>();
         exercise::<ledger::Ledger>();
         exercise::<synth::Synth>();

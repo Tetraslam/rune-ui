@@ -17,6 +17,7 @@ atelier = { path = "../../apps/atelier", package = "rune-ui-atelier" }
 synth = { path = "../../apps/synth", package = "rune-ui-synth" }
 ledger = { path = "../../apps/ledger", package = "rune-ui-ledger" }
 loom = { path = "../../apps/loom", package = "rune-ui-loom" }
+deck = { path = "../../apps/deck", package = "rune-ui-deck" }
 serde_json = "1"
 
 [lints]

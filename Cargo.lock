@@ -845,6 +845,7 @@ dependencies = [
  "rune",
  "rune-ui",
  "rune-ui-atelier",
+ "rune-ui-deck",
  "rune-ui-folio",
  "rune-ui-ledger",
  "rune-ui-loom",
