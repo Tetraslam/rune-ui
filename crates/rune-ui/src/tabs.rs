@@ -118,7 +118,7 @@ impl TabBar {
         for item in self.items {
             let width = width_of(&item);
             let on = item.id == self.active;
-            let quiet = (p.muted(), p.faint());
+            let quiet = (p.muted(), p.muted());
             let (fg, count_fg) = match (on, style) {
                 (false, _) => quiet,
                 (true, _) if p.theme == crate::DirectionTheme::EvangelionNerv && !p.dark() => (Color::WHITE, Color::WHITE),
