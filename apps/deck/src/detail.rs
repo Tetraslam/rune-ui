@@ -27,13 +27,12 @@ fn velocity(s: &Deck, p: Paint) -> El {
         legend = legend.child(
             row()
                 .key(format!("legend-{n}"))
-                .w(126.)
+                .w(124.)
                 .mr(if n % 2 == 1 { 22. } else { 0. })
                 .center_y()
-                .gap(4.)
+                .gap(6.)
                 .child(el().size(8., 8.).fill(c))
                 .child(meta(p, LANES[n]))
-                .child(space())
                 .child(
                     text(format!("{} pt", pts[n]))
                         .font(p.tabular(p.meta()))
@@ -219,7 +218,7 @@ pub fn panel(s: &Deck, p: Paint) -> El {
                     .on_pick(|s: &mut Deck, n, tx| s.move_to(n, tx))
                     .build(p),
             )
-            .child(caption(p, "Priority").key("priority-caption"))
+            .child(caption(p, "Priority").key("priority-caption").pt(5.))
             .child(
                 Segmented::new("priority", &PRIORITIES, Some(i.priority))
                     .label("Priority")
@@ -284,7 +283,27 @@ fn summary(s: &Deck, p: Paint) -> El {
             .child(if strong {
                 text(name).font(p.strong()).color(p.text())
             } else {
-                board::avatar(p, name)
+                let full_name = match name {
+                    "MK" => "Maya Kim",
+                    "TR" => "Tomás Rivera",
+                    "AS" => "Ananya Sen",
+                    "WL" => "Wen Li",
+                    _ => name,
+                };
+                row()
+                    .min_w(0.)
+                    .shrink()
+                    .center_y()
+                    .gap(8.)
+                    .child(board::avatar(p, name))
+                    .child(
+                        text(full_name)
+                            .font(p.row_title())
+                            .color(p.text())
+                            .min_w(0.)
+                            .shrink()
+                            .truncate(),
+                    )
             })
             .child(space());
         for (n, label) in LANES.into_iter().chain(["Total"]).enumerate() {
@@ -302,7 +321,7 @@ fn summary(s: &Deck, p: Paint) -> El {
             r = r.child(
                 row()
                     .key(format!("{name}-{n}"))
-                    .w(if n == 4 { 70. } else { 106. })
+                    .w(if n == 4 { 70. } else { 92. })
                     .center_y()
                     .gap(6.)
                     .children(
@@ -416,13 +435,21 @@ fn guard(s: &Deck, p: Paint) -> El {
             totals(s, None)[3]
         ))
         .body(
-            text(done.join(", "))
-                .font(p.mono())
-                .color(p.text())
+            row()
                 .w_full()
-                .wrap(),
+                .flex_wrap()
+                .gap(6.)
+                .children(done.into_iter().map(|key| {
+                    row()
+                        .px(7.)
+                        .py(3.)
+                        .radius(p.round(12.))
+                        .fill(color::mix_srgb(p.spec.bg_panel, p.text(), 0.05))
+                        .border(p.hair, p.spec.border_strong)
+                        .child(text(key).font(p.mono()).color(p.text()).nowrap())
+                })),
         )
-        .footer_lead(meta(p, "Hold 0.6s"))
+        .footer_lead(row().justify_end().child(meta(p, "Hold 0.6s")))
         .button(cancel(p))
         .button(hold)
         .build(p)
@@ -480,21 +507,42 @@ fn creator(s: &Deck, p: Paint) -> El {
 pub fn overlays(s: &Deck, p: Paint, layers: &mut Vec<El>) {
     match s.overlay {
         Overlay::Summary => {
-            let panel = ModalPanel::new("cycle-panel", "Cycle 14 · Vulkan 120Hz", ModalWidth::Wide)
-                .description(format!(
-                    "{} issues · Story points by owner and status",
-                    s.issues().len()
-                ))
-                .body(summary(s, p))
-                .button(
-                    Button::new("Close")
-                        .key("cycle-close")
-                        .shortcut_caps(&["Esc"])
-                        .on_press_tx(Deck::dismiss)
-                        .build(p)
-                        .border(1., p.spec.border_strong),
-                )
-                .build(p);
+            let mut panel =
+                ModalPanel::new("cycle-panel", "Cycle 14 · Vulkan 120Hz", ModalWidth::Wide)
+                    .description(format!(
+                        "{} issues · Story points by owner and status",
+                        s.issues().len()
+                    ))
+                    .body(summary(s, p))
+                    .button(
+                        Button::new("Close")
+                            .key("cycle-close")
+                            .shortcut_caps(&["Esc"])
+                            .on_press_tx(Deck::dismiss)
+                            .build(p)
+                            .border(1., p.spec.border_strong),
+                    )
+                    .build(p);
+            for part in &mut panel.children {
+                match part.key_ref() {
+                    Some("modal-content") => *part = std::mem::replace(part, el()).pb(6.),
+                    Some("footer") => {
+                        for item in &mut part.children {
+                            match item.key_ref() {
+                                Some("footer-rule") => {
+                                    *item =
+                                        std::mem::replace(item, el()).h(p.hair).fill(p.spec.border)
+                                }
+                                Some("footer-actions") => {
+                                    *item = std::mem::replace(item, el()).py(9.)
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             ModalSheet::new("cycle", panel)
                 .bounds(ScrimBounds::Window)
                 .focus_return(s.selected().map_or_else(|| "summary".into(), Issue::key))

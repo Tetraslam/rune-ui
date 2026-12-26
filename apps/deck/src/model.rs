@@ -22,7 +22,7 @@ impl Issue {
 pub(super) fn seed() -> Vec<Issue> {
     [
  (412,"Pool descriptor sets",0,1,5,"MK","vulkan","Reuse per-frame pools after the submission fence signals. Track peak descriptor count on Intel Xe."),
- (416,"Bound atlas growth",0,2,3,"AS","perf","Evict cold glyph pages before allocating another texture. Preserve pinned fallback glyphs."),
+ (416,"Bound atlas growth by evicting cold glyphs",0,2,3,"AS","perf","Evict cold glyph pages before allocating another texture. Preserve pinned fallback glyphs."),
  (423,"Announce focus changes",0,1,3,"WL","a11y","Send one focus event after layout resolves the active row. Check Orca output under rapid navigation."),
  (425,"Snap fractional insets",0,3,2,"TR","layout","Round shared edges once at 1.25× scale to avoid seams between split panes."),
  (418,"Fix present jitter",1,0,8,"TR","vulkan perf","Pace FIFO presents against the last vblank. Keep p99 frame time below 8.33 ms during resize on Intel Xe."),
@@ -31,7 +31,7 @@ pub(super) fn seed() -> Vec<Issue> {
  (427,"Trace missed frames",1,3,2,"WL","perf","Record the submit and present timestamps for frames over budget in the trace ring."),
  (414,"Fence image reuse",2,0,5,"MK","vulkan","Wait on the acquisition semaphore before reusing swapchain images after a resize."),
  (417,"Linearize mask edges",2,1,2,"AS","shader","Decode coverage before premultiplication. Compare grayscale ramps on both surface formats."),
- (424,"Restore grid focus",2,2,3,"WL","a11y","Return to the nearest visible cell when a filter removes the active row."),
+ (424,"Restore grid focus after filtering rows",2,2,3,"WL","a11y","Return to the nearest visible cell when a filter removes the active row."),
  (422,"Trim staging copies",3,1,5,"TR","perf","Upload dirty tiles only. Confirmed a 38% reduction in PCIe traffic on the gallery trace."),
  (411,"Validate SPIR-V",3,2,3,"MK","shader","Validate generated modules against Vulkan 1.3 in CI before packaging the pipeline cache."),
  (413,"Align text baselines",3,3,2,"AS","layout","Resolve the first baseline from ascent and leading before snapping the row to device pixels."),
