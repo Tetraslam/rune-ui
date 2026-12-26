@@ -1,6 +1,6 @@
 # 120 Hz frame timings
 
-All 18 app/scale pairs passed across 36,834 warm frames. Atelier at 1.5× came closest to the limit: 8.237 ms CPU p99, with 14 of 1,506 CPU frames over 1/120 s.
+20 / 20 app/scale pairs passed across 42,462 warm frames. Atelier at 1.5× came closest to the limit: 8.237 ms CPU p99, with 14 of 1,506 CPU frames over 1/120 s.
 
 Intel Core Ultra 9 285H, Intel(R) Graphics (ARL), Vulkan. Headless release build at 1280 × 800 logical points (1600 × 1000 and 1920 × 1200 pixels). One GPU worker, one cell at a time, with the adapter reserved for this suite.
 
@@ -28,10 +28,12 @@ The budget is **< 8.33 ms** for each warm p99 independently. This measures CPU w
 | ledger | braun-functionalism light | 1.5× | 2382 | 1.488 | 5.033 | 1.131 | 4.264 | 28.934 | 1.104 |
 | loom | braun-functionalism light | 1.25× | 2376 | 1.500 | 4.878 | 1.604 | 3.762 | 37.449 | 2.198 |
 | loom | braun-functionalism light | 1.5× | 2376 | 1.899 | 6.311 | 2.125 | 4.800 | 38.293 | 3.030 |
+| deck | braun-functionalism light | 1.25× | 2814 | 1.383 | 6.110 | 1.460 | 2.990 | 35.467 | 2.305 |
+| deck | braun-functionalism light | 1.5× | 2814 | 1.419 | 5.880 | 1.976 | 3.970 | 34.952 | 3.233 |
 
 ## What changed
 
-We reran both scales for Atelier and Synth after optimization. The other six apps retain their original measurements.
+We reran both scales for Atelier and Synth after optimization.
 
 - Atelier's initial CPU/GPU p99 was 8.424/8.488 ms at 1.25× and 8.569/8.700 ms at 1.5×. Blueprint Quick Look drew the assembly behind an opaque sheet and again in four projections. Skipping fully covered bodies and sizing ring meshes by projected radius cut peak instances from 11,475 to 7,526.
 - Synth's initial 1.5× CPU/GPU p99 was 9.082/8.444 ms. The scope now reuses its first period. Both plots retain full measurement samples but draw line segments within 0.1 pt of those samples. Peak instances fell from 9,007 to 6,002.
@@ -46,13 +48,13 @@ export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/intel_icd.json
 out=/tmp/opencode/w16b-bench
 mkdir -p "$out"
 cargo build --release -p rune-ui-lab
-for app in showcase kaleidoscope telemetry folio meridian atelier synth ledger loom; do
+for app in showcase kaleidoscope telemetry folio meridian atelier synth ledger loom deck; do
   case "$app" in
     showcase|kaleidoscope) theme=lens ;;
     telemetry) theme=evangelion-nerv ;;
     folio) theme=editorial-grandeur ;;
     meridian) theme=hardware-specimen ;;
-    atelier|synth|ledger|loom) theme=braun-functionalism ;;
+    atelier|synth|ledger|loom|deck) theme=braun-functionalism ;;
   esac
   for scale in 1.25 1.5; do
     case "$scale" in 1.25) dpi=125 ;; 1.5) dpi=150 ;; esac

@@ -36,6 +36,12 @@ fn main() {
 
 `lens!` creates a typed `Lens` into the host. The `Tickable` layer stack has its own deadlines, so `|` polls both clocks on every call. Use `fonts::FONTS` when switching directions, or `theme.fonts()` for a single direction. See [font licences](crates/rune-ui/assets/fonts/LICENSES.md).
 
+Two runnable starters include headless interaction tests. [starter_workspace.rs](crates/rune-ui/examples/starter_workspace.rs) filters recordings, previews notes and saves the theme. [starter_instrument.rs](crates/rune-ui/examples/starter_instrument.rs) plots a waveform and records one undo step per gain drag.
+
+```sh
+cargo test -p rune-ui --example starter_workspace --example starter_instrument
+```
+
 ## Four layers
 
 | Layer | Responsibility |
@@ -45,11 +51,11 @@ fn main() {
 | [Desktop](crates/rune-ui/src/workspace.rs) and [direct manipulation](crates/rune-ui/src/controls_extra.rs) | `WorkspaceState` owns the sidebar, commands, layers and toasts. `AppFrame` mounts the shell. Bind grids, scrubbers and editors to app state. |
 | [Vanguard design systems](docs/DIRECTIONS.md) | `Paint` resolves type, geometry, selection, materials and motion for the current direction and appearance. |
 
-The workspace switcher cycles `DirectionTheme::VANGUARD`: 24 flagship design systems, each with Light and Dark skins (48 total). `DirectionTheme::EXPERIMENTAL` adds `HandDrawnSketch`, `Neobrutalism` and `Pico8`, bringing the catalogue to **27 directions and 54 themes**. Use `theme.tier()` to separate them in a picker.
+The workspace switcher cycles `DirectionTheme::VANGUARD`: 24 flagship design systems, each with Light and Dark skins (48 total). `DirectionTheme::EXPERIMENTAL` adds 3 directions (`HandDrawnSketch`, `Neobrutalism` and `Pico8`), bringing the catalogue to **27 directions and 54 skins**. Use `theme.tier()` to separate them in a picker.
 
-The native Vulkan renderer uses [13 hardware-verified WGSL sources](crates/rune-ui/src/reactive_field). The `warp`, `ink` and `light` families share `stock` and include nine window materials: `grain_gradient`, `lens_atmosphere`, `watercolor_wash`, `aero_aurora`, `riso`, `cyanotype`, `vellum_gold`, `art_deco` and `dmg_lcd`. Each material has a CPU fallback and requests zero idle frames.
+The native Vulkan renderer uses [13 hardware-verified WGSL shaders](crates/rune-ui/src/reactive_field). The `warp`, `ink` and `light` families share `stock` and include nine window materials: `grain_gradient`, `lens_atmosphere`, `watercolor_wash`, `aero_aurora`, `riso`, `cyanotype`, `vellum_gold`, `art_deco` and `dmg_lcd`. Each material has a CPU fallback and requests zero idle frames.
 
-## Nine desktop reference apps
+## 10 reference desktop apps
 
 | App | Study it for |
 | --- | --- |
@@ -62,25 +68,26 @@ The native Vulkan renderer uses [13 hardware-verified WGSL sources](crates/rune-
 | [synth](apps/synth) | Painting sequencer steps, adjusting dials and tracking stereo peaks |
 | [ledger](apps/ledger) | Spreadsheet formulas, multi-sheet undo and period breakdowns |
 | [loom](apps/loom) | Dragging transformer graph nodes and inspecting memory estimates |
+| [deck](apps/deck) | Sprint triage, four-column Kanban board, cross-column drag and burn-down |
 
 ## Headless lab
 
-[rune-ui-lab](tools/rune-ui-lab) replays inputs against the reference apps. Run `--help` for the registered case names. `APP/CASE` isolates a failure; omit the case for a full run of the selected app.
+[rune-ui-lab](tools/rune-ui-lab) replays inputs across **10 apps × 54 skins**. Run `--help` for the registered case names. `APP/CASE` isolates a failure; omit the case for a full run of the selected app.
 
 ```sh
 cargo run --release -p rune-ui-lab -- --help
-cargo run --release -p rune-ui-lab -- gate --app all --theme vanguard --appearance both
+cargo run --release -p rune-ui-lab -- gate --app all --theme all --appearance both
 cargo run --release -p rune-ui-lab -- gallery --app showcase --out target/gallery --contact-sheet
 ```
 
-- `gate` checks layout, accessibility, motion and idle work across **432 cells** (9 apps × 24 Vanguard systems × 2 appearances). `fuzz` explores event sequences and replays failing traces.
+- `gate` checks layout, accessibility, motion and idle work across 540 cells per scale. Use `--theme vanguard` for the 480 flagship cells. `fuzz` explores event sequences and replays failing traces.
 - `audit-gpu` checks rendered pixels. `shader-proof` checks readiness, clipping and live changes across the 13 WGSL sources.
 - `loupe` enlarges a region. `filmstrip` records a sequence with timestamps. `gallery` makes a 6 × 4 Vanguard contact sheet per appearance. Inspect individual plates at native scale.
 - `bench` enforces warm release timing budgets. See the [headless workflow](docs/AGENT_GUIDE.md#headless-verification) for exact commands.
 
 ## Benchmarks
 
-The [eight-app benchmark](docs/BENCHMARKS.md) covers 32,082 warm frames on Intel(R) Graphics (ARL), Vulkan, in release mode. All 16 app/scale pairs met the **120 Hz budget of < 8.33 ms** for CPU and GPU p99 separately. Atelier at 1.5× came closest: 8.237 ms CPU p99, with 14 of 1,506 CPU frames over 1/120 s. Loom is outside this sample.
+The [10-app benchmark](docs/BENCHMARKS.md) covers 42,462 warm frames on Intel(R) Graphics (ARL), Vulkan, in release mode. All 20 app/scale pairs met the **120 Hz budget of < 8.33 ms** for CPU and GPU p99 separately. Atelier at 1.5× came closest: 8.237 ms CPU p99, with 14 of 1,506 CPU frames over 1/120 s.
 
 Showcase in Lens Light at 1280 × 800 logical points, three passes per scale:
 

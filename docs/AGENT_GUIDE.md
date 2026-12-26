@@ -4,6 +4,8 @@ Write the first acceptance test before drawing the window. For a Jellyfin client
 
 Start from [Kaleidoscope](../apps/kaleidoscope/src/lib.rs) for the library and transport. Keep authentication, streaming and server state in the host. Use the server's item ID for selection, history and element keys. An index belongs only to the current filtered projection.
 
+For a smaller starting point, use [starter_workspace.rs](../crates/rune-ui/examples/starter_workspace.rs) for a searchable table and Quick Look or [starter_instrument.rs](../crates/rune-ui/examples/starter_instrument.rs) for scrubbing and undo. Both include headless tests and use the crate-root re-exports (`rune_ui::*`).
+
 ## Wire the window
 
 Use the [README dependencies](../README.md#one-shot-desktop-app). This shell displays a queue and a favourites filter. Populate `films` from the host; the empty state is valid before the first sync. The command palette already includes appearance controls.
@@ -131,7 +133,7 @@ cargo run --release -p rune-ui-lab -- shader-proof --scale 1.5
 cargo run --release -p rune-ui-lab -- gallery --app kaleidoscope --out target/gallery --contact-sheet
 ```
 
-Omit the case to include every tape and the gate's scene checks. For shared changes, run `gate --app all --theme vanguard --appearance both` (9 apps × 24 systems × 2 appearances = 432 cells per scale). `gallery` makes a 6 × 4 Vanguard sheet for each appearance. Inspect individual plates at native scale. For failures, capture `loupe kaleidoscope/queue --out target/queue` or `filmstrip kaleidoscope/transport-scrub --out target/seek.png --diff` after the Cargo `--`.
+Omit the case to include every tape and the gate's scene checks. For shared changes, run `gate --app all --theme vanguard --appearance both` (10 apps × 24 systems × 2 appearances = 480 cells per scale). Use `--theme all` to include experimental skins (540 cells). `gallery` makes a 6 × 4 Vanguard sheet for each appearance. Inspect individual plates at native scale. For failures, capture `loupe kaleidoscope/queue --out target/queue` or `filmstrip kaleidoscope/transport-scrub --out target/seek.png --diff` after the Cargo `--`.
 
 Use `fuzz` to find unexpected input sequences. Run `shader-proof` for the 13 WGSL sources and `audit-gpu` for the composited scene. Compare release `bench` runs with the [measured app/scale pairs](BENCHMARKS.md).
 
