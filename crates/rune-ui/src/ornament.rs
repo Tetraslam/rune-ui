@@ -289,7 +289,7 @@ pub fn selected(row: El, p: Paint, radius: f32) -> El {
 /// `glide` id: when the selection moves, they fly from the old row to the new one instead of
 /// vanishing and reappearing. Directions that cut (and reduced motion) land at once.
 pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> El {
-    let row = if p.spec.idiom.selection == Selection::Brackets { row.pl(p.m.sidebar_px.max(13.)) } else { row };
+    let row = if p.spec.idiom.selection == Selection::Brackets { row.pl(p.m.sidebar_px.max(13.) + 3.) } else { row };
     let shapes = selection_shapes(p, radius, |key| el().key(key).absolute(0., 0.).w_full().h_full().inert().a11y_hidden());
     // A standalone row does not know its position in a virtual list. Keep
     // its flight in place and paint the destination *before* all its peers.

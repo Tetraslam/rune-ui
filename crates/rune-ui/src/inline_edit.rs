@@ -188,8 +188,7 @@ impl TagInput {
                     .child(text(format!("[{}", tag.to_uppercase())).font(p.tag()).color(p.text()).nowrap())
                     .child(row().key("remove").role("button").label(format!("Remove {tag}"))
                         .size(24., 24.).center().hover_fill(p.k.c.hover).on_press(remove)
-                        .child(text("×").font(p.row_title()).color(p.text()).a11y_hidden()))
-                    .child(text("]").font(p.tag()).color(p.text()).a11y_hidden()),
+                        .child(text("×]").font(p.tag()).color(p.text()).nowrap().a11y_hidden())),
                 style => {
                     let chip = Badge::new(tag).key(name).on_remove(remove).build(p);
                     if matches!(style, BadgeStyle::Dot | BadgeStyle::Plain) {
@@ -207,7 +206,7 @@ impl TagInput {
             .color(p.text())
             .single_line()
             .grow(1.)
-            .min_w(72.)
+            .min_w(if self.draft.text.is_empty() { 24. } else { 72. })
             .h(24.)
             .on_edit(move |s: &mut S| &mut access(s).draft)
             .on_input_change(move |s: &mut S, _| access(s).tokenize(false))
@@ -240,6 +239,25 @@ mod tests {
         }
     }
     type Model = (InlineEdit, usize, TagInput);
+    #[test]
+    fn empty_tag_draft_shares_the_chip_line() {
+        use crate::DirectionTheme::*;
+        for theme in [IlluminatedManuscript, Lens, RisographZine] {
+            for dark in [false, true] {
+                let p = Paint::themed(theme, dark, crate::Density::Standard, 1.25);
+                let mut rt = Runtime::new(
+                    (TagInput::new(["vulkan", "a11y", "perf"]), p),
+                    |s, _| rune::col().w(312.).child(s.0.build(s.1, "tags", "Labels", |s: &mut (TagInput, Paint)| &mut s.0)),
+                    (312., 120.), Env::new(dark, 1.25),
+                );
+                rt.frame(0.);
+                let [x, y, w, h] = rt.presented("tags").unwrap().0;
+                let [left, top, _, height] = rt.presented("tags-vulkan").unwrap().0;
+                assert!((y + h / 2. - top - height / 2.).abs() < 1., "{theme:?} {dark}");
+                assert!(x > left && w >= 23.);
+            }
+        }
+    }
     fn mount() -> Runtime<Model> {
         let mut rt = Runtime::new(
             (InlineEdit::new("Before"), 0, TagInput::default()),

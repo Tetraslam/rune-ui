@@ -271,7 +271,9 @@ pub(crate) fn sheet_print(p: Paint) -> Option<El> {
             let grid = Print::new(Texture::Grid, p.text(), 0.095);
             let mut sheet = material::printed(sheet.h_full(), grid, p.hair, 0.);
             for (x, y) in [(true, true), (false, true), (true, false), (false, false)] {
-                let ink = if x && y && !p.dark() { crate::color::srgb(0xc9382b) } else { p.text().alpha(0.48) };
+                let ink = if x && y {
+                    crate::color::srgb(if p.dark() { 0xff6b5a } else { 0xc9382b })
+                } else { p.text().alpha(0.48) };
                 sheet = sheet.child(el().size(10., 10.).pin(x.then_some(2.), y.then_some(2.), (!x).then_some(2.), (!y).then_some(2.))
                     .child(el().absolute(0., 5.).size(10., p.hair).fill(ink))
                     .child(el().absolute(5., 0.).size(p.hair, 10.).fill(ink)));
@@ -735,3 +737,15 @@ pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
 #[cfg(test)]
 #[path = "surface_tests.rs"]
 mod tests;
+
+#[test]
+fn blueprint_origin_is_a_redline_in_both_polarities() {
+    for (dark, red) in [(false, 0xc9382b), (true, 0xff6b5a)] {
+        let p = Paint::themed(crate::DirectionTheme::Blueprint, dark, crate::Density::Standard, 1.);
+        let sheet = sheet_print(p).unwrap();
+        let origin = &sheet.children[sheet.children.len() - 4];
+        for arm in &origin.children {
+            assert_eq!(arm.vis.fill, crate::color::srgb(red));
+        }
+    }
+}

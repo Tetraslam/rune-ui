@@ -149,7 +149,8 @@ impl ListSectionHeader {
 /// A row's `(outer margin, inner padding)`: rounded washes sit inset from the pane's edge;
 /// bars, rules and solid blocks run the full width.
 fn row_inset(p: Paint) -> (f32, f32) {
-    if p.spec.idiom.selection == Selection::Brackets { return (4., p.m.row_px - 4.); }
+    // Extend the corners 3pt toward the edge without moving the unread rail.
+    if p.spec.idiom.selection == Selection::Brackets { return (1., p.m.row_px - 1.); }
     let flush = p.m.radii.md == 0.0
         || matches!(p.spec.idiom.selection, Selection::Bar | Selection::Rules | Selection::Cursor);
     // Either way the row's content starts on the pane's text rail, under its title.
@@ -458,7 +459,14 @@ impl ListRow {
                 _ if self.selected => ink,
                 _ => faint,
             };
-            meta = meta.child(icon(&icons::PAPERCLIP, 13.0).key("row-file").color(clip).a11y_hidden());
+            let file = match p.theme {
+                crate::DirectionTheme::RawText => text("[+]").font(p.tag()).nowrap(),
+                // At 13pt the diagonal stroke is less than a pixel wide. Keep
+                // a full white core on navy without shifting the row on select.
+                crate::DirectionTheme::RetroWin95 => icon(&icons::PAPERCLIP, 18.),
+                _ => icon(&icons::PAPERCLIP, 13.),
+            };
+            meta = meta.child(file.key("row-file").color(clip).a11y_hidden());
         }
         r = r.child(meta);
         if let Some(trail) = self.trailing {
@@ -565,6 +573,31 @@ impl SelectionBar {
 mod tests {
     use super::*;
     use crate::theme::{Density, DirectionTheme, Paint};
+
+    #[test]
+    fn selected_file_marks_are_white_on_navy_and_black() {
+        for theme in [DirectionTheme::RetroWin95, DirectionTheme::RawText] {
+            let p = Paint::themed(theme, false, Density::Standard, 1.25);
+            let r = ListRow::new("thread", "Maya Okafor")
+                .attachment(true).selected(true).build_inner(p, true);
+            let file = r.children.iter().flat_map(|c| &c.children)
+                .find(|c| c.key_ref() == Some("row-file")).unwrap();
+            let ink = match theme {
+                DirectionTheme::RawText => file.text.as_ref().unwrap().color,
+                _ => file.vis.icon.as_ref().unwrap().1,
+            };
+            assert_eq!(ink, rune::Color::WHITE);
+            assert!(crate::color::wcag(ink, r.vis.fill) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn bracket_gutter_grows_without_shifting_the_unread_rail() {
+        let p = Paint::themed(DirectionTheme::EvangelionNerv, true, Density::Standard, 1.);
+        let (margin, pad) = row_inset(p);
+        assert_eq!(margin, 1.);
+        assert_eq!(margin + pad, p.m.row_px);
+    }
 
     #[test]
     fn list_state_navigates_and_multi_selects() {

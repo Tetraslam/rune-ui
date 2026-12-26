@@ -127,7 +127,7 @@ impl<S: 'static> SearchBar<S> {
                 p.m.radii.md,
                 self.state.edit.focused,
             )
-            .child(icon(&icons::SEARCH, 14.0).color(p.muted()).a11y_hidden())
+            .children(crate::input::leading_icon(p, &icons::SEARCH, p.muted()))
             .child(
                 crate::surface::caret(text_input(&self.state.edit, p.row_title()), p, p.row_title())
                     .key(input_key.clone())
@@ -205,7 +205,7 @@ impl<S: 'static> SearchBar<S> {
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 access_open(s).open_and_focus(&focus_key, tx);
             })
-            .child(icon(&icons::SEARCH, 14.0).color(p.faint()).a11y_hidden())
+            .children(crate::input::leading_icon(p, &icons::SEARCH, p.faint()))
             .child(text(self.placeholder).key("search-label").font(p.description()).color(p.muted()).grow(1.0).truncate())
             .child(surface::mini_caps(p, "search-hint", &[self.shortcut_hint], 18.0))
         }
@@ -217,6 +217,20 @@ mod tests {
     use super::*;
     use crate::theme::Density;
     use rune::{App, AppSpec, Cx, Env, col};
+
+    #[test]
+    fn raw_prompts_replace_leading_glyphs() {
+        for dark in [false, true] {
+            let p = Paint::themed(crate::DirectionTheme::RawText, dark, Density::Standard, 1.);
+            assert!(crate::input::leading_icon(p, &icons::REPLY, p.muted()).is_none());
+            for open in [true, false] {
+                let bar = SearchBar::new("search", &SearchBarState::new(), |s| s)
+                    .always_open(open).build(p);
+                assert!(bar.children.iter().any(|c| c.key_ref() == Some("prompt")));
+                assert!(bar.children.iter().all(|c| c.vis.icon.is_none()));
+            }
+        }
+    }
 
     #[test]
     fn persistent_hint_tracks_focus_and_text() {
