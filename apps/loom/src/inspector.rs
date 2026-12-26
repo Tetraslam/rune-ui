@@ -40,10 +40,10 @@ fn scaling(p: Paint, m: &Model, step: bool) -> El {
             (n, metric(&cfg.estimate()))
         })
         .collect();
-    let high = data
-        .iter()
-        .map(|v| v.1)
-        .fold(if step { 0. } else { cap }, f32::max);
+    let peak = data.iter().map(|v| v.1).fold(0., f32::max);
+    let interval = if peak >= 100. { 10. } else { 1. };
+    let ceiling = (peak * 1.12 / interval).ceil() * interval;
+    let high = if step { ceiling } else { ceiling.max(cap) };
     let x = |n: u64| LEFT + (RIGHT - LEFT) * (n as f32 / 512.).log2() / 6.;
     let y = |v: f32| BASE - (BASE - TOP) * v / high;
     let muted = ink::quiet(p, p.spec.bg_panel);
@@ -78,13 +78,13 @@ fn scaling(p: Paint, m: &Model, step: bool) -> El {
         }
         chart = chart.child(axis("axis-cap", format!("{cap:.0} GB"), y(cap)));
     }
-    if step || y(cap) - TOP > 15. {
+    if step || y(cap) - TOP > 20. {
         chart = chart.child(axis(
             "axis-high",
-            if high >= 10000. {
-                format!("{:.1}K", high / 1e3)
+            if high >= 1000. {
+                format!("{:.1}K {unit}", high / 1e3)
             } else {
-                format!("{high:.0}")
+                format!("{high:.0} {unit}")
             },
             TOP,
         ));
@@ -104,7 +104,7 @@ fn scaling(p: Paint, m: &Model, step: bool) -> El {
         );
     }
     let signal = ink::ramp(p)[0];
-    curve = curve.rect([x(seq) - 0.75, TOP, 1.5, BASE - TOP], p.text().alpha(0.7));
+    curve = curve.rect([x(seq) - 0.5, TOP, 1., BASE - TOP], p.text().alpha(0.38));
     for points in data.windows(2) {
         let (a, b) = (points[0], points[1]);
         let mut start = [x(a.0), y(a.1)];
@@ -266,7 +266,11 @@ pub fn rail(s: &Loom, p: Paint, m: &Model) -> El {
                     .color(p.text()),
                 ),
         )
-        .child(text(n.title).font(p.title()).color(p.text()))
+        .child(if p.theme == DirectionTheme::GameBoyDmg {
+            text(n.title).font(p.headline()).color(p.text()).h(30.)
+        } else {
+            text(n.title).font(p.title()).color(p.text())
+        })
         .child(pair(p, "Training FLOPs", flops(n.flops)))
         .child(if i == 8 {
             pair(p, "Parameters updated", params(m.updated_params()))
@@ -303,8 +307,12 @@ pub fn rail(s: &Loom, p: Paint, m: &Model) -> El {
                 })),
         )
         .child(space())
-        .child(p.divider().key("node-rule"))
-        .child(space())
+        .child(
+            el().key("node-rule")
+                .w_full()
+                .h(1.)
+                .fill(p.spec.border_strong),
+        )
         .child(
             row()
                 .w_full()
@@ -372,7 +380,7 @@ fn memory(m: &Model, p: Paint) -> El {
         let mut r = row().w_full().center_y().h(25.);
         for (i, t) in values.into_iter().enumerate() {
             let numeric = matches!(i, 1 | 2);
-            let cell = row().w([176., 105., 105., 202.][i]);
+            let cell = row().w([176., 105., 105., 190.][i]);
             let cell = if numeric { cell.justify_end() } else { cell };
             let c = if header || t == "—" || i == 3 {
                 muted
@@ -392,12 +400,12 @@ fn memory(m: &Model, p: Paint) -> El {
                 ),
             );
             if i == 2 {
-                r = r.child(el().w(20.));
+                r = r.child(el().w(32.));
             }
         }
         if header {
             r = r.child(text("Footprint").font(p.meta()).color(muted));
-        } else if amount > 0. {
+        } else {
             r = r.child(
                 el().size(76., 5.)
                     .fill(p.text().alpha(0.10))
@@ -407,9 +415,9 @@ fn memory(m: &Model, p: Paint) -> El {
         r
     };
     // QuickLook treats automatic height as full-window media. Account for
-    // operator rows, header, subtotal, state, both rules and the gaps.
+    // operator rows, header, three summary rows, both rules and the gaps.
     let mut table = col()
-        .size(684., (N + 3) as f32 * 25. + (N + 4) as f32 * 6. + 2.)
+        .size(684., (N + 4) as f32 * 25. + (N + 5) as f32 * 6. + 3.)
         .gap(6.)
         .child(line(
             ["Operator", "Weights", "Saved", "Fusion candidate"].map(String::from),
@@ -453,24 +461,53 @@ fn memory(m: &Model, p: Paint) -> El {
         .child(
             el().key("total-rule")
                 .w_full()
-                .h(1.)
+                .h(2.)
                 .fill(p.spec.border_strong),
         )
-        .child(line(
-            [
-                "Subtotal".into(),
-                value(m.memory[0]),
-                value(m.memory[3]),
-                String::new(),
-            ],
-            false,
-            0.,
-        ))
-        .child(pair(
-            p,
-            "Gradients + optimizer state",
-            bytes(m.memory[1] + m.memory[2]),
-        ))
+        .child(
+            row()
+                .w_full()
+                .h(25.)
+                .center_y()
+                .child(text("Subtotal").font(p.row_title()).color(p.text()))
+                .child(space())
+                .child(
+                    text(format!(
+                        "{} weights + {} saved activations",
+                        bytes(m.memory[0]),
+                        bytes(m.memory[3])
+                    ))
+                    .font(p.meta())
+                    .color(muted),
+                )
+                .child(space())
+                .child(
+                    text(bytes(m.memory[0] + m.memory[3]))
+                        .font(p.tabular(p.row_title()))
+                        .color(p.text()),
+                ),
+        )
+        .child(
+            pair(
+                p,
+                "Gradients + optimizer state",
+                bytes(m.memory[1] + m.memory[2]),
+            )
+            .h(25.),
+        )
+        .child(
+            row()
+                .w_full()
+                .h(25.)
+                .center_y()
+                .child(text("Total allocated").font(p.title()).color(p.text()))
+                .child(space())
+                .child(
+                    text(format!("{:.2} / {} GB", m.gb(), m.cfg.capacity()))
+                        .font(p.tabular(p.title()))
+                        .color(p.text()),
+                ),
+        )
 }
 pub fn overlays(s: &Loom, p: Paint, m: &Model, layers: &mut Vec<El>) {
     match s.sheet {

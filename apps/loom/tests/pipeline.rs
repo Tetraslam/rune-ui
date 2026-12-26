@@ -95,8 +95,8 @@ fn skins() {
 fn proofs() -> Result<(), String> {
     use DirectionTheme::*;
     use rune::{FramePixels, tooling::headless::HeadlessStepperConfig};
-    let path = "/tmp/opencode/w18a-loom";
-    std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    let path = std::env::var("LOOM_PROOF_DIR").unwrap_or_else(|_| "/tmp/opencode/loom".into());
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     for (theme, dark, name) in [
         (BraunFunctionalism, false, "braun-functionalism-light"),
         (HardwareSpecimen, true, "hardware-specimen-dark"),
@@ -390,8 +390,28 @@ fn fitted_overview_and_drag() {
     assert_eq!(r.state.pan, [0.; 2]);
 }
 #[test]
+fn memory_sheet_reconciles_with_capacity() {
+    let r = mount("memory-sheet");
+    let cells: Vec<_> = r.elements().into_iter().filter_map(|e| e.text).collect();
+    for expected in [
+        "Subtotal",
+        "5.68 GB",
+        "17.76 GB",
+        "Total allocated",
+        "23.44 / 141 GB",
+    ] {
+        assert!(cells.iter().any(|t| t == expected), "{expected}");
+    }
+}
+#[test]
 fn chart_units_follow_live_device() {
     let mut r = mount("bottleneck");
+    assert!(
+        r.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("210 GB"))
+    );
+    assert!(center(&r, "axis-cap").1 - center(&r, "axis-high").1 > 20.);
     let label = |r: &Desk| {
         r.elements()
             .into_iter()
