@@ -405,3 +405,45 @@ fn spot_inks_survive_contrast_calibration() {
         }
     }
 }
+
+#[test]
+fn experimental_copy_and_knockouts_hold_contrast() {
+    use DirectionTheme::*;
+    use crate::color::srgb;
+    for dark in [false, true] {
+        for &theme in DirectionTheme::EXPERIMENTAL {
+            let p = Paint::themed(theme, dark, Density::Standard, 2.);
+            let s = p.spec;
+            if s.idiom.badge == BadgeStyle::Solid {
+                for role in [s.status.success, s.status.warning, s.status.danger, s.status.info] {
+                    assert!(wcag(crate::ornament::ink_on(p, role.signal), role.signal) >= 4.5);
+                }
+            }
+            for bg in [s.bg_window, s.bg_panel, s.bg_sidebar, s.bg_card, s.bg_control] {
+                assert!(wcag(s.ink, bg) >= 7., "{theme:?} dark={dark}: body");
+                assert!(wcag(s.accent_ink, bg) >= 4.5, "{theme:?} dark={dark}: accent");
+            }
+            for (ink, bg) in [(s.header_ink, s.header_fill), (s.select_ink, s.select_fill), (s.primary_ink, s.primary_fill)] {
+                assert!(wcag(ink, bg) >= 4.5, "{theme:?} dark={dark}: knockout");
+            }
+        }
+        let console = Pico8.spec(dark);
+        assert_eq!(console.accent_ink, srgb(if dark { 0x29adff } else { 0x7e2553 }));
+        assert_eq!(console.bg_window, srgb(if dark { 0x1d2b53 } else { 0xfff1e8 }));
+        assert_eq!(console.header_ink, srgb(if dark { 0xfff1e8 } else { 0x000000 }));
+    }
+}
+
+#[test]
+fn paper_popovers_keep_hit_targets_full_size_and_print_buttons_keep_a_short_throw() {
+    use crate::motion::{Arrival, arrival};
+    use DirectionTheme::*;
+    for dark in [false, true] {
+        let sketch = Paint::themed(HandDrawnSketch, dark, Density::Standard, 2.);
+        // A nested 26 pt citation link must stay at least 24 pt tall throughout entry.
+        assert!(matches!(arrival(sketch), Arrival::Travel { scale: 1.0, .. }));
+        let print = Paint::themed(Neobrutalism, dark, Density::Standard, 2.);
+        assert_eq!(print.spec.border_width, 2.);
+        assert_eq!(crate::motion::hard_sink(print), 1.25);
+    }
+}

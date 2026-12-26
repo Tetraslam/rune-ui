@@ -3,11 +3,11 @@
 //! draw these instead of deciding for themselves, so a direction's [`Idiom`](crate::Idiom) reads
 //! the same in a list, a sidebar, a menu and a settings page.
 
-use rune::{Color, El, Shadow, canvas, col, el, row, text};
+use rune::{Color, El, canvas, col, el, row, text};
 
 use crate::color::mix_srgb;
 use crate::material::{self, Print, Texture};
-use crate::theme::{Divider, LabelStyle, Marker, Paint, Selection, SurfaceStyle};
+use crate::theme::{Divider, LabelStyle, Marker, Paint, Selection};
 
 /// The lean of a slab, in radians: one family of angles for every leaning thing.
 pub const LEAN: f32 = -1.2_f32.to_radians();
@@ -383,11 +383,6 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
         Selection::Outline => {
             let bw = s.border_width.max(1.0);
             let lined = p.corner(under("select-outline"), radius).fill(fill).border(bw, s.border_strong);
-            let lined = if s.surface_style == SurfaceStyle::HardOffset {
-                lined.box_shadow(Shadow { x: 2.0, y: 2.0, blur: 0.0, color: s.shadow_color, ..Shadow::default() })
-            } else {
-                lined
-            };
             vec![("select-outline", lined)]
         }
         Selection::Slab => vec![
@@ -406,6 +401,11 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
         Selection::Cursor => vec![(
             "select-cursor",
             under("select-cursor").w(10.).center().child(pointer(s.ink)),
+        )],
+        Selection::Marker if s.sketch => vec![(
+            "select-stroke",
+            under("select-stroke").py(4.).px(2.).child(el().w_full().h_full().fill(fill)
+                .children(crate::sketch::underline(p, "pencil", s.accent))),
         )],
         Selection::Marker if p.theme == crate::DirectionTheme::RisographZine => vec![("select-drums",
             under("select-drums").py(3.).px(2.).child(el().w_full().h_full().fill(fill)
@@ -531,12 +531,13 @@ pub struct TagSpec {
     pub trail: Option<El>,
 }
 
-/// Use paper or ink, falling back to pure black or white on mid-tone route colours.
+/// Use paper or ink, falling back to black or white on mid-tone signals.
 pub fn ink_on(p: Paint, fill: Color) -> Color {
+    use crate::DirectionTheme::{Neobrutalism, Pico8, TransitSignage};
     let (paper, ink) = (p.spec.bg_card, p.spec.ink);
     let (light, dark) = if p.dark() { (ink, paper) } else { (paper, ink) };
     let (a, b) = (crate::color::wcag(light, fill), crate::color::wcag(dark, fill));
-    if p.theme == crate::DirectionTheme::TransitSignage && a.max(b) < 4.5 {
+    if matches!(p.theme, TransitSignage | Neobrutalism | Pico8) && a.max(b) < 4.5 {
         return if crate::color::wcag(Color::WHITE, fill) >= 4.5 { Color::WHITE } else { Color::BLACK };
     }
     if a >= b { light } else { dark }

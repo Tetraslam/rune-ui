@@ -77,19 +77,23 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         )
         .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Standard),
 
-        // Flat colour, a two-point black line round everything you can press, a hard shadow
-        // that closes when you do. Pink for selection, yellow for the action.
+        // Yellow action stock, blue and coral spot inks. A short press throw keeps the face registered.
         DirectionTheme::Neobrutalism => (if dark {
-            d.surfaces(0x18181b, 0x1d1d21, 0x232327, 0x2d2d33, 0x38383f).inks(0xffffff, 0xff90e8)
+            d.surfaces(0x252532, 0x2c2c3a, 0x323241, 0x3c3c4d, 0x48485d)
+                .inks(0xfffdf4, 0xffb5a3)
+                .quiet_inks(0xe1deeb, 0xc8c5d4)
+                .select(0x3149aa)
         } else {
-            d.surfaces(0xf1ebdb, 0xf5f0e2, 0xfffdf5, 0xffffff, 0xffffff).inks(0x000000, 0x000000).primary(0xffd43b)
+            d.surfaces(0xf5edda, 0xfff1ce, 0xfffdf5, 0xffffff, 0xffffff)
+                .inks(0x000000, 0x163bdb)
+                .quiet_inks(0x424048, 0x5e5b63)
+                .select(0xff8268)
         })
-        .select(if dark { 0x8a3d78 } else { 0xffd43b })
-        // On charcoal a black frame and a black shadow are nothing at all: by night the frame
-        // is paper-white and the shadow is the pink.
-        .borders(if dark { 0xf4f4f5 } else { 0x000000 }, if dark { 0xf4f4f5 } else { 0x000000 })
-        .shadow(if dark { 0xff90e8 } else { 0x000000 })
-        .build_of(SurfaceStyle::HardOffset, 2.0, Radii { xs: 3.0, sm: 5.0, md: 5.0, lg: 6.0, xl: 8.0 }, false)
+        .primary(0xffda20)
+        .borders(0x000000, if dark { 0x888895 } else { 0x000000 })
+        .shadow(0x000000)
+        .build_of(SurfaceStyle::HardOffset, 2.0, RADII_SQUARE, false)
+        .lift(0.5)
         .voice(
             TypeVoice::new()
                 .display(Family::Sans, 850.0, -0.6)
@@ -416,25 +420,24 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .block_caret()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
-        // PICO-8: sixteen fixed colours and nothing mixed between them, a red caption bar, flat
-        // fills with no rims.
+        // Reserve red for the light caption and danger signals. Plum holds cream type at night.
         DirectionTheme::Pico8 => (if dark {
-            d.surfaces(0x1d2b53, 0x1d2b53, 0x000000, 0x1d2b53, 0x000000)
-                .inks(0xfff1e8, 0xff004d)
-                .quiet_inks(0xc2c3c7, 0x83769c)
+            d.surfaces(0x1d2b53, 0x000000, 0x1d2b53, 0x000000, 0x000000)
+                .inks(0xfff1e8, 0x29adff)
+                .quiet_inks(0xc2c3c7, 0xc2c3c7)
                 .select(0xffec27)
-                .borders(0x5f574f, 0x1d2b53)
+                .borders(0x83769c, 0x5f574f)
                 .primary(0xffec27)
                 .status(StatusPalette {
                     success: role(0x00e436, 0x00e436),
-                    warning: role(0xffec27, 0xffa300),
+                    warning: role(0xffec27, 0xffec27),
                     danger: role(0xff77a8, 0xff004d),
                     info: role(0x29adff, 0x29adff),
                 })
         } else {
-            d.surfaces(0xc2c3c7, 0xc2c3c7, 0xfff1e8, 0xfff1e8, 0xfff1e8)
-                .inks(0x1d2b53, 0xff004d)
-                .quiet_inks(0x5f574f, 0x83769c)
+            d.surfaces(0xfff1e8, 0xfff1e8, 0xfff1e8, 0xfff1e8, 0xfff1e8)
+                .inks(0x1d2b53, 0x7e2553)
+                .quiet_inks(0x5f574f, 0x5f574f)
                 .select(0x1d2b53)
                 .borders(0x1d2b53, 0xc2c3c7)
                 .primary(0x1d2b53)
@@ -445,7 +448,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                     info: role(0x1d2b53, 0x29adff),
                 })
         })
-        .header(0xff004d)
+        .header(if dark { 0x7e2553 } else { 0xff004d })
         .shadow(0x000000)
         .build_of(SurfaceStyle::PixelStep, 1.0, RADII_SQUARE, false)
         .lift(0.5)
@@ -476,7 +479,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // A little more light for small type above the lifted modal ground.
         spec.accent_ink = srgb(0xff513f);
     }
-    if theme == DirectionTheme::RetroWin95 && dark {
+    if matches!(theme, DirectionTheme::RetroWin95 | DirectionTheme::Pico8) && dark {
         spec.accent_ink = spec.accent;
     }
     if theme == DirectionTheme::FrutigerAero {
