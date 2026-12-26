@@ -546,6 +546,8 @@ impl Plates {
         };
         let invisible = match tab {
             Some(TabStyle::Underline) => !(b.saturating_sub(px(3.)).max(t)..b).any(rule),
+            // Braun's pill carries a bottom accent rather than the list's left bar.
+            Some(TabStyle::Pill) if (b.saturating_sub(px(3.)).max(t)..b).any(rule) => false,
             Some(TabStyle::Folder) => {
                 let side = |x| {
                     (t + dy..b - dy).filter(|&y| hit(x, y, &fill, 2.)).count() * 2 >= b - t - 2 * dy
@@ -1188,8 +1190,10 @@ mod tests {
         };
         paint(&mut p, [5, 44, 12, 45]);
         assert!(!test(&p, TabStyle::Underline).is_empty());
+        assert!(!test(&p, TabStyle::Pill).is_empty());
         paint(&mut p, [5, 43, 55, 45]);
         assert!(test(&p, TabStyle::Underline).is_empty());
+        assert!(test(&p, TabStyle::Pill).is_empty());
         assert!(!check(&p, Selection::Bar, false).is_empty());
         paint(&mut p, [5, 13, 55, 14]);
         assert!(!test(&p, TabStyle::Folder).is_empty());

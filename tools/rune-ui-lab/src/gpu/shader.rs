@@ -6,7 +6,7 @@ use rune::{
 use rune_ui::reactive_field as field;
 // reactive_field packs stock.wgsl and the following draw-wide branches
 // into three pipelines. Ready proves compilation; draw each branch too.
-const STOCKS: [(&str, usize, f32); 7] = [
+const STOCKS: [(&str, usize, f32); 8] = [
     ("grain_gradient", 0, 1.),
     ("cyanotype", 0, 2.),
     ("watercolor_wash", 1, 1.),
@@ -14,7 +14,16 @@ const STOCKS: [(&str, usize, f32); 7] = [
     ("vellum_gold", 1, 3.),
     ("lens_atmosphere", 2, 1.),
     ("aero_aurora", 2, 2.),
+    ("art_deco", 2, 3.),
 ];
+fn stock_origin(i: usize) -> (f32, f32) {
+    // Reserve the bottom-center slot for the scalar ink reference.
+    let slot = if i >= 7 { i + 1 } else { i };
+    (
+        16. + (slot % 3) as f32 * 160.,
+        144. + (slot / 3) as f32 * 128.,
+    )
+}
 struct Fields {
     phase: Live<f32>,
     point: Live<[f32; 2]>,
@@ -54,8 +63,9 @@ fn view(s: &Fields, cx: &mut Cx<Fields>) -> El {
         )
         .child(field::optical_surface(host(2.), renderer, &s.point, false));
     for (i, (_, family, mode)) in STOCKS.into_iter().enumerate() {
+        let (x, y) = stock_origin(i);
         root = root.child(
-            el().absolute(16. + (i % 3) as f32 * 160., 144. + (i / 3) as f32 * 128.)
+            el().absolute(x, y)
                 .size(128., 96.)
                 .fill(Color::BLACK)
                 .shader(
@@ -104,17 +114,8 @@ pub fn proof(scale: f32) -> Result {
     println!("stock Ready (shared WGSL)");
     let mut errors = vec![];
     for (i, (name, _, _)) in STOCKS.into_iter().enumerate() {
-        let [l, t, r, b] = super::pixels::crop(
-            [
-                20. + (i % 3) as f32 * 160.,
-                148. + (i / 3) as f32 * 128.,
-                120.,
-                88.,
-            ],
-            &before,
-            0.,
-            scale,
-        )?;
+        let (x, y) = stock_origin(i);
+        let [l, t, r, b] = super::pixels::crop([x + 4., y + 4., 120., 88.], &before, 0., scale)?;
         let first = before.pixel(l as u32, t as u32);
         let varied = (t..b).any(|y| (l..r).any(|x| before.pixel(x as u32, y as u32) != first));
         if !varied {

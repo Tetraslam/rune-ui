@@ -232,6 +232,157 @@ const ATELIER: &[Case] = &[
         tape: &[(6, Enter)],
     },
 ];
+impl Demo for ledger::Ledger {
+    const ID: &'static str = "ledger";
+    const CASES: &'static [Case] = &[
+        Case {
+            name: "formula-edit-recalc",
+            roi: "B12",
+            tape: &[
+                (6, Tap("B12")),
+                (12, Enter),
+                (20, Char("=B2+22")),
+                (36, Enter),
+                (56, Tap("undo")),
+                (76, Tap("redo")),
+                (88, Leave),
+            ],
+        },
+        Case {
+            name: "range-selection-stats",
+            roi: "B3",
+            tape: &[
+                (6, Down("B2")),
+                (16, Move("B3")),
+                (24, Up("B3")),
+                (40, Tap("currency")),
+                (64, Tap("undo")),
+                (78, Leave),
+            ],
+        },
+        Case {
+            name: "sheet-switch-report",
+            roi: "summary-panel",
+            tape: &[
+                (6, Tap("tab-training")),
+                (22, Tap("tab-econ")),
+                (36, Tap("D6")),
+                (44, Char(" ")),
+                (98, Escape),
+                (158, Tap("tab-fleet")),
+                (170, Leave),
+            ],
+        },
+        Case {
+            name: "reset-hold-guard",
+            roi: "confirm",
+            tape: &[
+                (6, Tap("B12")),
+                (12, Enter),
+                (18, Char("36")),
+                (24, Enter),
+                (32, Tap("reset")),
+                (80, Down("confirm")),
+                (116, Up("confirm")),
+                (144, Down("confirm")),
+                (226, DragBy(0., 0., true)),
+                (270, Tap("undo")),
+                (282, Leave),
+            ],
+        },
+    ];
+    fn spec() -> rune::AppSpec<Self> {
+        ledger::spec()
+    }
+    fn app(spec: rune::AppSpec<Self>) -> rune::App<Self> {
+        rune::App::new(spec).prewarm_shaders(rune_ui::reactive_field::shaders())
+    }
+    fn state(&self) -> String {
+        let sheet = self.sheet();
+        format!(
+            "{} {} {:?} {:?} {:?}",
+            self.tab, self.active, sheet.raw, sheet.formats, sheet.values
+        )
+    }
+    fn verify(r: &Runtime<Self>, c: Case, t: usize) -> Option<&'static str> {
+        let s = &r.state;
+        let sheet = s.sheet();
+        match (c.name, t) {
+            ("formula-edit-recalc", 28) if r.presented_focus_key() != Some("editor") => {
+                Some("editor not focused")
+            }
+            ("formula-edit-recalc", 48 | 84) => {
+                let total = (0..8)
+                    .map(|i| sheet.values[11 + i * 6].number())
+                    .sum::<Option<f64>>();
+                (sheet.raw[67] != "=B2+22"
+                    || sheet.values[9].number() != Some(378432.)
+                    || total.is_none()
+                    || sheet.values[59].number() != total)
+                    .then_some("B12 did not recalculate compute and period spend")
+            }
+            ("formula-edit-recalc", 68) | ("reset-hold-guard", 260) => {
+                (sheet != &ledger::model::Sheet::new(0)).then_some("original workbook not restored")
+            }
+            ("range-selection-stats", 32 | 52) => {
+                let labels: Vec<_> = r
+                    .elements()
+                    .into_iter()
+                    .filter(|e| !e.exiting)
+                    .filter_map(|e| e.text)
+                    .collect();
+                let (sum, avg) = if t == 32 {
+                    ("40", "20")
+                } else {
+                    ("$40", "$20")
+                };
+                (s.active != 13
+                    || !labels.iter().any(|v| v == "B2:B3")
+                    || !labels.ends_with(
+                        &[
+                            "Sum",
+                            sum,
+                            "Avg",
+                            avg,
+                            "Min",
+                            &sheet.display(7),
+                            "Max",
+                            &sheet.display(13),
+                            "Count",
+                            "2",
+                        ]
+                        .map(String::from),
+                    ))
+                .then_some("range or aggregate status mismatch")
+            }
+            ("range-selection-stats", 74) if sheet != &ledger::model::Sheet::new(0) => {
+                Some("undo did not restore range formats")
+            }
+            ("sheet-switch-report", 16) if s.tab != 1 => Some("training tab not selected"),
+            ("sheet-switch-report", 86) if s.tab != 2 || r.presented("report-plot").is_none() => {
+                Some("unit economics report missing")
+            }
+            ("sheet-switch-report", 154)
+                if r.presented_focus_key() != Some("D6")
+                    || r.presented("summary-panel").is_some() =>
+            {
+                Some("report did not restore cell focus")
+            }
+            ("sheet-switch-report", 168) if s.tab != 0 => Some("fleet tab not restored"),
+            ("reset-hold-guard", 136 | 204)
+                if sheet.raw[67] != "36" || r.presented("confirm").is_none() =>
+            {
+                Some("premature reset")
+            }
+            ("reset-hold-guard", 278)
+                if sheet.raw[67] != "36" || r.presented("confirm").is_some() =>
+            {
+                Some("reset undo failed")
+            }
+            _ => None,
+        }
+    }
+}
 impl Demo for synth::Synth {
     const ID: &'static str = "synth";
     const CASES: &'static [Case] = &[
@@ -751,6 +902,10 @@ const DESK: &[Case] = &[
 impl Case {
     pub fn scene(self) -> &'static str {
         match self.name {
+            "formula-edit-recalc"
+            | "range-selection-stats"
+            | "sheet-switch-report"
+            | "reset-hold-guard" => "sheet",
             "knob-sweep-detent" | "step-matrix-paint" => "studio",
             "patch-sheet-quicklook" => "patch-sheet",
             "panic-hold-guard" => "panic-guard",
@@ -921,6 +1076,7 @@ mod tests {
     }
     #[test]
     fn tapes_reach_their_targets() {
+        exercise::<ledger::Ledger>();
         exercise::<synth::Synth>();
         exercise::<atelier::Atelier>();
         exercise::<meridian::Meridian>();

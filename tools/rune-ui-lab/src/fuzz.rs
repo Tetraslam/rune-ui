@@ -345,6 +345,18 @@ fn audit<S: 'static>(rt: &mut Runtime<S>, wait: bool) -> Vec<(&'static str, Stri
 // accidentally turn an early release into a completed hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Input {
+    Fleet,
+    Training,
+    Econ,
+    Assumption,
+    EditCell,
+    Formula,
+    Cycle,
+    SaveCell,
+    Range,
+    Currency,
+    Report,
+    Reset,
     Pad,
     Accent,
     Paint,
@@ -418,7 +430,49 @@ impl Walk {
     fn episode(&mut self, id: &str, c: Case) -> Vec<Step> {
         use Input::*;
         let mut steps = Vec::new();
-        if id == "synth" {
+        if id == "ledger" {
+            let mut tab = 0;
+            let mut on_assumption = false;
+            for _ in 0..6 {
+                // Choose a complete transaction so the next gesture starts on the grid.
+                match self.draw(5) {
+                    0 => {
+                        on_assumption = false;
+                        tab = (tab + 1 + self.draw(2)) % 3;
+                        steps.push(Step([Fleet, Training, Econ][tab], 12 + self.draw(20)));
+                    }
+                    1 => {
+                        on_assumption = false;
+                        steps.push(Step(Range, 4 + self.draw(12)));
+                        steps.push(Step(Currency, 8 + self.draw(20)));
+                    }
+                    2 => {
+                        steps.push(Step(Report, 18 + self.draw(32)));
+                        steps.push(Step(Escape, 50 + self.draw(20)));
+                    }
+                    3 => {
+                        steps.push(Step(Reset, 40 + self.draw(20)));
+                        if self.draw(2) == 0 {
+                            steps.push(Step(EarlyRelease, 22 + self.draw(12)));
+                        }
+                        steps.push(Step(Escape, 50 + self.draw(20)));
+                    }
+                    _ => {
+                        // A second quick tap is a double-click, which already starts editing.
+                        if !on_assumption {
+                            steps.push(Step(Assumption, 4 + self.draw(16)));
+                            on_assumption = true;
+                        }
+                        steps.push(Step(EditCell, 2 + self.draw(10)));
+                        steps.push(Step(self.pick(&[Formula, Cycle]), 1 + self.draw(12)));
+                        steps.push(Step(
+                            self.pick(&[SaveCell, SaveCell, Escape]),
+                            8 + self.draw(16),
+                        ));
+                    }
+                }
+            }
+        } else if id == "synth" {
             // Complete every gesture and stop the transport before the idle probe.
             for _ in 0..4 {
                 let event = self.pick(&[
@@ -515,6 +569,20 @@ fn send<S: Demo>(rt: &mut Runtime<S>, c: Case, input: Input) -> Result {
     use Action::{Char, Tap};
     use Input::*;
     let action = match input {
+        Fleet => Tap("tab-fleet"),
+        Training => Tap("tab-training"),
+        Econ => Tap("tab-econ"),
+        Assumption => Tap("B12"),
+        EditCell | SaveCell => Action::Enter,
+        Formula => Char("=B2+22"),
+        Cycle => Char("=B12"),
+        Range => {
+            dispatch(rt, Action::Down("B2"))?;
+            Action::Up("B3")
+        }
+        Currency => Tap("currency"),
+        Report => Tap("report"),
+        Reset => Tap("reset"),
         Pad => Tap("seq-1"),
         Accent => {
             rt.key(KeyEvent {
@@ -711,12 +779,83 @@ impl Studio {
         }
     }
 }
+struct Workbook {
+    sheets: [ledger::model::Sheet; 3],
+    tab: usize,
+    active: usize,
+    draft: Option<String>,
+    overlay: Option<&'static str>,
+}
+impl Workbook {
+    fn new() -> Self {
+        Self {
+            sheets: std::array::from_fn(ledger::model::Sheet::new),
+            tab: 0,
+            active: 23,
+            draft: None,
+            overlay: None,
+        }
+    }
+    fn advance(&mut self, input: Input) {
+        use Input::*;
+        match input {
+            Fleet | Training | Econ => {
+                self.tab = match input {
+                    Fleet => 0,
+                    Training => 1,
+                    _ => 2,
+                };
+                self.active = 23;
+            }
+            Assumption => self.active = 67,
+            EditCell => self.draft = Some(self.sheets[self.tab].raw[self.active].clone()),
+            Formula => self.draft = Some("=B2+22".into()),
+            Cycle => self.draft = Some("=B12".into()),
+            SaveCell => {
+                if let Some(raw) = self.draft.take() {
+                    let sheet = &mut self.sheets[self.tab];
+                    sheet.raw[self.active] = raw;
+                    sheet.refresh();
+                }
+            }
+            Range => self.active = 13,
+            Currency => {
+                for i in [7, 13] {
+                    self.sheets[self.tab].formats[i] = ledger::formula::Format::Currency;
+                }
+            }
+            Report => self.overlay = Some("summary-panel"),
+            Reset => self.overlay = Some("confirm"),
+            Escape => {
+                self.overlay = None;
+                self.draft = None;
+            }
+            _ => {}
+        }
+    }
+    fn matches<S: Demo>(&self, rt: &Runtime<S>, live: impl Fn(&str) -> bool) -> bool {
+        let Some(s) = (&rt.state as &dyn std::any::Any).downcast_ref::<ledger::Ledger>() else {
+            return false;
+        };
+        s.tab == self.tab
+            && s.active == self.active
+            && s.sheet() == &self.sheets[self.tab]
+            && live("editor") == self.draft.is_some()
+            && (self.draft.is_none() || rt.presented_focus_key() == Some("editor"))
+            && ["summary-panel", "confirm"]
+                .into_iter()
+                .all(|k| live(k) == (self.overlay == Some(k)))
+    }
+}
+
 fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
     use Input::*;
     let mut faults = Vec::new();
     let mut rt = a.mount::<S>(c, false);
     rt.frame(0.);
     let mut interrupted = false;
+    let mut workbook =
+        (S::ID == "ledger" && !steps.iter().any(|s| matches!(s.0, Tape(_)))).then(Workbook::new);
     let mut studio = (!steps.iter().any(|s| matches!(s.0, Tape(_))))
         .then(|| Studio::read(&rt.state))
         .flatten();
@@ -775,6 +914,17 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
                 .iter()
                 .any(|e| !e.exiting && e.key.as_deref() == Some(k))
         };
+        if let Some(model) = &mut workbook {
+            model.advance(input);
+            if !model.matches(&rt, live) {
+                faults.push(Fault {
+                    index,
+                    rule: "ledger transition",
+                    detail: format!("{input:?}: sheet, selection, editor or overlay diverged"),
+                });
+                break;
+            }
+        }
         let ok = match input {
             Patch => live("routing-panel"),
             Guard => live("confirm"),
@@ -838,6 +988,18 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
 fn parse(c: Case, raw: &str) -> Result<Vec<Step>> {
     use Input::*;
     const NAMES: &[Input] = &[
+        Fleet,
+        Training,
+        Econ,
+        Assumption,
+        EditCell,
+        Formula,
+        Cycle,
+        SaveCell,
+        Range,
+        Currency,
+        Report,
+        Reset,
         Pad,
         Accent,
         Paint,
@@ -923,7 +1085,8 @@ pub fn check<S: Demo>(o: &crate::Options, cases: &[Case]) -> Result {
     let mut count = 0;
     let mut total = 0;
     while count < o.steps {
-        let domain = matches!(S::ID, "meridian" | "atelier" | "synth") && o.name.is_none();
+        let domain =
+            matches!(S::ID, "meridian" | "atelier" | "synth" | "ledger") && o.name.is_none();
         let c = if domain {
             cases[0]
         } else {
@@ -1007,6 +1170,15 @@ mod tests {
                 panic!("{raw} @{} {} {}", f.index, f.rule, f.detail);
             }
         }
+        exercise::<ledger::Ledger>(
+            "Assumption@8,EditCell@4,Cycle@6,SaveCell@8,Training@16,Range@6,Currency@12,Fleet@16,Report@48,Escape@60,Wait@240",
+        );
+        exercise::<ledger::Ledger>(
+            "Assumption@8,EditCell@4,Formula@6,Escape@8,Reset@48,EarlyRelease@30,Escape@60,Wait@240",
+        );
+        exercise::<ledger::Ledger>(
+            "Assumption@6,EditCell@4,Formula@5,SaveCell@8,EditCell@3,Cycle@7,Escape@5,Wait@240",
+        );
         exercise::<synth::Synth>("Pad@6,Accent@8,Paint@4,Play@24,BankB@22,Pause@4,Wait@240");
         exercise::<synth::Synth>(
             "Sweep@8,Cancel@4,Patch@36,Escape@36,Guard@24,EarlyRelease@24,Escape@36,Wait@240",
