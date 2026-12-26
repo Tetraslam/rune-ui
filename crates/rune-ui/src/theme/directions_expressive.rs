@@ -334,13 +334,15 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .build_of(SurfaceStyle::BevelClassic, 0.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
-                .display(WIN95, 400.0, 0.0)
+                // Keep the dialog face on controls. Its stepped outlines and narrow
+                // spaces don't scale cleanly to headlines, prose or tiny captions.
+                .display(Family::Sans, 600.0, 0.0)
                 .display_scale(0.86)
                 .body(WIN95, 400.0, 400.0)
                 .body_tracking(0.0)
                 .label(WIN95, 400.0, 0.0)
-                .meta(WIN95)
-                .reading(WIN95, 13.0, 19.0)
+                .meta(Family::Sans)
+                .reading(Family::Sans, 13.0, 19.0)
                 .scale(0.96),
         )
         .idiom(
@@ -483,6 +485,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         spec.accent_ink = spec.accent;
     }
     if theme == DirectionTheme::FrutigerAero {
+        if !dark {
+            spec.status.success.ink = srgb(0x0e4d30);
+        }
         spec.bg_panel = spec.bg_panel.alpha(if dark { 0.82 } else { 0.88 });
         spec.bg_sidebar = spec.bg_sidebar.alpha(if dark { 0.76 } else { 0.72 });
     }
