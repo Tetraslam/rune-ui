@@ -35,7 +35,11 @@ pub fn ramp(p: Paint) -> [Color; 4] {
             p.accent(),
             p.spec.status.warning.signal,
             p.text(),
-            p.spec.status.success.signal,
+            if p.dark() && p.theme == DirectionTheme::HardwareSpecimen {
+                srgb(0x32c7ff)
+            } else {
+                p.spec.status.success.signal
+            },
         ]
     };
     let levels = if p.dark() {

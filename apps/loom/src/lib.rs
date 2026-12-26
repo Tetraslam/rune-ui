@@ -424,7 +424,14 @@ fn view(s: &Loom, cx: &mut Cx<Loom>) -> El {
     params = params
         .child(space())
         .child(precision(p, m.cfg.dtype))
-        .child(el().size(1., 22.).fill(p.spec.border_strong))
+        .child(
+            el().size(1., 22.)
+                .fill(if p.theme == DirectionTheme::BraunFunctionalism {
+                    color::mix_srgb(p.spec.border_strong, p.text(), 0.3)
+                } else {
+                    p.spec.border_strong
+                }),
+        )
         .child(
             toggle(p, "flash", "FlashAttn", s.cfg.flash)
                 .build(p)
@@ -442,7 +449,7 @@ fn view(s: &Loom, cx: &mut Cx<Loom>) -> El {
                 .size(ButtonSize::Small)
                 .build(p)
                 .disabled(true)
-                .layer_opacity(0.68)
+                .layer_opacity(0.46)
         } else {
             action(id, label).disabled(!enabled).build(p)
         }

@@ -550,6 +550,11 @@ pub fn draw(s: &Loom, p: Paint, m: &Model, [w, h]: Pt) -> El {
         32. - (min[1] + max[1]) * k / 2.,
     ];
     let mini = |[x, y]: Pt| [offset[0] + x * k, offset[1] + y * k];
+    let selected_ink = if m.severe(s.selected) {
+        p.danger()
+    } else {
+        accent
+    };
     let mut trace = Shape::with_capacity(90);
     for (i, j) in EDGES {
         let (a, b, v) = route(&s.pos, i, j);
@@ -562,7 +567,7 @@ pub fn draw(s: &Loom, p: Paint, m: &Model, [w, h]: Pt) -> El {
                 1.,
                 LineCap::Round,
                 if [i, j].contains(&s.selected) {
-                    accent
+                    selected_ink
                 } else {
                     p.text().alpha(0.55)
                 },
@@ -609,7 +614,9 @@ pub fn draw(s: &Loom, p: Paint, m: &Model, [w, h]: Pt) -> El {
         map = map.child(
             el().absolute(x, y)
                 .size(W * k, H * k)
-                .fill(if s.selected == i {
+                .fill(if m.severe(i) {
+                    p.danger()
+                } else if s.selected == i {
                     accent
                 } else {
                     mix_srgb(p.spec.bg_panel, p.text(), 0.48)
