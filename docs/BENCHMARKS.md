@@ -28,8 +28,8 @@ The budget is **< 8.33 ms** for each warm p99 independently. This measures CPU w
 | ledger | braun-functionalism light | 1.5× | 2382 | 1.488 | 5.033 | 1.131 | 4.264 | 28.934 | 1.104 |
 | loom | braun-functionalism light | 1.25× | 2376 | 1.500 | 4.878 | 1.604 | 3.762 | 37.449 | 2.198 |
 | loom | braun-functionalism light | 1.5× | 2376 | 1.899 | 6.311 | 2.125 | 4.800 | 38.293 | 3.030 |
-| deck | braun-functionalism light | 1.25× | 2814 | 1.383 | 6.110 | 1.460 | 2.990 | 35.467 | 2.305 |
-| deck | braun-functionalism light | 1.5× | 2814 | 1.419 | 5.880 | 1.976 | 3.970 | 34.952 | 3.233 |
+| deck | braun-functionalism light | 1.25× | 2814 | 1.550 | 6.288 | 1.518 | 3.130 | 34.581 | 2.282 |
+| deck | braun-functionalism light | 1.5× | 2814 | 1.541 | 6.036 | 1.989 | 4.101 | 37.105 | 3.291 |
 
 ## What changed
 
