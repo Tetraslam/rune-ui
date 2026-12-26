@@ -8,8 +8,7 @@ use std::sync::LazyLock;
 mod drop_zone;
 pub use drop_zone::{DropMotion, ReactiveDropZone};
 
-// Three pipelines, one per material family. The first uniform selects a
-// draw-wide branch, so the three interactive fields warm every stock too.
+// Keep the interactive family indices stable for field diagnostics.
 macro_rules! family {
     ($name:ident, $($source:literal),+) => {
         static $name: LazyLock<ShaderSpec> = LazyLock::new(|| {
@@ -19,14 +18,27 @@ macro_rules! family {
 }
 family!(WARP, "warp", "grain_gradient", "cyanotype");
 family!(INK, "ink", "watercolor_wash", "riso", "vellum_gold");
-family!(LIGHT, "light", "lens_atmosphere", "aero_aurora");
+// The light entry point owns the interactive branch. Add the stock dispatch
+// at assembly time so prewarming the field also compiles the cornice.
+static LIGHT: LazyLock<ShaderSpec> = LazyLock::new(|| {
+    let entry = include_str!("reactive_field/light.wgsl").replacen(
+        '{', "{\n    if (rune_param(0u) == 3.0) { return art_deco(input); }", 1,
+    );
+    ShaderSpec::new([
+        include_str!("reactive_field/stock.wgsl"),
+        include_str!("reactive_field/lens_atmosphere.wgsl"),
+        include_str!("reactive_field/aero_aurora.wgsl"),
+        include_str!("reactive_field/art_deco.wgsl"),
+        &entry,
+    ].join("\n"))
+});
 
 pub fn shaders() -> [ShaderSpec; 3] {
     [WARP.clone(), INK.clone(), LIGHT.clone()]
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Stock { Grain, Blueprint, Wash, Riso, Gold, Lens, Aurora }
+pub(crate) enum Stock { Grain, Blueprint, Wash, Riso, Gold, Lens, Aurora, Cornice }
 
 impl Stock {
     pub(crate) fn shader(self, dark: bool) -> ElementShader {
@@ -38,6 +50,7 @@ impl Stock {
             Self::Gold => (&INK, 3.),
             Self::Lens => (&LIGHT, 1.),
             Self::Aurora => (&LIGHT, 2.),
+            Self::Cornice => (&LIGHT, 3.),
         };
         ElementShader::new(&**family).uniform_f32(mode).uniform_f32(f32::from(dark))
     }

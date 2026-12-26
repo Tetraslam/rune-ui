@@ -28,6 +28,10 @@ pub fn layer_for(p: Paint, renderer: RendererKind) -> Option<El> {
     };
     let art = match p.spec.atmosphere {
         Atmosphere::None => return None,
+        Atmosphere::Cornice => plane()
+            .fill(p.spec.bg_window)
+            .children(renderer.is_cpu().then(|| cornice(p)))
+            .shader(Stock::Cornice.shader(p.dark())),
         Atmosphere::Wash => wash(p).shader(Stock::Wash.shader(p.dark())),
         Atmosphere::GrainField => plane()
             .gradient(p.spec.accent.alpha(0.13), p.spec.bg_window.alpha(0.))
@@ -74,6 +78,44 @@ pub fn layer_for(p: Paint, renderer: RendererKind) -> Option<El> {
         }
     };
     Some(art.key("atmosphere").inert().a11y_hidden())
+}
+
+// Cache just the corner masks at 2x. A stretched window bitmap would turn
+// the fans into ellipses and soften the double rules on long windows.
+fn cornice(p: Paint) -> El {
+    thread_local! {
+        static FANS: [Pixels; 4] = std::array::from_fn(|corner| {
+            let mut rgba = vec![255; 320 * 320 * 4];
+            let smooth = |v: f32| {
+                let t = v.clamp(0., 1.);
+                t * t * (3. - 2. * t)
+            };
+            for y in 0..320 {
+                for x in 0..320 {
+                    let u = (x as f32 + 0.5) / 2.;
+                    let v = (y as f32 + 0.5) / 2.;
+                    let r = u.hypot(v);
+                    let edge = u.min(v);
+                    let step = edge.max((u.max(v) - 12.).min(edge + 6.));
+                    let d = (step - 9.).abs().min((step - 12.).abs());
+                    let glint = smooth((0.85 - d) / 0.7) * (0.24 + 0.14 * (0.08 * r).cos());
+                    let fan = 0.5 + 0.5 * (32. * v.atan2(u)).cos();
+                    let rays = smooth((r - 12.) / 16.) * (0.035 * fan + 0.065 * fan.powi(12));
+                    let col = if corner & 1 == 0 { x } else { 319 - x };
+                    let row = if corner & 2 == 0 { y } else { 319 - y };
+                    rgba[(row * 320 + col) * 4 + 3] = (255. * smooth((160. - r) / 136.) * (rays + glint)) as u8;
+                }
+            }
+            Pixels::from_rgba(320, 320, rgba)
+        });
+    }
+    plane().children((0..4).map(|i| {
+        let (l, t) = (i & 1 == 0, i & 2 == 0);
+        el().pin(l.then_some(0.), t.then_some(0.), (!l).then_some(0.), (!t).then_some(0.))
+            .size(160., 160.)
+            .pixels_fit(&FANS.with(|fans| fans[i].clone()), rune::SurfaceFit::Fill)
+            .pixels_tint(p.spec.border_strong)
+    }))
 }
 
 pub(crate) fn gold(p: Paint, initial: bool, point: &Live<[f32; 2]>) -> El {
@@ -181,7 +223,7 @@ mod tests {
                 drawn += usize::from(layer(p).is_some());
             }
         }
-        assert_eq!(drawn, 16);
+        assert_eq!(drawn, 18);
     }
 
     #[test]
@@ -252,6 +294,7 @@ mod tests {
             (IlluminatedManuscript, 1),
             (Lens, 2),
             (FrutigerAero, 2),
+            (ArtDeco, 2),
         ] {
             for dark in [false, true] {
                 gpu.runtime_mut().update(move |state, _| *state = (theme, dark));

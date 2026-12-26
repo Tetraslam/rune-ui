@@ -10,7 +10,7 @@ use crate::material::{self, Print, Texture};
 use crate::theme::{Divider, LabelStyle, Marker, Paint, Selection, SurfaceStyle};
 
 /// The lean of a slab, in radians: one family of angles for every leaning thing.
-pub const LEAN: f32 = 0.19;
+pub const LEAN: f32 = -1.2_f32.to_radians();
 /// How far off level a stamp or a highlighter stroke sits, in radians.
 pub const TILT: f32 = -0.012;
 
@@ -54,25 +54,41 @@ pub fn divider_in(p: Paint, key: &str, color: Color) -> El {
 /// small label, as a catalogue card or a specimen label records them. The last field takes the
 /// room that is left.
 pub fn register(p: Paint, key: &str, fields: &[(&str, String)]) -> El {
-    let hair = p.hair.max(0.5);
+    let archive = p.theme == crate::DirectionTheme::MuseumArchive;
+    let hair = if archive { 0.5 } else { p.hair.max(0.5) };
     let rule = p.spec.border_strong;
     let last = fields.len().saturating_sub(1);
     let mut cells = row().key(key.to_owned()).w_full().border_sides([hair, 0.0, hair, 0.0], rule);
     for (i, (label, value)) in fields.iter().enumerate() {
+        let accession = archive && i == 0;
         let mut cell = col()
             .key(format!("field-{i}"))
             .py(6.0)
-            .pr(14.0)
-            .pl(if i == 0 { 0.0 } else { 10.0 })
+            .pr(if archive { 6. } else { 14. })
+            .pl(if i == 0 && !archive { 0.0 } else { 10.0 })
             .gap(1.0)
             .min_w(0.0)
-            .child(text(p.format_label(label)).font(p.label()).color(p.faint()).nowrap())
-            .child(text(value.clone()).font(p.tabular(p.row_title())).color(p.text()).truncate());
+            .child(text(p.format_label(label)).font(p.label()).color(p.faint()).truncate())
+            .child(text(value.clone()).font(p.tabular(if accession { p.mono() } else { p.row_title() }))
+                .color(if accession { p.accent() } else { p.text() }).truncate());
+        if accession {
+            cell = cell.fill(p.spec.bg_sidebar);
+        }
         if i > 0 {
             cell = cell.border_sides([0.0, 0.0, 0.0, hair], rule);
         }
-        // Fixed columns, so the same field stands in the same place on every card.
-        cells = cells.child(if i == last { cell.grow(1.0).shrink() } else { cell.w(if i == 0 { 46.0 } else { 148.0 }) });
+        // Keep the accession aligned across cards, but leave the widest
+        // measure for the last field (often a complete attachment name).
+        cells = cells.child(if accession {
+            cell.w(if label.len() <= 3 { 46. } else { 84. })
+        } else if archive {
+            let weight = if i == last { 2. } else if i == 1 { 1.45 } else { 1. };
+            cell.w(0.).grow(weight).shrink()
+        } else if i == last {
+            cell.grow(1.).shrink()
+        } else {
+            cell.w(if i == 0 { 46. } else { 148. })
+        });
     }
     cells
 }
@@ -140,6 +156,14 @@ pub fn section_label(p: Paint, key: &str, title: &str, level: u32) -> El {
     let hair = p.hair.max(0.5);
     match p.spec.idiom.label {
         LabelStyle::Plain | LabelStyle::Bracket | LabelStyle::Markdown | LabelStyle::Rubric => heading(ink).key(key.to_owned()),
+        LabelStyle::Rule if p.theme == crate::DirectionTheme::MuseumArchive => row()
+            .key(key.to_owned())
+            .center_y()
+            .min_w(0.)
+            .child(row().key("accession").px(5.).center_y()
+                .border(0.5, p.spec.border_strong).child(heading(ink)))
+            .child(el().key("registration").grow(1.).min_w(6.).h(6.)
+                .border_sides([0.5, 0.5, 0., 0.], p.spec.border_strong).inert().a11y_hidden()),
         LabelStyle::Rule => row()
             .key(key.to_owned())
             .gap(10.0)
@@ -334,7 +358,7 @@ fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -
             vec![("select-outline", lined)]
         }
         Selection::Slab => vec![
-            ("select-backing", under("select-backing").fill(s.shadow_color).slant(LEAN).offset(3.0, 3.0)),
+            ("select-backing", under("select-backing").fill(s.shadow_color).slant(LEAN).offset(2.0, 2.0)),
             ("select-slab", under("select-slab").fill(fill).slant(LEAN)),
         ],
         Selection::Rules => {
