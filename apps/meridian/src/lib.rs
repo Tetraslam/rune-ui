@@ -277,7 +277,8 @@ fn action(k: &str, t: &str) -> Button {
 }
 fn selected_stat(p: Paint, ink: rune::Color) -> rune::Color {
     if p.theme == DirectionTheme::EvangelionNerv {
-        return p.accent_on();
+        // The light tree uses a darker cursor than the theme's accent fill.
+        return if p.dark() { p.accent_on() } else { rune::Color::WHITE };
     }
     if matches!(p.spec.idiom.selection, Selection::Invert | Selection::Gloss) {
         return ornament::selected_inks(p).0;

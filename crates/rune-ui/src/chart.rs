@@ -18,15 +18,18 @@ fn stroke_width(p: Paint) -> f32 {
     }
 }
 
+fn sample_x(i: usize, count: usize, width: f32) -> f32 {
+    i as f32 / (count.max(2) - 1) as f32 * width
+}
+
 fn scale(values: &[f32], lo: f32, hi: f32, total: usize, w: f32, h: f32, pad: f32) -> Vec<[f32; 2]> {
     let span = (hi - lo).max(f32::EPSILON);
-    let step = w / (total.max(2) - 1) as f32;
     values
         .iter()
         .enumerate()
         .map(|(i, v)| {
             let y = if v.is_finite() { pad + (1.0 - ((v - lo) / span).clamp(0.0, 1.0)) * (h - 2.0 * pad) } else { f32::NAN };
-            [i as f32 * step, y]
+            [sample_x(i, total, w), y]
         })
         .collect()
 }
@@ -433,7 +436,7 @@ impl LineChart {
         }
         let sample = self.inspected.filter(|&i| i < self.total);
         if let Some(i) = sample {
-            let x = i as f32 * plot_w / (self.total.max(2) - 1) as f32;
+            let x = sample_x(i, self.total, plot_w);
             shape = shape.stroke(vec![[x, pad], [x, plot_h - pad]], hair, p.spec.accent);
             for series in &self.series {
                 if let Some(&v) = series.values.get(i).filter(|v| v.is_finite()) {
@@ -483,12 +486,11 @@ impl LineChart {
         }
 
         let mut axis = row().key("x-axis").w(plot_w).ml(margin_l).h(line + 4.0);
-        let steps = self.x_labels.len().max(2) - 1;
         for (i, label) in self.x_labels.iter().enumerate() {
             let width = measure(label);
-            let center = plot_w * i as f32 / steps as f32;
-            let (left, right) = if frame.is_some() { (-margin_l, plot_w + margin_r) } else { (0., plot_w) };
-            let x = (center - width / 2.0).clamp(left, (right - width).max(left));
+            let center = sample_x(i, self.x_labels.len(), plot_w);
+            // Endpoint labels can straddle the rails, using the chart's side margins.
+            let x = (center - width / 2.0).clamp(-margin_l, (plot_w + margin_r - width).max(-margin_l));
             axis = axis.child(text(label.clone()).key(format!("x-{i}")).absolute(x, 4.0).font(figure).color(p.faint()).nowrap());
         }
 
@@ -582,23 +584,27 @@ mod tests {
     }
 
     #[test]
-    fn time_labels_stay_inside_the_plot_rails() {
-        use rune::{App, AppSpec, Cx, Env};
-        let view = |_: &(), _: &mut Cx<()>| {
-            let p = Paint::themed(DirectionTheme::HardwareSpecimen, true, Density::Standard, 2.0);
-            LineChart::new("trace", 420.0, 110.0)
-                .series(Series::new("in", vec![2.0, 7.0, 3.0], p.accent()).lead())
-                .range(0.0, 8.0).y_ticks(&[0.0, 4.0, 8.0]).x_labels(&["-24h", "-12h", "now"]).build(p)
-        };
-        let spec = AppSpec::new("trace", (420.0, 140.0), || (), view);
-        let mut rt = App::new(spec).headless_runtime((420.0, 140.0), Env::new(true, 2.0));
-        rt.frame(0.0);
-        let elements = rt.elements();
-        let rect = |key| elements.iter().find(|e| e.key.as_deref() == Some(key)).unwrap().rect;
-        let [x, _, w, _] = rect("lines");
-        let [right, _, width, _] = rect("x-2");
-        assert_eq!(rect("x-0")[0], x);
-        assert!(right + width <= x + w + 0.5);
+    fn month_labels_center_on_every_sample() {
+        for &theme in DirectionTheme::VANGUARD {
+            let p = Paint::themed(theme, true, Density::Standard, 2.);
+            for (width, labels) in [
+                (306., ["J", "F", "M", "A", "M", "J", "J", "A"]),
+                (620., ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug"]),
+            ] {
+                let mut rt = rune::Runtime::new((p, width, labels), |&(p, width, labels), _| {
+                    LineChart::new("trace", width, 110.)
+                        .series(Series::new("Spend", vec![1.; 8], p.accent()).lead())
+                        .y_ticks(&[0., 800.]).x_labels(&labels).build(p)
+                }, (width, 150.), rune::Env::new(true, 2.));
+                rt.frame(0.);
+                let [x, _, w, _] = rt.presented("lines").unwrap().0;
+                for i in 0..8 {
+                    let [left, _, size, _] = rt.presented(&format!("x-{i}")).unwrap().0;
+                    let delta = left + size / 2. - (x + w * i as f32 / 7.);
+                    assert!(delta.abs() <= 0.5, "{theme:?} {width} x-{i}: {delta}");
+                }
+            }
+        }
     }
 
     #[test]

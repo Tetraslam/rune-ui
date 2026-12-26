@@ -109,12 +109,8 @@ pub fn panel(s: &Ledger, p: Paint, width: f32, report: bool, height: f32) -> El 
         r @ 1..=8 => r - 1,
         _ => 7,
     });
-    // A half-month lattice puts each transition midway between the two readings.
-    let stepped = matches!(chart::style_of(p), ChartStyle::Cells | ChartStyle::Stepped);
-    let samples = if stepped { 15 } else { 8 };
-    let values = (0..samples)
-        .map(|i: usize| (series[if stepped { i.div_ceil(2) } else { i }] / 1000.) as f32)
-        .collect();
+    // LineChart places step boundaries halfway between adjacent samples.
+    let values = series.iter().map(|v| (v / 1000.) as f32).collect();
     let mut chart = LineChart::new(
         if report { "report-plot" } else { "plot-months" },
         width - 48.,
@@ -126,7 +122,7 @@ pub fn panel(s: &Ledger, p: Paint, width: f32, report: bool, height: f32) -> El 
     )
     .series(Series::new(
         guide,
-        vec![(budget / 1000.) as f32; samples],
+        vec![(budget / 1000.) as f32; series.len()],
         p.muted(),
     ))
     .series(Series::new(if revenue { "Sales" } else { "Spend" }, values, p.accent()).lead())
@@ -138,14 +134,7 @@ pub fn panel(s: &Ledger, p: Paint, width: f32, report: bool, height: f32) -> El 
         &["J", "F", "M", "A", "M", "J", "J", "A"]
     })
     .description(format!("{title}, peak {}", money(peak)))
-    .inspect(
-        Some(if stepped { sample * 2 } else { sample }),
-        if stepped {
-            |s: &mut Ledger, i| s.sample = i.map(|v| v.div_ceil(2))
-        } else {
-            |s: &mut Ledger, i| s.sample = i
-        },
-    )
+    .inspect(Some(sample), |s: &mut Ledger, i| s.sample = i)
     .build(p);
 
     // Inspection normally replaces both end labels with the sampled values.
