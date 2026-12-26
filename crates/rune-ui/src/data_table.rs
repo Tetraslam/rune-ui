@@ -231,9 +231,8 @@ fn style_header(node: &mut El, p: Paint) {
     use crate::DirectionTheme::*;
     let horizontal_only = p.theme == TufteDataInk;
     if !p.dark() && matches!(p.theme, LiveDither | Lens | Painterly | FrutigerAero) {
-        // A sticky header must occlude the rows scrolling underneath it.
         let stock = crate::color::mix_srgb(p.spec.bg_panel, p.spec.bg_sidebar, 0.5);
-        *node = std::mem::replace(node, rune::el()).fill(stock);
+        *node = std::mem::replace(node, rune::el()).fill(stock.alpha(0.76));
     }
     for cell in &mut node.children {
         if horizontal_only {
@@ -364,15 +363,15 @@ mod tests {
         }
     }
     #[test]
-    fn light_atmospheric_headers_use_opaque_stock() {
+    fn light_atmospheric_headers_let_the_ground_show_through() {
         use crate::DirectionTheme::*;
         for theme in [LiveDither, Lens, Painterly, FrutigerAero] {
             let p = Paint::themed(theme, false, Density::Standard, 1.);
             let mut header = rune::row().key("header").fill(rune::Color::WHITE);
             style_header(&mut header, p);
             assert_ne!(header.vis.fill, rune::Color::WHITE);
-            assert_eq!(header.vis.fill.a, 1.);
-            assert!(crate::color::wcag(p.label_ink(), header.vis.fill) >= 4.5);
+            assert!((0.72..=0.82).contains(&header.vis.fill.a));
+            assert!(crate::color::wcag(p.label_ink(), rune_kit::over(header.vis.fill, p.spec.bg_panel)) >= 4.5);
         }
     }
     #[test]

@@ -52,6 +52,24 @@ fn jitter(i: usize, seed: u32) -> f32 {
     (h & 0xffff) as f32 / 65_535.0 - 0.5
 }
 
+// Sample boundaries coincide with the inspector's nearest-sample changes.
+// Both end samples own half an interval, including on incomplete runs.
+fn stairs(points: &[[f32; 2]], pixel: bool) -> Vec<[f32; 2]> {
+    let snap = |v: f32| if pixel { (v / 2.0).round() * 2.0 } else { v };
+    let mut path = Vec::with_capacity(points.len() * 2);
+    if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
+        path.push(first.map(snap));
+        for pair in points.windows(2) {
+            let [[x0, y0], [x1, y1]] = [pair[0], pair[1]];
+            let mid = snap(x0.midpoint(x1));
+            path.push([mid, snap(y0)]);
+            path.push([mid, snap(y1)]);
+        }
+        path.push(last.map(snap));
+    }
+    path
+}
+
 /// Draws one series into `shape` the way `style` draws a line.
 fn draw_series(shape: Shape, style: ChartStyle, points: &[[f32; 2]], width: f32, color: Color, lead: bool) -> Shape {
     // Preserve missing time on the x axis. Never send NaNs to the renderer, or
@@ -72,35 +90,19 @@ fn draw_series(shape: Shape, style: ChartStyle, points: &[[f32; 2]], width: f32,
         return shape;
     }
     match style {
-        ChartStyle::Stepped => {
-            // Hold each reading until the next, on whole two-point steps.
-            let snap = |v: f32| (v / 2.0).round() * 2.0;
-            let mut stairs = Vec::with_capacity(points.len() * 2);
-            for pair in points.windows(2) {
-                stairs.push([snap(pair[0][0]), snap(pair[0][1])]);
-                stairs.push([snap(pair[1][0]), snap(pair[0][1])]);
-            }
-            if let Some(last) = points.last() {
-                stairs.push([snap(last[0]), snap(last[1])]);
-            }
-            shape.stroke(stairs, width, color)
-        }
-        ChartStyle::Cells => {
-            // Sample and hold. Thin witness marks may be decimated; the signal never is.
+        ChartStyle::Stepped | ChartStyle::Cells => {
             let mut shape = shape;
-            let mut stairs: Vec<[f32; 2]> = Vec::with_capacity(points.len() * 2);
-            let mut next_tick = 0.0;
-            for &[x, y] in points {
-                if let Some(&[_, previous]) = stairs.last() {
-                    stairs.push([x, previous]);
-                }
-                stairs.push([x, y]);
-                if lead && x >= next_tick {
-                    shape = shape.rect([x - 0.5, y - 2.5, 1.0, 5.0], color.alpha(0.55));
-                    next_tick = x + 7.0;
+            if style == ChartStyle::Cells && lead {
+                // Thin witness marks may be decimated; the signal never is.
+                let mut next_tick = 0.0;
+                for &[x, y] in points {
+                    if x >= next_tick {
+                        shape = shape.rect([x - 0.5, y - 2.5, 1.0, 5.0], color.alpha(0.55));
+                        next_tick = x + 7.0;
+                    }
                 }
             }
-            shape.stroke(stairs, width, color)
+            shape.stroke(stairs(points, style == ChartStyle::Stepped), width, color)
         }
         ChartStyle::Rough => {
             // Two passes that wander apart, as a pen does when a line is gone over.
@@ -355,7 +357,8 @@ impl LineChart {
         let margin_l = labels.iter().map(|s| measure(s) + 8.0).fold(26.0, f32::max);
         let plot_w = (self.width - margin_l - margin_r).max(40.0);
         let plot_h = self.height;
-        let pad = 4.0;
+        // Keep the full line box of each range label within the plot.
+        let pad = if frame.is_some() { (figure.line_height / 2.0).min(plot_h / 2.0) } else { 4.0 };
         let y_of = |v: f32| pad + (1.0 - ((v - lo) / (hi - lo).max(f32::EPSILON)).clamp(0.0, 1.0)) * (plot_h - 2.0 * pad);
         let hair = p.hair.max(0.5);
 
@@ -373,7 +376,10 @@ impl LineChart {
         for &tick in &self.y_ticks {
             let y = y_of(tick).round() + hair / 2.0;
             shape = match style {
-                ChartStyle::RangeFrame => shape,
+                ChartStyle::RangeFrame => {
+                    let y = y_of(tick);
+                    shape.stroke(vec![[-4.0, y], [0.0, y]], hair, grid)
+                }
                 ChartStyle::Reticle => dotted(shape, [0.0, y], [plot_w, y], 6.0, 1.0, p.spec.border_strong),
                 ChartStyle::Drafting => dotted(shape, [0.0, y], [plot_w, y], 4.0, 1.0, grid),
                 _ => shape.stroke(vec![[0.0, y], [plot_w, y]], hair, grid),
@@ -480,7 +486,9 @@ impl LineChart {
         let steps = self.x_labels.len().max(2) - 1;
         for (i, label) in self.x_labels.iter().enumerate() {
             let width = measure(label);
-            let x = (plot_w * i as f32 / steps as f32 - width / 2.0).clamp(0.0, (plot_w - width).max(0.0));
+            let center = plot_w * i as f32 / steps as f32;
+            let (left, right) = if frame.is_some() { (-margin_l, plot_w + margin_r) } else { (0., plot_w) };
+            let x = (center - width / 2.0).clamp(left, (right - width).max(left));
             axis = axis.child(text(label.clone()).key(format!("x-{i}")).absolute(x, 4.0).font(figure).color(p.faint()).nowrap());
         }
 
@@ -497,6 +505,14 @@ impl LineChart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_hold_both_endpoints_and_switch_at_scrub_boundaries() {
+        for pixel in [false, true] {
+            assert_eq!(stairs(&[[12., 8.], [32., 2.], [52., 14.]], pixel),
+                [[12., 8.], [22., 8.], [22., 2.], [42., 2.], [42., 14.], [52., 14.]]);
+        }
+    }
 
     #[test]
     fn scrub_endpoints_and_empty_plot() {
@@ -541,6 +557,28 @@ mod tests {
             .total(10);
         assert_eq!(chart.frame_bounds(), Some((1, 3, -2.0, 7.0)));
         assert_eq!(LineChart::new("empty", 320.0, 120.0).frame_bounds(), None);
+    }
+
+    #[test]
+    fn range_frame_labels_center_on_axis_endpoints() {
+        let p = Paint::themed(DirectionTheme::TufteDataInk, false, Density::Standard, 1.25);
+        let mut rt = rune::Runtime::new(p, |&p, _| {
+            LineChart::new("trace", 320., 110.)
+                .series(Series::new("Sales", vec![210., 450., 738.7], p.text()))
+                .x_labels(&["Jan", "Feb", "Mar"]).build(p)
+        }, (320., 150.), rune::Env::new(false, 1.25));
+        rt.frame(0.);
+        let rect = |key: &str| rt.presented(key).unwrap().0;
+        let [x, y, w, h] = rect("lines");
+        for (key, end) in [("x-0", x), ("x-2", x + w)] {
+            let [left, _, width, _] = rect(key);
+            assert!((left + width / 2. - end).abs() <= 1.);
+        }
+        let pad = p.meta().line_height / 2.;
+        for (key, end) in [("tick-0", y + h - pad), ("tick-1", y + pad)] {
+            let [_, top, _, height] = rect(key);
+            assert!((top + height / 2. - end).abs() <= 1.);
+        }
     }
 
     #[test]
