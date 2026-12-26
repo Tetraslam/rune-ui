@@ -22,6 +22,30 @@ fn rule(p: Paint, key: &str, texture: Texture, color: Color, height: f32) -> El 
     }
 }
 
+/// One tooth per repeat. Mirror the cut at the trailing edge of the roll.
+pub(crate) fn tear_edges(p: Paint) -> [El; 2] {
+    thread_local! {
+        static CUT: [rune::Pixels; 2] = [false, true].map(|bottom| {
+            let mut rgba = Vec::with_capacity(12 * 6 * 4);
+            for y in 0..6 {
+                let depth = if bottom { 5 - y } else { y };
+                for x in 0_i32..12 {
+                    let edge = x.min(11 - x);
+                    rgba.extend([255, 255, 255, if edge >= depth { 255 } else { 0 }]);
+                }
+            }
+            rune::Pixels::from_rgba(12, 6, rgba)
+        });
+    }
+    [false, true].map(|bottom| {
+        el().key(if bottom { "cut-bottom" } else { "cut-top" })
+            .pin(Some(0.), (!bottom).then_some(0.), Some(0.), bottom.then_some(0.))
+            .h(3.).inert().a11y_hidden()
+            .pixels_tile(&CUT.with(|cut| cut[usize::from(bottom)].clone()), [6., 3.])
+            .pixels_tint(p.spec.border)
+    })
+}
+
 /// A horizontal divider across its parent, in the direction's rule.
 pub fn divider(p: Paint, key: &str) -> El {
     divider_in(p, key, p.spec.border)
@@ -111,7 +135,7 @@ pub fn leader(p: Paint, color: Color) -> El {
 /// A route bullet: a disc in one of the direction's line colours carrying `title`'s initial.
 /// The colour is the destination's own: it comes from the name, so it never changes with order.
 pub fn route_bullet(p: Paint, title: &str, size: f32) -> El {
-    const LINES: [u32; 6] = [0xee352e, 0x00933c, 0x0039a6, 0xff6319, 0xb933ad, 0x6cbe45];
+    const LINES: [u32; 6] = [0xc72b20, 0x00773f, 0x0039a6, 0xff821c, 0x983689, 0x93cf55];
     // Spread so that a short list of places rarely shares a line.
     let pick = (title.bytes().next().map_or(0, usize::from) * 2 + title.len()) % LINES.len();
     let fill = crate::color::srgb(LINES[pick]);
@@ -125,7 +149,7 @@ pub fn route_bullet(p: Paint, title: &str, size: f32) -> El {
         .fill(fill)
         .a11y_hidden()
         // Black lettering where the line's colour is too light to carry white, as the signs do.
-        .child(text(initial).font(font).color(if crate::color::wcag(Color::WHITE, fill) >= 3.0 { Color::WHITE } else { Color::BLACK }))
+        .child(text(initial).font(font).color(if crate::color::wcag(Color::WHITE, fill) >= 4.5 { Color::WHITE } else { Color::BLACK }))
 }
 
 /// How tall [`divider`] draws, for layouts that reserve its room.
@@ -505,11 +529,15 @@ pub struct TagSpec {
     pub trail: Option<El>,
 }
 
-/// The ink that reads on `fill`: the direction's own paper or ink, whichever contrasts.
+/// Use paper or ink, falling back to pure black or white on mid-tone route colours.
 pub fn ink_on(p: Paint, fill: Color) -> Color {
     let (paper, ink) = (p.spec.bg_card, p.spec.ink);
     let (light, dark) = if p.dark() { (ink, paper) } else { (paper, ink) };
-    if crate::color::wcag(light, fill) >= crate::color::wcag(dark, fill) { light } else { dark }
+    let (a, b) = (crate::color::wcag(light, fill), crate::color::wcag(dark, fill));
+    if p.theme == crate::DirectionTheme::TransitSignage && a.max(b) < 4.5 {
+        return if crate::color::wcag(Color::WHITE, fill) >= 4.5 { Color::WHITE } else { Color::BLACK };
+    }
+    if a >= b { light } else { dark }
 }
 
 /// A badge, status pill or count in the direction's badge idiom. Returns the element and the

@@ -378,37 +378,39 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .reading_sheet()
         .feel(MotionProfile::Dreamy, ShellStyle::FloatingSidebar, Density::Standard),
 
-        // The DMG's four shades and its cell grid. Selection is a pointing marker, as in a
-        // menu box; hierarchy comes from framing, not size.
+        // Keep the bezel tones out of reading surfaces. Reverse the cells for selection.
         DirectionTheme::GameBoyDmg => (if dark {
-            d.surfaces(0x1f1f1f, 0x1f1f1f, 0x1f1f1f, 0x1f1f1f, 0x1f1f1f)
-                .inks(0xc4cfa1, 0x8b956d)
-                .borders(0xc4cfa1, 0x4d533c)
-                .print_ink(0x000000)
-                // Four shades and no fifth: a fault is said in words and the lightest ink.
-                .status(shades(0xc4cfa1, 0x8b956d))
+            d.surfaces(0x0b1a16, 0x112620, 0x0b1a16, 0x112620, 0x112620)
+                .inks(0xb6f0d0, 0x78c8a0)
+                .quiet_inks(0x78c8a0, 0x78c8a0)
+                .borders(0x78c8a0, 0x3d8c68)
+                .print_ink(0x78c8a0)
+                .status(shades(0xb6f0d0, 0x78c8a0))
         } else {
-            d.surfaces(0xc4cfa1, 0xc4cfa1, 0xc4cfa1, 0xc4cfa1, 0xc4cfa1)
-                .inks(0x1f1f1f, 0x4d533c)
-                .borders(0x1f1f1f, 0x8b956d)
-                .print_ink(0x4d533c)
-                .status(shades(0x1f1f1f, 0x4d533c))
+            d.surfaces(0xc4cfa1, 0xb4c28e, 0xc4cfa1, 0xc4cfa1, 0xb4c28e)
+                .inks(0x0f380f, 0x306230)
+                .quiet_inks(0x0f380f, 0x306230)
+                .borders(0x0f380f, 0x8b956d)
+                .print_ink(0x306230)
+                .status(shades(0x0f380f, 0x306230))
         })
-        .primary(if dark { 0xc4cfa1 } else { 0x1f1f1f })
-        .shadow(0x4d533c)
-        .build_of(SurfaceStyle::PixelStep, 2.0, RADII_SQUARE, false)
+        .primary(if dark { 0x78c8a0 } else { 0x0f380f })
+        .select(if dark { 0x78c8a0 } else { 0x0f380f })
+        .shadow(if dark { 0x3d8c68 } else { 0x6f7a53 })
+        .build_of(SurfaceStyle::PixelStep, 1.0, RADII_SQUARE, false)
+        .lift(0.5)
         .voice(PIXELS)
         .idiom(
             Idiom::new().nav(NavMark::Text)
-                .selection(Selection::Cursor)
+                .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Plain, LabelInk::Ink)
                 .badge(BadgeStyle::Outline)
                 .divider(Divider::Thick)
                 .marker(Marker::Square),
         )
-        .ground(Texture::Lcd, if dark { 0.18 } else { 0.10 })
-        .panel(Texture::Lcd, if dark { 0.16 } else { 0.08 })
+        .atmosphere(crate::theme::Atmosphere::DmgLcd)
+        .panel(Texture::Lcd, if dark { 0.025 } else { 0.045 })
         .sidebar_fade(1.0)
         .tight()
         .block_caret()

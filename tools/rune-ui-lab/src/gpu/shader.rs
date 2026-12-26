@@ -6,7 +6,7 @@ use rune::{
 use rune_ui::reactive_field as field;
 // reactive_field packs stock.wgsl and the following draw-wide branches
 // into three pipelines. Ready proves compilation; draw each branch too.
-const STOCKS: [(&str, usize, f32); 8] = [
+const STOCKS: [(&str, usize, f32); 9] = [
     ("grain_gradient", 0, 1.),
     ("cyanotype", 0, 2.),
     ("watercolor_wash", 1, 1.),
@@ -15,9 +15,10 @@ const STOCKS: [(&str, usize, f32); 8] = [
     ("lens_atmosphere", 2, 1.),
     ("aero_aurora", 2, 2.),
     ("art_deco", 2, 3.),
+    ("dmg_lcd", 2, 4.),
 ];
 fn stock_origin(i: usize) -> (f32, f32) {
-    // Reserve the bottom-center slot for the scalar ink reference.
+    // Reserve the fourth-row center slot for the scalar ink reference.
     let slot = if i >= 7 { i + 1 } else { i };
     (
         16. + (slot % 3) as f32 * 160.,
@@ -52,7 +53,7 @@ fn view(s: &Fields, cx: &mut Cx<Fields>) -> El {
         .uniform_color(p.accent())
         .uniform_color(p.spec.bg_panel);
     let mut root = el()
-        .size(480., 512.)
+        .size(480., 640.)
         .fill(Color::BLACK)
         .child(host(0.).child(field::warp(renderer, &s.phase, true)))
         .child(host(1.).child(el().size(128., 96.).fill(Color::WHITE).shader(ink)))
@@ -80,7 +81,7 @@ fn view(s: &Fields, cx: &mut Cx<Fields>) -> El {
 pub fn proof(scale: f32) -> Result {
     let app = App::new(AppSpec::new(
         "fields",
-        (480., 512.),
+        (480., 640.),
         || Fields {
             phase: Live::new(0.),
             point: Live::new([0.2, 0.2]),
@@ -91,7 +92,7 @@ pub fn proof(scale: f32) -> Result {
     .prewarm_shaders(field::shaders());
     let mut s = app.headless_stepper(
         HeadlessStepperConfig::default()
-            .size(480., 512.)
+            .size(480., 640.)
             .scale(scale)
             .settle_passes(0),
     )?;
@@ -121,7 +122,48 @@ pub fn proof(scale: f32) -> Result {
         if !varied {
             errors.push(format!("{name} flat stock output"));
         }
-        println!("{name} Ready varied={varied}");
+        if name == "dmg_lcd" {
+            // The bottom-right corner lies outside the glass highlight. Every pitch
+            // must contain one gap row and one gap column, even at fractional DPI.
+            let pitch = if scale >= 1.25 { 4 } else { 3 };
+            let edge = pitch * 3;
+            if r - l < edge || b - t < edge {
+                return Err("LCD probe too small".into());
+            }
+            let sample = |x: usize, y: usize| before.pixel((r - edge + x) as u32, (b - edge + y) as u32);
+            let mut gaps = 0;
+            for y in 0..2 * pitch {
+                for x in 0..2 * pitch {
+                    let pixel = sample(x, y);
+                    if pixel != sample(x + pitch, y) || pixel != sample(x, y + pitch) {
+                        return Err("LCD grid pitch drift".into());
+                    }
+                    gaps += usize::from(pixel.is_some_and(|rgba| rgba[0] < 192));
+                }
+            }
+            if gaps != 4 * (2 * pitch - 1) {
+                errors.push(format!("LCD grid has {gaps} gap pixels in four cells"));
+            }
+        }
+        // Sample the black gutter around each stock, including the last row.
+        let [left, top, right, bottom] =
+            super::pixels::crop([x - 4., y - 4., 136., 104.], &before, 0., scale)?;
+        let mut bleed = 0;
+        for row in top..bottom {
+            for col in left..right {
+                let dx = (col as f32 + 0.5) / scale - x;
+                let dy = (row as f32 + 0.5) / scale - y;
+                if (!(-1.0..=129.0).contains(&dx) || !(-1.0..=97.0).contains(&dy))
+                    && before.pixel(col as u32, row as u32) != Some([0, 0, 0, 255])
+                {
+                    bleed += 1;
+                }
+            }
+        }
+        if bleed > 0 {
+            errors.push(format!("{name} bleed={bleed}"));
+        }
+        println!("{name} Ready varied={varied} bleed={bleed}");
     }
     for (i, name) in ["warp", "ink", "light"].into_iter().enumerate() {
         let rt = s.runtime_mut();
@@ -154,6 +196,11 @@ pub fn proof(scale: f32) -> Result {
         let rt = s.runtime();
         let delta = (rt.stats.rebuilds - stats.0, rt.stats.relayouts - stats.1);
         let (mut changed, mut bleed) = (0, 0);
+        // Interactive uniforms must never invalidate any stock below the probes.
+        let stocks = (128. * scale).round() as usize * after.width as usize * 4;
+        if before.bytes[stocks..] != after.bytes[stocks..] {
+            errors.push(format!("{name} changed static stocks"));
+        }
         for y in 0..(128. * scale) as u32 {
             for x in 0..after.width {
                 let px = (x as f32 + 0.5) / scale;

@@ -39,20 +39,20 @@ pub enum DirectionTheme {
     KineticMenu,
     RetroClassicMac,
     RetroWin95,
+    GameBoyDmg,
+    TransitSignage,
+    ReceiptThermal,
     EditorialGrandeur,
     HandDrawnSketch,
-    ReceiptThermal,
-    TransitSignage,
     Neobrutalism,
-    GameBoyDmg,
     Pico8,
 }
 pub const THEME_COUNT: usize = 27;
 
 impl DirectionTheme {
     /// Stable default picker order. Experimental directions require explicit opt-in.
-    pub const VANGUARD: &'static [Self] = Self::ALL.split_at(Self::EditorialGrandeur as usize).0;
-    pub const EXPERIMENTAL: &'static [Self] = Self::ALL.split_at(Self::EditorialGrandeur as usize).1;
+    pub const VANGUARD: &'static [Self] = Self::ALL.split_at(Self::HandDrawnSketch as usize).0;
+    pub const EXPERIMENTAL: &'static [Self] = Self::ALL.split_at(Self::HandDrawnSketch as usize).1;
     pub const ALL: [Self; THEME_COUNT] = [
         Self::BraunFunctionalism,
         Self::WarmPaper,
@@ -74,12 +74,12 @@ impl DirectionTheme {
         Self::KineticMenu,
         Self::RetroClassicMac,
         Self::RetroWin95,
+        Self::GameBoyDmg,
+        Self::TransitSignage,
+        Self::ReceiptThermal,
         Self::EditorialGrandeur,
         Self::HandDrawnSketch,
-        Self::ReceiptThermal,
-        Self::TransitSignage,
         Self::Neobrutalism,
-        Self::GameBoyDmg,
         Self::Pico8,
     ];
     pub const fn all() -> &'static [Self] {
@@ -215,7 +215,7 @@ impl DirectionTheme {
     pub const fn summary(self) -> &'static str {
         match self {
             Self::WarmPaper => "Stepped warm paper, ink-overlay states, viridian for what is yours, clear fields where you write.",
-            Self::EditorialGrandeur => "A didone masthead over unprinted page. Hairlines, small capitals, no ornament.",
+            Self::EditorialGrandeur => "A Didone masthead on cotton stock, with claret small capitals and double rules.",
             Self::TufteDataInk => "ET Book on its own near-white. Rules instead of boxes, nothing that is not data.",
             Self::MuseumArchive => "A linen mount, serif object titles and monospaced accession labels under glass.",
             Self::IlluminatedManuscript => "Vellum and iron-gall ink, rubrication for what begins, gold for the frame.",
@@ -227,9 +227,9 @@ impl DirectionTheme {
             Self::RawText => "The page is a plain-text document. Markdown is the chrome; links are blue.",
             Self::Blueprint => "White line on Prussian blue, a drafting grid, field names in ruled cells.",
             Self::EvangelionNerv => "Condensed instrument labels, amber structure and an inverted red plate for intervention.",
-            Self::ReceiptThermal => "A till roll on the counter: one mono measure, dotted rules, inverse print.",
+            Self::ReceiptThermal => "A till roll on the counter: one mono measure, perforated rules, inverse print.",
             Self::SwissTypographic => "A flat white field, one grotesque in two weights, shared axes, red used once.",
-            Self::TransitSignage => "Black sign bands with white lettering; colour only ever identifies a line.",
+            Self::TransitSignage => "Enamel signs by day, amber light boxes at night. Route discs mark each destination.",
             Self::KineticMenu => "Vermilion selection slabs, condensed headlines and upright rows on poster stock.",
             Self::Neobrutalism => "Flat colour, a two-point black line, a hard shadow that closes when you press.",
             Self::LiveDither => "Ordered grain in the margins, with a warp that responds to focus and hover.",
@@ -239,7 +239,7 @@ impl DirectionTheme {
             Self::RetroClassicMac => "System 7: white windows on a one-point line, a pinstriped title, Chicago.",
             Self::RetroWin95 => "Grey control surfaces, raised to press and sunken to fill, a solid navy caption.",
             Self::FrutigerAero => "Sky and water behind glass. Gloss is kept for what you can press.",
-            Self::GameBoyDmg => "The DMG's four shades and its cell grid. Selection is a pointing marker.",
+            Self::GameBoyDmg => "Olive LCD by day, backlit phosphor by night. Selection reverses the cells.",
             Self::Pico8 => "Sixteen fixed colours, a red caption bar, flat fills with no rims.",
         }
     }

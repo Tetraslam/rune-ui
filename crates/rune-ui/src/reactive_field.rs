@@ -19,16 +19,21 @@ macro_rules! family {
 family!(WARP, "warp", "grain_gradient", "cyanotype");
 family!(INK, "ink", "watercolor_wash", "riso", "vellum_gold");
 // The light entry point owns the interactive branch. Add the stock dispatch
-// at assembly time so prewarming the field also compiles the cornice.
+// at assembly time so prewarming the field also compiles the cornice and LCD.
 static LIGHT: LazyLock<ShaderSpec> = LazyLock::new(|| {
     let entry = include_str!("reactive_field/light.wgsl").replacen(
-        '{', "{\n    if (rune_param(0u) == 3.0) { return art_deco(input); }", 1,
+        '{',
+        "{
+    if (rune_param(0u) == 3.0) { return art_deco(input); }
+    if (rune_param(0u) == 4.0) { return dmg_lcd(input); }",
+        1,
     );
     ShaderSpec::new([
         include_str!("reactive_field/stock.wgsl"),
         include_str!("reactive_field/lens_atmosphere.wgsl"),
         include_str!("reactive_field/aero_aurora.wgsl"),
         include_str!("reactive_field/art_deco.wgsl"),
+        include_str!("reactive_field/dmg_lcd.wgsl"),
         &entry,
     ].join("\n"))
 });
@@ -38,7 +43,7 @@ pub fn shaders() -> [ShaderSpec; 3] {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Stock { Grain, Blueprint, Wash, Riso, Gold, Lens, Aurora, Cornice }
+pub(crate) enum Stock { Grain, Blueprint, Wash, Riso, Gold, Lens, Aurora, Cornice, DmgLcd }
 
 impl Stock {
     pub(crate) fn shader(self, dark: bool) -> ElementShader {
@@ -51,6 +56,7 @@ impl Stock {
             Self::Lens => (&LIGHT, 1.),
             Self::Aurora => (&LIGHT, 2.),
             Self::Cornice => (&LIGHT, 3.),
+            Self::DmgLcd => (&LIGHT, 4.),
         };
         ElementShader::new(&**family).uniform_f32(mode).uniform_f32(f32::from(dark))
     }

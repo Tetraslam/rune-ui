@@ -105,7 +105,11 @@ pub fn manifest(o: &Options, app: &str) -> Result {
     )
 }
 fn grid(count: usize) -> (usize, usize) {
-    let cols = count.saturating_sub(1).isqrt() + 1;
+    // Widen by one tile when that eliminates a ragged last row (24 → 6×4).
+    let mut cols = count.saturating_sub(1).isqrt() + 1;
+    if !count.is_multiple_of(cols) && count.is_multiple_of(cols + 1) {
+        cols += 1;
+    }
     (cols, count.div_ceil(cols))
 }
 fn assemble(
@@ -204,9 +208,9 @@ mod tests {
     #[test]
     fn vanguard_fills_both_sheets() {
         let (cols, rows) = grid(VANGUARD.len());
-        assert_eq!((cols, rows), (5, 4));
+        assert_eq!((cols, rows), (6, 4));
         assert_eq!(cols * rows, VANGUARD.len());
-        assert_eq!(crate::APPS.len() * VANGUARD.len() * 2, 320);
+        assert_eq!(crate::APPS.len() * VANGUARD.len() * 2, 384);
     }
     #[test]
     fn swatch_preserves_adjacent_bands_with_the_same_mean() {

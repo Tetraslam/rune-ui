@@ -312,6 +312,9 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
     if bw > 0.0 {
         el = el.border_gradient(bw, top, bottom);
     }
+    if p.theme == ReceiptThermal && level != SurfaceLevel::Floating {
+        el = el.children(crate::ornament::tear_edges(p));
+    }
     if matches!(level, SurfaceLevel::Card | SurfaceLevel::Overlay)
         && matches!(p.theme, HardwareSpecimen | ArtDeco | MuseumArchive)
     {

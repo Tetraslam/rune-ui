@@ -225,12 +225,11 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         .accent_selection()
         .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Compact),
 
-        // A till roll lying on the counter: one narrow mono measure, dotted rules, inverse print
-        // for what is selected, a second ribbon in red.
+        // A till roll lying on the counter: one narrow mono measure, perforated rules, inverse print.
         DirectionTheme::ReceiptThermal => (if dark {
-            d.surfaces(0x0c0c0e, 0x101012, 0x17171a, 0x1c1c20, 0x232328).inks(0xe9e7df, 0xff6b5e)
+            d.surfaces(0x141413, 0x1d1d1b, 0x1d1d1b, 0x242421, 0x292925).inks(0xeae6da, 0xd49a45)
         } else {
-            d.surfaces(0xc9c6bf, 0xcfccc5, 0xfbfaf6, 0xfbfaf6, 0xffffff).inks(0x1d1d22, 0xc22a22)
+            d.surfaces(0xefece3, 0xefece3, 0xf8f6f0, 0xf8f6f0, 0xefece3).inks(0x161614, 0x763919)
         })
         .borders(if dark { 0x8a8880 } else { 0x55555c }, if dark { 0x3a3a40 } else { 0xb9b7b0 })
         .shadow(0x1a1a1a)
@@ -242,8 +241,9 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
                 .label(LabelStyle::Leaders, LabelInk::Ink)
-                .badge(BadgeStyle::Bracket)
-                .divider(Divider::Dotted)
+                // Keep a single printed frame. Written radio prefixes crowd short bank keys.
+                .badge(BadgeStyle::Outline)
+                .divider(Divider::Dashed)
                 .marker(Marker::Glyph("*"))
                 .header(HeaderStyle::Masthead),
         )
@@ -284,10 +284,10 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
         // Vignelli's sign bands: black bands with white lettering, and colour reserved for
         // identifying a line.
         DirectionTheme::TransitSignage => (if dark {
-            d.surfaces(0x000000, 0x0a0a0a, 0x121212, 0x1c1c1c, 0x262626)
-                .inks(0xffffff, 0xfccc0a)
+            d.surfaces(0x111316, 0x111316, 0x1a1d22, 0x20242a, 0x24282f)
+                .inks(0xf4f4f0, 0xf2b705)
                 .select(0xffffff)
-                .header(0xfccc0a)
+                .header(0xf2b705)
                 .status(StatusPalette {
                     success: role(0x6fdc9a, 0x00a651),
                     warning: role(0xffd95a, 0xfccc0a),
@@ -295,7 +295,7 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                     info: role(0x8db4ff, 0x2f6fe0),
                 })
         } else {
-            d.surfaces(0xd9d9d7, 0xe4e4e2, 0xf7f7f5, 0xffffff, 0xffffff)
+            d.surfaces(0xeeeeea, 0xeeeeea, 0xf7f7f5, 0xffffff, 0xffffff)
                 .inks(0x111111, 0x0039a6)
                 .select(0x111111)
                 .header(0x111111)
@@ -306,26 +306,29 @@ pub(super) fn build(theme: DirectionTheme, dark: bool) -> ThemeSpec {
                     info: role(0x0039a6, 0x0039a6),
                 })
         })
-        .borders(if dark { 0xffffff } else { 0x111111 }, if dark { 0x333333 } else { 0xcfcfcc })
-        .build_of(SurfaceStyle::TechnicalHairline, 1.0, RADII_SQUARE, false)
+        .borders(if dark { 0xffffff } else { 0x111111 }, if dark { 0x45494e } else { 0xbdbebc })
+        .build_of(SurfaceStyle::TechnicalHairline, 2.0, RADII_SQUARE, false)
         .voice(
             TypeVoice::new()
                 .display(Family::Sans, 720.0, -0.35)
                 .display_scale(1.08)
                 .body(Family::Sans, 500.0, 700.0)
-                .label(Family::Sans, 700.0, 0.0),
+                .label(Family::Sans, 700.0, 0.0)
+                .reading(Family::Sans, 14.0, 23.0),
         )
         .idiom(
-            Idiom::new().band_titles().quiet_marks().nav(NavMark::Bullet)
+            // In the light box, set the headline directly on enamel and light the route bands.
+            (if dark { Idiom::new() } else { Idiom::new().band_titles() })
+                .quiet_marks().nav(NavMark::Bullet)
                 .selection(Selection::Invert)
                 .tab(TabStyle::Invert)
-                .label(LabelStyle::Plain, LabelInk::Ink)
+                .label(LabelStyle::Band, LabelInk::Ink)
                 .badge(BadgeStyle::Solid)
                 .divider(Divider::Thick)
-                .header(HeaderStyle::Band),
+                .header(HeaderStyle::Overline),
         )
         .open_forms()
-        .feel(MotionProfile::Instant, ShellStyle::FlushHairline, Density::Standard),
+        .feel(MotionProfile::Snappy, ShellStyle::FlushHairline, Density::Standard),
 
         _ => d,
     };
