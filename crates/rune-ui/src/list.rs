@@ -396,6 +396,8 @@ impl ListRow {
                 .child(block.fill(p.text()).group_opacity(0.0, 1.0))
         } else if self.selected {
             ornament::selected_gliding(r, p, radius, self.glide.as_deref())
+        } else if p.theme == crate::DirectionTheme::Dither && !self.picked {
+            crate::button::curtain(r, p, crate::interact::curtain(p, p.spec.bg_panel), radius, None)
         } else if self.picked {
             crate::interact::hover_row(r.fill(surface::tint(p, 0.07, 0.045)), p, radius)
         } else {
@@ -452,10 +454,10 @@ impl ListRow {
             r.children = std::mem::take(&mut r.children).into_iter().map(|part| crate::interact::reversed(part, p.spec.bg_panel)).collect();
         }
         if let Some(press) = self.on_press {
-            r = crate::interact::focus_ring(r.focusable(true), p, -2.0).on_press(press);
+            r = crate::interact::focus_ring(r.focusable(true).cursor(rune::Cursor::Pointer), p, -2.0).on_press(press);
         }
         if let Some(dbl) = self.on_double_press {
-            r = r.on_double_press(dbl);
+            r = r.cursor(rune::Cursor::Pointer).on_double_press(dbl);
         }
         if tracked && !p.reduced_motion {
             r = r.motion(rune::Spring::NONE).frame_motion(crate::motion::FOLD);

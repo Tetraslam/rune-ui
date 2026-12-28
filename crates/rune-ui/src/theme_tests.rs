@@ -53,7 +53,7 @@ fn specimen_palettes_round_trip_and_pair_across_appearances() {
     assert_eq!(SpecimenPalette::default(), OxidePhosphor);
     assert_eq!(SpecimenPalette::parse(""), None);
     assert_eq!(SpecimenPalette::parse("oxide"), None);
-    for (dark, palette) in [(true, OxidePhosphor), (false, LabAlabaster)] {
+    for (dark, palette) in [(true, OxidePhosphor), (false, BraunPutty)] {
         assert!(std::ptr::eq(DirectionTheme::Specimen.spec(dark), ThemeSpec::for_specimen_palette(palette)));
     }
 }
@@ -75,11 +75,11 @@ fn fixed_tokens_survive_calibration() {
     use DirectionTheme::*;
     // (direction, dark, window, panel, ink, muted, accent)
     for (theme, dark, window, panel, ink, muted, accent) in [
-        (Editorial, false, 0xfaf8f4, 0xffffff, 0x191816, 0x57534e, 0x7c2d36),
-        (Editorial, true, 0x131210, 0x1b1a17, 0xede8df, 0x9e978b, 0xd96b78),
+        (Editorial, false, 0xf4f0e6, 0xfcfbf7, 0x1a1715, 0x514b45, 0x7e222b),
+        (Editorial, true, 0x12100e, 0x1a1714, 0xefeae0, 0x9e9589, 0xd87266),
         (Drafting, false, 0xf4f1e8, 0xfbf9f4, 0x1e1d1a, 0x5e5b54, 0xc43c24),
         (Drafting, true, 0x141514, 0x1b1c1b, 0xe8e5dc, 0x96938a, 0xe58a3c),
-        (Computah, true, 0x101110, 0x171817, 0xdfddd6, 0x8e8c85, 0xd99b43),
+        (Computah, true, 0x101110, 0x171817, 0xdfddd6, 0x8e8c85, 0xc99b63),
     ] {
         let s = theme.spec(dark);
         let got = [s.bg_window, s.bg_panel, s.ink, s.ink_muted, s.accent, s.accent_ink];
@@ -87,7 +87,7 @@ fn fixed_tokens_survive_calibration() {
     }
     let card = Computah.spec(false);
     assert_eq!([card.bg_window, card.bg_panel, card.ink], [0xdcdad4, 0xfbfbf9, 0x1a1a18].map(srgb));
-    for (dark, ground, substrate, accent) in [(true, 0x07090d, 0x0f1a24, 0xa3d9a5), (false, 0xf2f4f3, 0xdce4e0, 0x13795b)] {
+    for (dark, ground, substrate, accent) in [(true, 0x07090d, 0x132634, 0xa3d9a5), (false, 0xf2f4f3, 0xdce4e0, 0x13795b)] {
         let s = Dither.spec(dark);
         assert_eq!([s.bg_window, s.bg_control, s.accent, s.accent_ink], [ground, substrate, accent, accent].map(srgb));
     }
@@ -144,6 +144,20 @@ fn every_spec_holds_contrast_and_polarity() {
 }
 
 #[test]
+fn computah_highlights_reach_both_the_spec_and_kit() {
+    for dark in [false, true] {
+        for (i, accent) in ComputahAccent::ALL.into_iter().enumerate() {
+            let p = Paint::themed_with_inks(DirectionTheme::Computah, dark, Density::Compact, 1.25, SpecimenPalette::default(), accent);
+            assert_eq!(p.spec.accent, p.categorical_ink(i));
+            assert_eq!(p.categorical_ink(i + 6), p.categorical_ink(i));
+            assert_eq!(p.k.c.icon_accent, p.spec.accent_ink);
+            assert_eq!(p.k.c.border_focus, p.spec.focus);
+            assert!(wcag(p.spec.accent_ink, p.spec.bg_panel) >= 4.5);
+        }
+    }
+}
+
+#[test]
 fn only_editorial_sets_a_serif() {
     use rune::tok::Family;
     for (tag, s) in every_spec() {
@@ -154,6 +168,11 @@ fn only_editorial_sets_a_serif() {
         let voice = DirectionTheme::Editorial.spec(dark).type_voice;
         assert_eq!([voice.display_family, voice.reading_family], [crate::fonts::SERIF; 2]);
         assert_eq!([voice.body_family, voice.label_family], [Family::Sans; 2]);
+        let p = Paint::themed(DirectionTheme::Editorial, dark, Density::Roomy, 2.);
+        assert_eq!((p.headline().size, p.headline().tracking), (26., -0.45));
+        assert_eq!((p.reading().size, p.reading().line_height), (16.5, 26.));
+        assert!(p.description().italic && p.description().family == crate::fonts::SERIF);
+        assert_eq!(p.meta().family, Family::Mono);
     }
 }
 

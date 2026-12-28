@@ -42,31 +42,35 @@ pub(super) fn studio(dark: bool) -> ThemeSpec {
 pub(super) fn editorial(dark: bool) -> ThemeSpec {
     let d = ThemeDraft::new(dark);
     (if dark {
-        d.surfaces(0x131210, 0x131210, 0x1b1a17, 0x1b1a17, 0x24221e)
-            .inks(0xede8df, 0xd96b78)
-            .quiet_inks(0x9e978b, 0x8c867b)
-            .borders(0x504d46, 0x32302b)
+        d.surfaces(0x12100e, 0x12100e, 0x1a1714, 0x1a1714, 0x24221e)
+            .inks(0xefeae0, 0xd87266)
+            .quiet_inks(0x9e9589, 0x8c867b)
+            .borders(0x544941, 0x322e2a)
     } else {
-        d.surfaces(0xfaf8f4, 0xfaf8f4, 0xffffff, 0xffffff, 0xffffff)
-            .inks(0x191816, 0x7c2d36)
-            .quiet_inks(0x57534e, 0x6f6a63)
-            .borders(0xc4c0b8, 0xe4e0d8)
+        d.surfaces(0xf4f0e6, 0xf4f0e6, 0xfcfbf7, 0xfcfbf7, 0xfcfbf7)
+            .inks(0x1a1715, 0x7e222b)
+            .quiet_inks(0x514b45, 0x6f6a63)
+            .borders(0xb6aea2, 0xe3e2de)
     })
     .shadow(if dark { 0x000000 } else { 0x2a2118 })
+    .select(if dark { 0x31221e } else { 0xf4eeeb })
+    .primary(if dark { 0xd87266 } else { 0x7e222b })
     .build_of(SurfaceStyle::TechnicalHairline, 0.5, RADII_CRISP, false)
     .voice(
         TypeVoice::new()
-            .display(SERIF, 560.0, -0.12)
-            .display_scale(1.2)
+            .display(SERIF, 560.0, -0.31)
+            .display_scale(1.18)
             .body(Family::Sans, 420.0, 560.0)
-            .label(Family::Sans, 540.0, 0.0)
+            .label(Family::Sans, 560.0, 0.88)
+            .label_upper()
             .meta(Family::Mono)
             .meta_scale(0.96)
-            .reading(SERIF, 16.5, 27.0),
+            .reading(SERIF, 16.5, 26.0),
     )
     .idiom(
         Idiom::new()
             .nav(NavMark::Text)
+            .selection(Selection::Bar)
             .tab(TabStyle::Underline)
             .badge(BadgeStyle::Plain)
             .chart(ChartStyle::RangeFrame),
@@ -200,13 +204,14 @@ pub(super) fn drafting(dark: bool) -> ThemeSpec {
     .idiom(
         Idiom::new()
             .chart(ChartStyle::Drafting)
-            .selection(Selection::Outline)
-            .tab(TabStyle::Boxed)
+            .selection(Selection::Bar)
+            .tab(TabStyle::Underline)
             .label(LabelStyle::Plain, LabelInk::Ink)
             .badge(BadgeStyle::Outline)
             .marker(Marker::Square)
             .header(HeaderStyle::TitleBlock),
     )
+    .open_forms()
     .atmosphere(Atmosphere::Grid)
     .feel(MotionProfile::Snappy, ShellStyle::FloatingPanel, Density::Compact)
     .build()
@@ -214,17 +219,17 @@ pub(super) fn drafting(dark: bool) -> ThemeSpec {
 
 /// `computah.sh`: framed cards on desk stone with hard two-point shadows and inverted states. By
 /// night the same mono measure is a thermal receipt.
-pub(super) fn computah(dark: bool) -> ThemeSpec {
+pub(super) fn computah(dark: bool, accent: u32) -> ThemeSpec {
     let d = ThemeDraft::new(dark);
     (if dark {
         d.surfaces(0x101110, 0x101110, 0x171817, 0x171817, 0x1e201e)
-            .inks(0xdfddd6, 0xd99b43)
+            .inks(0xdfddd6, accent)
             .quiet_inks(0x8e8c85, 0x85837c)
             .borders(0x5a5852, 0x343530)
             .shadow(0x050505)
     } else {
         d.surfaces(0xdcdad4, 0xdcdad4, 0xfbfbf9, 0xfbfbf9, 0xfbfbf9)
-            .inks(0x1a1a18, 0x7d4310)
+            .inks(0x1a1a18, accent)
             .quiet_inks(0x55534d, 0x5f5d56)
             .borders(0x1a1a18, 0xb5b3ac)
             .shadow(0x1a1a18)
@@ -263,7 +268,7 @@ pub(super) fn computah(dark: bool) -> ThemeSpec {
 pub(super) fn dither(dark: bool) -> ThemeSpec {
     let d = ThemeDraft::new(dark);
     (if dark {
-        d.surfaces(0x07090d, 0x07090d, 0x0b1016, 0x0f151d, 0x0f1a24)
+        d.surfaces(0x07090d, 0x07090d, 0x0b1016, 0x0f151d, 0x132634)
             .inks(0xe4ebe6, 0xa3d9a5)
             .quiet_inks(0xa9b5af, 0x86938d)
             .print_ink(0xa3d9a5)
@@ -281,7 +286,7 @@ pub(super) fn dither(dark: bool) -> ThemeSpec {
             .label(Family::Mono, 500.0, 0.0)
             .meta(Family::Mono),
     )
-    .idiom(Idiom::new().tab(TabStyle::Underline).badge(BadgeStyle::Outline).marker(Marker::Square))
+    .idiom(Idiom::new().selection(Selection::Outline).tab(TabStyle::Boxed).badge(BadgeStyle::Outline).marker(Marker::Square))
     .accent_selection()
     .atmosphere(Atmosphere::Warp)
     .one_live_field()

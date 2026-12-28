@@ -38,7 +38,7 @@ impl FieldInks {
         let [back, dormant, lit, rim] = if dark {
             [0x07090d, 0x0f1a24, 0x1a4a3a, 0xa3d9a5]
         } else {
-            [0xf2f4f3, 0xdce4e0, 0x0e5a44, 0x13795b]
+            [0xf2f4f3, 0xdce4e0, 0x94c7b1, 0x13795b]
         }
         .map(srgb);
         Self { back, dormant, lit, rim }
@@ -117,10 +117,13 @@ pub fn warp_ground(p: Paint, renderer: RendererKind, phase: &Live<f32>) -> El {
     field(p, renderer, phase, &Live::new(0.), false)
 }
 
-fn field(p: Paint, renderer: RendererKind, phase: &Live<f32>, edge: &Live<f32>, reserve: bool) -> El {
+pub(crate) fn field(p: Paint, renderer: RendererKind, phase: &Live<f32>, edge: &Live<f32>, reserve: bool) -> El {
     let inks = FieldInks::of(p.dark());
+    // The field can burn brighter than a curtain directly beneath small text.
+    let lit = if p.dark() { srgb(0x1e5c47) } else { inks.lit };
+    let crest = if p.dark() { srgb(0x132634) } else { srgb(0xd2dcd7) };
     let art = if renderer.is_cpu() {
-        layer().fill(inks.back).child(dots(crate::color::mix_srgb(inks.dormant, inks.lit, edge.get())))
+        layer().fill(inks.back).child(dots(crate::color::mix_srgb(crest, lit, edge.get())))
     } else {
         layer().fill(inks.back).shader(
             ElementShader::new(&*WARP)
@@ -129,8 +132,9 @@ fn field(p: Paint, renderer: RendererKind, phase: &Live<f32>, edge: &Live<f32>, 
                 .live_f32(edge)
                 .uniform_color(inks.back)
                 .uniform_color(inks.dormant)
-                .uniform_color(inks.lit)
-                .uniform_f32(f32::from(reserve)),
+                .uniform_color(lit)
+                .uniform_f32(f32::from(reserve))
+                .uniform_color(crest),
         )
     };
     slot("warp", art)

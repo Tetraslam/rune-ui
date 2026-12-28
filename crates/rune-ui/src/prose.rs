@@ -64,6 +64,10 @@ impl Headline {
             .wrap()
             .w_full()
             .selectable(true);
+        let title = if p.theme == crate::DirectionTheme::Editorial {
+            let rule = |opacity| rune::el().w_full().h(p.hair).fill(p.text().alpha(opacity)).inert();
+            col().w_full().child(title).child(col().w_full().pt(10.).gap(2.).child(rule(0.38)).child(rule(0.14)))
+        } else { title };
         match self.measure {
             Some(width) => title.max_w(width),
             None => title,

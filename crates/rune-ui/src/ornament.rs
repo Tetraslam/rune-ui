@@ -157,21 +157,13 @@ pub fn selected_gliding(row: El, p: Paint, radius: f32, glide: Option<&str>) -> 
     })
 }
 
-/// How much accent a lit cell adds to Dither's selected row.
-fn grain_strength(p: Paint) -> f32 {
-    if p.dark() { 0.10 } else { 0.12 }
-}
-
 fn selection_shapes(p: Paint, radius: f32, under: impl Fn(&'static str) -> El) -> Vec<(&'static str, El)> {
     let s = p.spec;
     let fill = s.select_fill;
     if p.theme == crate::DirectionTheme::Dither && !selection_is_solid(p) {
-        // An ordered field under clean text, feathered so no cell is cut at the row's
-        // edge, and faint enough that copy still reads where a cell is lit.
-        let print = Print::new(Texture::Warp, s.accent, grain_strength(p));
-        return vec![("select-grain", p.corner(under("select-grain"), radius).fill(fill)
-            .children(material::overlay(print, p.hair, radius).map(|grain| grain.mask_fade_x(8., 8.))))];
+        return vec![("select-rim", p.corner(under("select-rim"), radius).fill(fill).border(p.hair, s.accent.alpha(0.45)))];
     }
+    let fill = if p.theme == crate::DirectionTheme::Editorial && !p.dark() { s.accent.alpha(0.06) } else { fill };
     match s.idiom.selection {
         Selection::Invert => vec![("select-block", p.corner(under("select-block"), radius.min(s.radii.sm)).fill(fill))],
         Selection::Bar => vec![
@@ -370,8 +362,7 @@ mod tests {
                 let p = Paint::themed(theme, dark, Density::Standard, 2.0);
                 let (ink, muted) = selected_inks(p);
                 let fill = p.spec.select_fill;
-                let lit = theme == DirectionTheme::Dither;
-                let ground = if lit { mix_srgb(fill, p.spec.accent, grain_strength(p)) } else { fill };
+                let ground = fill;
                 let on = crate::color::wcag(ink, ground);
                 assert!(on >= 4.5, "{} dark={dark}: selected ink {on:.2}", theme.id());
                 let quiet = crate::color::wcag(muted, ground);

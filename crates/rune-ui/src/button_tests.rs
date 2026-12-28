@@ -402,6 +402,32 @@ fn labels_read_at_rest_hovered_and_pressed_in_every_direction() {
 }
 
 #[test]
+fn dither_curtain_travels_from_the_left_and_reverses_without_layout() {
+    let p = Paint::themed(Dither, true, Density::Standard, 1.25);
+    let mut rt = Runtime::new(p, |p, _| {
+        col().size(240., 90.).child(Button::new("Send").key("send").build(*p).w(180.))
+    }, (240., 90.), Env::new(true, 1.25));
+    rt.check_live_only(false);
+    let advance = |rt: &mut Runtime<Paint>, n| {
+        for _ in 0..n { rt.frame(1. / 120.); }
+        rt.presented("wash").unwrap().0
+    };
+    rt.pointer_move(210., 70.);
+    let rest = advance(&mut rt, 40);
+    let stats = (rt.stats.rebuilds, rt.stats.relayouts);
+    let baseline = rt.presented("label").unwrap().0[1];
+    rt.pointer_move(100., 16.);
+    let middle = advance(&mut rt, 7);
+    let end = advance(&mut rt, 40);
+    assert!(rest[2] < middle[2] && middle[2] < end[2], "{rest:?} {middle:?} {end:?}");
+    assert!((middle[0] - end[0]).abs() < 0.1);
+    assert!(rt.presented("label").unwrap().0[1] < baseline);
+    rt.pointer_move(210., 70.);
+    assert_eq!(advance(&mut rt, 40), rest);
+    assert_eq!(stats, (rt.stats.rebuilds, rt.stats.relayouts));
+}
+
+#[test]
 fn dither_draws_the_curtain_under_the_copy() {
     for dark in [false, true] {
         let p = Paint::themed(Dither, dark, Density::Standard, 2.0);

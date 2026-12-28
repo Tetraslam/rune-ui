@@ -6,7 +6,7 @@ use rune::{Color, El, Icon, IntoPressHandler, Shadow, Tx, TxHandler, icon, row, 
 use rune_headless::format_shortcut;
 use rune_kit::{ButtonMetrics, ControlSize, RollingText};
 
-use crate::DirectionTheme::{Computah, Dither, Drafting, Specimen, Studio};
+use crate::DirectionTheme::{Computah, Dither, Drafting, Editorial, Specimen, Studio};
 use crate::color::mix_srgb;
 use crate::interact;
 use crate::motion;
@@ -37,7 +37,7 @@ impl ButtonTone {
         let (white, black) = (Color::WHITE, Color::BLACK);
         let signal = p.k.c.danger.icon;
         // Drawn directions rule a button off in one line; lit ones catch light along the top.
-        let ruled = matches!(p.theme, Specimen | Drafting | Computah);
+        let ruled = matches!(p.theme, Editorial | Specimen | Drafting | Computah);
         let contact = |dark_a: f32, light_a: f32| (!ruled).then(|| s.shadow_color.alpha(if dark { dark_a } else { light_a }));
         let mut m = match self {
             Self::Primary => {
@@ -108,6 +108,15 @@ impl ButtonTone {
             }
         };
         match (p.theme, self) {
+            (Editorial, Self::Primary) if dark => {
+                m.hover = mix_srgb(m.fill, white, 0.08);
+                m.pressed = mix_srgb(m.fill, black, 0.06);
+            }
+            (Drafting, Self::Neutral) => {
+                m.fill = Color::TRANSPARENT;
+                m.hover = s.ink.alpha(0.06);
+                m.pressed = s.ink.alpha(0.11);
+            }
             // Danger keeps its own signal: the wash deepens under the curtain's edge.
             (Dither, Self::Danger) => {}
             (Dither, Self::Primary) => {
@@ -228,6 +237,7 @@ fn face(el: El, p: Paint, m: ButtonMaterial, radius: f32) -> El {
     let mut el = el.fill(m.fill);
     let line = if p.theme == Computah { 1.0 } else { p.hair };
     el = match m.rim {
+        Some((_, bottom)) if p.theme == Drafting && m.fill == Color::TRANSPARENT => el.border_sides([0., 0., line, 0.], bottom),
         Some((top, bottom)) if top == bottom => el.border(line, top),
         Some((top, bottom)) => el.border_gradient(line, top, bottom),
         None => el,
@@ -241,6 +251,27 @@ fn face(el: El, p: Paint, m: ButtonMaterial, radius: f32) -> El {
     el
 }
 
+/// Animate only the paint width. The stationary host sees the whole hit area
+/// even when the cloth is fully furled. No sibling ever reflows.
+pub(crate) fn curtain(host: El, p: Paint, fill: Color, radius: f32, lift: Option<rune::Live<[f32; 2]>>) -> El {
+    let layer = || rune::el().absolute(0., 0.).w_full().h_full().a11y_hidden();
+    let (arrive, leave) = interact::hover_curves(p);
+    let width = rune::Live::new(0.);
+    let cloth = layer().key("wash").fill(fill).origin(0., 0.5)
+        .live_w_frac(width.smooth_with(arrive).rest_with(leave));
+    let curtain = p.corner(layer().key("curtain"), radius).clip_rounded(p.round(radius))
+        .group_opacity(0., 1.)
+        .fill(p.spec.accent.alpha(0.05))
+        .child(cloth)
+        .child(p.corner(layer(), radius).border(p.hair, p.spec.accent.alpha(0.45)));
+    host.hover_group().hover_motion(arrive, leave).child(curtain)
+        .on_hover_change_any(move |on, tx| {
+            width.set(f32::from(on));
+            if let Some(lift) = &lift { lift.set([0., -f32::from(on)]); }
+            tx.live_only();
+        })
+}
+
 /// Dither's answer: the curtain and the halo go under whatever `el` already holds. A press
 /// darkens the whole face, since an overlay would lie beneath the curtain.
 fn ignite(mut el: El, p: Paint, m: ButtonMaterial, radius: f32) -> El {
@@ -248,12 +279,12 @@ fn ignite(mut el: El, p: Paint, m: ButtonMaterial, radius: f32) -> El {
     let content = std::mem::take(&mut el.children);
     // Danger's hover is a wash; the curtain needs the colour it lands on.
     let cloth = rune_kit::over(m.hover, rune_kit::over(m.fill, p.spec.bg_panel));
-    el.hover_group()
-        .hover_motion(arrive, leave)
+    let lift = rune::Live::new([0., 0.]);
+    curtain(el, p, cloth, radius, Some(lift.clone()))
         .press_brightness(0.92)
-        .child(interact::sweep(p, cloth, radius))
-        .child(interact::halo(p, radius))
-        .children(content)
+        .child(p.corner(rune::el().key("halo").absolute(0., 0.).w_full().h_full().a11y_hidden(), radius)
+            .shadow(0., 18., p.spec.accent.alpha(0.18)).group_opacity(0., 1.))
+        .children(content.into_iter().map(|part| part.live_offset(lift.smooth_with(arrive).rest_with(leave))))
 }
 
 pub(crate) fn retune_kit(k: &mut rune_kit::Kit, spec: &ThemeSpec) {
@@ -505,7 +536,7 @@ impl Button {
 
         let radius = if self.circle { height / 2. } else { size.radius(p) };
         let mut el = face(el, p, m, radius);
-        if self.circle { el = el.radius(radius); }
+        if self.circle && p.theme != Editorial { el = el.radius(radius); }
         if ringed {
             let ring = rune::el().key("default-ring").pin(Some(-3.5), Some(-3.5), Some(-3.5), Some(-3.5));
             el = el.child(ring.radius(radius + 3.5).border(1.5, p.text()).inert().a11y_hidden());
@@ -535,7 +566,7 @@ impl Button {
         if let Some(press) = self.press {
             el = el.on_press(press);
         }
-        motion::tactile_press(el, p)
+        motion::tactile_press(el.cursor(rune::Cursor::Pointer), p)
     }
 }
 

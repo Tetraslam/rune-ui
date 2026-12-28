@@ -16,7 +16,7 @@ use crate::color::{mix_srgb, srgb};
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
 
-pub use directions::{DirectionTheme, SpecimenPalette, THEME_COUNT};
+pub use directions::{ComputahAccent, DirectionTheme, SpecimenPalette, THEME_COUNT};
 pub use profiles::{COMPACT, ROOMY, STANDARD};
 pub use spec::{
     Atmosphere, BadgeStyle, Block, ChartStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, Material, MotionProfile, NavMark,
@@ -211,16 +211,19 @@ type KitSlot = [[OnceLock<Box<Kit>>; 2]; 3];
 
 /// Cached [`Kit`] for a `(DirectionTheme, dark, Density)` tuple and the active blend mode.
 pub fn kit_for(theme: DirectionTheme, dark: bool, density: Density) -> &'static Kit {
-    resolve(theme, dark, density, SpecimenPalette::default()).1
+    resolve(theme, dark, density, SpecimenPalette::default(), ComputahAccent::default()).1
 }
 
 // A specimen is a complete appearance. Index both caches by the same recipe so a
 // palette change cannot leave kit controls in the previous palette's colors.
-fn resolve(theme: DirectionTheme, dark: bool, density: Density, palette: SpecimenPalette) -> (&'static ThemeSpec, &'static Kit) {
+fn resolve(theme: DirectionTheme, dark: bool, density: Density, palette: SpecimenPalette, accent: ComputahAccent) -> (&'static ThemeSpec, &'static Kit) {
     const fn empty_slot() -> KitSlot { [const { [const { OnceLock::new() }; 2] }; 3] }
     static DIRECTIONS: [[KitSlot; 2]; THEME_COUNT] = [const { [const { empty_slot() }; 2] }; THEME_COUNT];
     static PALETTES: [KitSlot; SpecimenPalette::ALL.len()] = [const { empty_slot() }; SpecimenPalette::ALL.len()];
-    let (spec, slots) = if theme == DirectionTheme::Specimen {
+    static HIGHLIGHTS: [[KitSlot; 2]; ComputahAccent::ALL.len()] = [const { [const { empty_slot() }; 2] }; ComputahAccent::ALL.len()];
+    let (spec, slots) = if theme == DirectionTheme::Computah {
+        (accent.spec(dark), &HIGHLIGHTS[accent as usize][usize::from(dark)])
+    } else if theme == DirectionTheme::Specimen {
         let palette = palette.for_dark(dark);
         (ThemeSpec::for_specimen_palette(palette), &PALETTES[palette.index()])
     } else {
@@ -248,6 +251,11 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     k.c.page = spec.bg_window;
     k.c.bg_deep = spec.bg_window;
     k.c.bg_base = spec.bg_panel;
+    // A veil of the field's paper quiets the pattern without turning mineral
+    // white into gray or the deep blue ground into dead black.
+    if spec.atmosphere == Atmosphere::Warp {
+        k.c.scrim = spec.bg_window.alpha(if spec.dark { 0.55 } else { 0.32 });
+    }
     k.c.layer_01 = spec.bg_card;
     k.c.layer_02 = spec.bg_control;
     k.c.layer_03 = mix_srgb(spec.bg_control, spec.ink, 0.06);
@@ -399,6 +407,7 @@ pub const SECTION_LABEL_LINE: f32 = 16.0;
 /// density, display scale, responsive breakpoint, and motion preference.
 #[derive(Clone, Copy, Debug)]
 pub struct Paint {
+    pub(crate) field_clock: Option<(u64, bool)>,
     /// Active backend for renderer-specific fallback art. Context-free paints assume GPU.
     pub renderer: rune::RendererKind,
     pub theme: DirectionTheme,
@@ -427,18 +436,23 @@ impl Paint {
 
     /// Use the preferred specimen or its nearest relative in the requested appearance.
     pub fn themed_with_palette(theme: DirectionTheme, dark: bool, density: Density, scale: f32, palette: SpecimenPalette) -> Self {
+        Self::themed_with_inks(theme, dark, density, scale, palette, ComputahAccent::default())
+    }
+
+    fn themed_with_inks(theme: DirectionTheme, dark: bool, density: Density, scale: f32, palette: SpecimenPalette, accent: ComputahAccent) -> Self {
         let scale = if scale > 0.0 { scale } else { 1.0 };
-        let (spec, k) = resolve(theme, dark, density, palette);
+        let (spec, k) = resolve(theme, dark, density, palette, accent);
         let mut m = density.metrics();
         m.radii = spec.radii;
         Self {
+            field_clock: None,
             theme,
             spec,
             k,
             ink2: spec.ink_muted,
             ink3: if theme == DirectionTheme::Studio { srgb(if dark { 0x8b8881 } else { 0x7b7e87 }) } else { spec.ink_faint },
             ink4: spec.ink_ghost,
-            line: if theme == DirectionTheme::Studio { spec.ink.alpha(if dark { 0.07 } else { 0.075 }) } else { spec.border },
+            line: if theme == DirectionTheme::Editorial { spec.ink.alpha(0.11) } else if theme == DirectionTheme::Studio { spec.ink.alpha(if dark { 0.07 } else { 0.075 }) } else { spec.border },
             edge: if theme == DirectionTheme::Studio { spec.ink.alpha(if dark { 0.09 } else { 0.10 }) } else { spec.border_strong },
             shadow: spec.shadow_color,
             renderer: rune::RendererKind::Gpu,
@@ -462,7 +476,11 @@ impl Paint {
     }
 
     pub fn from_cx_with_palette<S>(cx: &rune::Cx<S>, theme: DirectionTheme, dark: Option<bool>, density: Density, palette: SpecimenPalette) -> Self {
-        let mut p = Self::themed_with_palette(theme, dark.unwrap_or_else(|| cx.system_dark()), density, cx.env().scale, palette);
+        Self::from_cx_with_inks(cx, theme, dark, density, palette, ComputahAccent::default())
+    }
+
+    pub(crate) fn from_cx_with_inks<S>(cx: &rune::Cx<S>, theme: DirectionTheme, dark: Option<bool>, density: Density, palette: SpecimenPalette, accent: ComputahAccent) -> Self {
+        let mut p = Self::themed_with_inks(theme, dark.unwrap_or_else(|| cx.system_dark()), density, cx.env().scale, palette, accent);
         p.layout = ShellLayout::measure(cx);
         p.renderer = cx.renderer_kind();
         p.reduced_motion = cx.is_reduced_motion();
@@ -472,6 +490,12 @@ impl Paint {
     /// Entry point using the default direction theme.
     pub fn from_cx<S>(cx: &rune::Cx<S>, dark: Option<bool>, density: Density) -> Self {
         Self::from_cx_themed(cx, DirectionTheme::default(), dark, density)
+    }
+
+    /// Stable category ink, independent of which command or row is highlighted.
+    pub fn categorical_ink(self, index: usize) -> Color {
+        let inks = ComputahAccent::ALL;
+        srgb(inks[index % inks.len()].rgb(self.dark()))
     }
 
     pub fn with_layout(mut self, layout: ShellLayout) -> Self {
@@ -492,7 +516,7 @@ impl Paint {
     /// past the direction's largest corner otherwise, so a control cut for a soft theme never
     /// arrives rounder than the surfaces around it.
     pub fn round(self, radius: f32) -> f32 {
-        if self.theme == DirectionTheme::Drafting { return radius.clamp(0., 2.); }
+        if matches!(self.theme, DirectionTheme::Drafting | DirectionTheme::Editorial) { return radius.clamp(0., 2.); }
         let xl = self.spec.radii.xl;
         if xl <= 0.0 || radius <= 0.0 { 0.0 } else { radius.min((xl * 1.25).max(xl + 2.0)) }
     }
@@ -559,6 +583,9 @@ impl Paint {
 
     /// Row description, note, and secondary copy.
     pub fn description(self) -> TextStyle {
+        if self.theme == DirectionTheme::Editorial {
+            return TextStyle { italic: true, variations: "'opsz' 14", ..TextStyle::new(14., 430.).family(crate::fonts::SERIF).lh(18.) };
+        }
         let tv = self.spec.type_voice;
         let size = tv.size(12.0);
         TextStyle::new(size, tv.body_weight).features(features(tv.body_family)).family(tv.body_family).lh((size * 1.36).round()).tracking(0.0)
@@ -596,7 +623,8 @@ impl Paint {
 
     /// Document or hero headline leading its own column.
     pub fn headline(self) -> TextStyle {
-        self.display_face(22.0, 28.0)
+        let face = self.display_face(22.0, 28.0);
+        if self.theme == DirectionTheme::Editorial { face.tracking(-0.45) } else { face }
     }
 
     /// Long-form content: the face, size and leading the direction reads in.
