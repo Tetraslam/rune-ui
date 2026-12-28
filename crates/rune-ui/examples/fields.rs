@@ -49,9 +49,7 @@ fn app() -> App<State> {
     .prewarm_shaders(field::shaders())
 }
 fn main() {
-    if std::env::args().any(|a| a == "--out") {
-        app().run();
-    }
+    app().run();
 }
 
 #[cfg(test)]
