@@ -8,9 +8,18 @@ use crate::{
     icons,
     layers::{DismissReason, FocusReturn, Layer, LayerKind, LayerStack, ModalScope},
 };
+use crate::theme::ComputahAccent;
 use rune::{Cx, El, Icon, Key, KeyEvent, Spring, Tx, col, el, icon, row, text};
 
+use crate::atmosphere::{DITHER_WAKE, FieldClock};
+
 pub struct WorkspaceState {
+    pub computah_accent: ComputahAccent,
+    /// Integrated angle shared by the backdrop and any host-supplied hero fields.
+    pub dither_phase: rune::Live<f32>,
+    pub dither_clock: std::sync::Arc<FieldClock>,
+    pub dither_rate: f64,
+    pub dither_last_t: Option<f64>,
     pub theme: DirectionTheme,
     pub specimen_palette: SpecimenPalette,
     pub dark: Option<bool>,
@@ -26,9 +35,15 @@ pub struct WorkspaceState {
 
 impl WorkspaceState {
     pub fn new(theme: DirectionTheme, dark: bool) -> Self {
+        let dither_phase = rune::Live::new(0.);
         Self {
             theme,
-            specimen_palette: SpecimenPalette::default(),
+            specimen_palette: SpecimenPalette::default().for_dark(dark),
+            computah_accent: ComputahAccent::default(),
+            dither_clock: FieldClock::new(dither_phase.clone()),
+            dither_phase,
+            dither_rate: 0.2,
+            dither_last_t: None,
             dark: Some(dark),
             density: theme.recommended_density(),
             shell: theme.recommended_shell(),
@@ -57,6 +72,11 @@ impl WorkspaceState {
             _ => default_dark,
         };
         let mut ws = Self::new(theme, dark);
+        if let Ok(id) = std::env::var("RUNE_COMPUTAH_ACCENT")
+            && let Some(accent) = ComputahAccent::parse(&id)
+        {
+            ws.computah_accent = accent;
+        }
         if let Ok(id) = std::env::var("RUNE_SPECIMEN_PALETTE")
             && let Some(palette) = SpecimenPalette::parse(id.trim())
         {
@@ -116,6 +136,9 @@ impl WorkspaceState {
     pub fn toggle_dark(&mut self, tx: &mut Tx) {
         let dark = !self.is_dark();
         if self.theme == DirectionTheme::Specimen {
+            if matches!(self.specimen_palette, SpecimenPalette::OxidePhosphor | SpecimenPalette::BraunPutty) {
+                self.specimen_palette = self.specimen_palette.for_dark(dark);
+            }
             tx.instant();
         } else {
             tx.color_motion(Spring::new(0.15, 0.0));
@@ -129,7 +152,11 @@ impl WorkspaceState {
     }
 
     pub fn paint<S>(&self, cx: &Cx<S>) -> Paint {
-        Paint::from_cx_with_palette(cx, self.theme, self.dark, self.density, self.specimen_palette)
+        let mut p = Paint::from_cx_with_inks(cx, self.theme, self.dark, self.density, self.specimen_palette, self.computah_accent);
+        if self.theme == DirectionTheme::Dither && !p.renderer.is_cpu() {
+            p.field_clock = Some((self.dither_clock.bind(), !p.reduced_motion && cx.window_focused()));
+        }
+        p
     }
 
     /// Use `layers.hit(key)` as the visibility predicate when mounting the panel.
@@ -266,8 +293,33 @@ impl WorkspaceState {
         true
     }
 
+    fn drift(&mut self, now: f64, tx: &mut Tx) {
+        if self.theme != DirectionTheme::Dither || !self.dither_clock.mounted() {
+            self.dither_last_t = None;
+            self.dither_rate = 0.2;
+            return;
+        }
+        let last = self.dither_last_t.unwrap_or(now);
+        let dt = (now - last).clamp(0., 0.1);
+        self.dither_last_t = Some(now);
+        let active = tx.is_hovered("sidebar") || (tx.focus_visible() && tx.focus_within("sidebar"));
+        let target = if active { 0.6 } else { 0.2 };
+        // Integrate the exponential speed ramp analytically. Changing direction never
+        // multiplies the elapsed clock by a new speed or jumps the wave front.
+        let tau = 0.15;
+        let old = self.dither_rate;
+        self.dither_rate = target + (old - target) * (-dt / tau).exp();
+        let angle = f64::from(self.dither_phase.get()) + target * dt + tau * (old - self.dither_rate);
+        self.dither_phase.set(angle.rem_euclid(std::f64::consts::TAU) as f32);
+        self.dither_clock.edge.set(((self.dither_rate - 0.2) / 0.4) as f32);
+        tx.wake_at_key(DITHER_WAKE, now + 1. / 120.);
+        // Returning false from poll keeps this live-only. Don't mark the shared
+        // transaction: the host can still advance a replay or a toast this frame.
+    }
+
     pub fn tick(&mut self, now: f64, tx: &mut Tx, extra: &mut [&mut dyn Tickable]) -> bool {
         self.now = now;
+        self.drift(now, tx);
         let mut changed = self.toasts.tick(now, tx) | self.commands.tick(now, tx);
         for item in extra {
             changed |= item.tick(now, tx);
@@ -284,6 +336,9 @@ impl WorkspaceState {
                 .submenu(),
             PaletteItem::new("specimen-palette", "Specimen palette", "Appearance")
                 .subtitle(self.specimen_palette.for_dark(self.is_dark()).label())
+                .submenu(),
+            PaletteItem::new("computah-highlight", "Computah highlight", "Appearance")
+                .subtitle(self.computah_accent.label())
                 .submenu(),
             PaletteItem::new("appearance", "Change appearance", "Appearance")
                 .icon(if self.is_dark() {
@@ -333,6 +388,14 @@ impl WorkspaceState {
                     )
                 }).collect(),
             ),
+            "computah-highlight" => PaletteStep::new(
+                "computah-highlight",
+                "Computah highlight",
+                ComputahAccent::ALL.into_iter().map(|accent| {
+                    mark(PaletteItem::new(format!("computah:{}", accent.id()), accent.label(), "Computah"),
+                        self.computah_accent == accent)
+                }).collect(),
+            ),
             "density" => PaletteStep::new(
                 "density",
                 "Density",
@@ -374,6 +437,10 @@ impl WorkspaceState {
             self.palette.push_step(step);
         } else if let Some(theme) = id.strip_prefix("theme:").and_then(DirectionTheme::from_id) {
             self.set_theme(theme);
+        } else if let Some(accent) = id.strip_prefix("computah:").and_then(ComputahAccent::parse) {
+            self.computah_accent = accent;
+            if self.theme != DirectionTheme::Computah { self.set_theme(DirectionTheme::Computah); }
+            tx.instant();
         } else if let Some(palette) = id.strip_prefix("specimen:").and_then(SpecimenPalette::parse) {
             self.set_specimen_palette(palette);
             tx.instant();
@@ -909,6 +976,64 @@ mod tests {
         ws: WorkspaceState,
         ran: bool,
     }
+
+    #[test]
+    fn focused_workspace_drifts_without_view_or_layout_work() {
+        let size = (1120., 700.);
+        let spec = rune::AppSpec {
+            poll: Some(|s: &mut Host, now, tx| s.ws.tick(now, tx, &mut [])),
+            ..rune::AppSpec::new("Drift", size, || Host {
+                ws: WorkspaceState::new(DirectionTheme::Dither, true),
+                ran: false,
+            }, view)
+        };
+        let mut rt = rune::App::new(spec).headless_runtime(size, Env::new(true, 1.25));
+        rt.set_renderer_kind(rune::RendererKind::Gpu);
+        let advance = |rt: &mut Runtime<Host>| {
+            for _ in 0..120 { rt.frame(1. / 120.); }
+        };
+        advance(&mut rt);
+        assert_eq!(rt.state.ws.dither_phase.get(), 0.);
+        rt.window_focus(true);
+        advance(&mut rt);
+        for (key, rate) in [("compose", 0.6), ("body-control", 0.2)] {
+            let [x, y, w, h] = rt.presented(key).unwrap().0;
+            rt.pointer_move(x + w / 2., y + h / 2.);
+            advance(&mut rt);
+            let stats = (rt.stats.rebuilds, rt.stats.relayouts);
+            let before = rt.state.ws.dither_phase.get();
+            advance(&mut rt);
+            let distance = rt.state.ws.dither_phase.get() - before;
+            assert!((distance - rate).abs() < 0.015, "{key}: {distance}");
+            assert_eq!(stats, (rt.stats.rebuilds, rt.stats.relayouts));
+        }
+        rt.window_focus(false);
+        advance(&mut rt);
+        let stopped = rt.state.ws.dither_phase.get();
+        rt.set_system_reduced_motion(true);
+        rt.window_focus(true);
+        advance(&mut rt);
+        assert_eq!(rt.state.ws.dither_phase.get(), stopped);
+        assert!(rt.next_wake().is_none());
+    }
+
+    #[test]
+    fn computah_submenu_keeps_the_highlight_across_polarities() {
+        let mut ws = workspace();
+        let mut tx = Tx::default();
+        assert!(ws.run_builtin("computah-highlight", &mut tx));
+        let choices = ws.palette.active_items(&[]).to_vec();
+        assert_eq!(choices.len(), ComputahAccent::ALL.len());
+        ws.palette.close();
+        for (item, accent) in choices.iter().zip(ComputahAccent::ALL) {
+            assert_eq!(ComputahAccent::parse(accent.label()), Some(accent));
+            assert!(ws.run_builtin(&item.id, &mut tx));
+            assert_eq!(ws.theme, DirectionTheme::Computah);
+            ws.toggle_dark(&mut tx);
+            assert_eq!(ws.computah_accent, accent);
+        }
+    }
+
     fn view(s: &Host, cx: &mut Cx<Host>) -> El {
         let body = el().key("body-control").size(140., 40.).focusable(true);
         AppFrame::new("Mail", s, crate::lens!(Host=>ws), body)

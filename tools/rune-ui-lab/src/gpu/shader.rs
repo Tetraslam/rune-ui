@@ -172,10 +172,61 @@ pub fn proof(scale: f32) -> Result {
     }
     s.finish()?;
     if errors.is_empty() {
-        Ok(())
+        workspace_drift(scale)
     } else {
         Err(errors.join("; "))
     }
+}
+
+/// Exercise the real shell and poll path, not just the isolated shader uniforms.
+fn workspace_drift(scale: f32) -> Result {
+    let mut s = rune_ui_showcase::app().headless_stepper(
+        HeadlessStepperConfig::default().size(1120., 700.).scale(scale).settle_passes(0),
+    )?;
+    s.runtime_mut().check_live_only(false);
+    s.runtime_mut().update(|app, tx| {
+        app.set_theme(DirectionTheme::Dither);
+        app.dark = Some(true);
+        tx.instant();
+    });
+    s.runtime_mut().window_focus(true);
+    s.step_frames(60)?;
+    let [x, y, w, h] = s.runtime().presented("compose").ok_or("missing compose button")?.0;
+    for (name, point, speed) in [
+        ("drift", (780., 100.), 0.2),
+        ("lit", (x + w / 2., y + h / 2.), 0.6),
+    ] {
+        s.runtime_mut().pointer_move(point.0, point.1);
+        s.step_frames(60)?;
+        let before = s.read_rgba_buffer()?;
+        let stats = (s.runtime().stats.rebuilds, s.runtime().stats.relayouts);
+        let phase = s.state().dither_phase.get();
+        s.step_frames(15)?;
+        let after = s.read_rgba_buffer()?;
+        let rt = s.runtime();
+        let delta = (rt.stats.rebuilds - stats.0, rt.stats.relayouts - stats.1);
+        // Empty sidebar below navigation, clear of controls and their transitions.
+        let mut changed = 0;
+        for y in (380. * scale) as u32..(540. * scale) as u32 {
+            for x in 0..(200. * scale) as u32 {
+                changed += usize::from(before.pixel(x, y) != after.pixel(x, y));
+            }
+        }
+        let rate = s.state().dither_rate;
+        let report = format!("workspace {name} rate={rate:.3} changed={changed} rebuilds={} relayouts={}", delta.0, delta.1);
+        println!("{report}");
+        if (rate - speed).abs() > 0.02 || s.state().dither_phase.get() == phase || changed < 10 || delta != (0, 0) {
+            return Err(report);
+        }
+    }
+    s.runtime_mut().window_focus(false);
+    s.step_frames(30)?;
+    let phase = s.state().dither_phase.get();
+    s.step_frames(10)?;
+    if s.state().dither_phase.get() != phase || s.runtime().next_wake().is_some() {
+        return Err("workspace clock did not park on blur".into());
+    }
+    s.finish()
 }
 #[test]
 fn panels_are_separated_by_gutters() {

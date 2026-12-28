@@ -115,7 +115,7 @@ impl DirectionTheme {
         CACHE[self.index()][usize::from(dark)].get_or_init(|| match self {
             Self::Editorial => recipes::editorial(dark),
             Self::Drafting => recipes::drafting(dark),
-            Self::Computah => recipes::computah(dark),
+            Self::Computah => recipes::computah(dark, ComputahAccent::default().rgb(dark)),
             Self::Dither => recipes::dither(dark),
             Self::Studio | Self::Specimen => recipes::studio(dark),
         })
@@ -268,14 +268,15 @@ impl SpecimenPalette {
             return self;
         }
         match self {
-            Self::OxidePhosphor | Self::GraphiteMint => Self::LabAlabaster,
+            Self::OxidePhosphor => Self::BraunPutty,
+            Self::GraphiteMint => Self::LabAlabaster,
             Self::TungstenAmber | Self::TitaniumOlive | Self::VolcanicOchre => Self::ParchmentUmber,
             Self::AerospaceCobalt | Self::OscilloscopeMono | Self::AnodizedSlate => Self::SilverAnode,
             Self::TektronixCyan => Self::SandstoneTeal,
             Self::CopperLab | Self::SaffronCarbon => Self::BraunPutty,
             Self::SignalCrimson => Self::SwissRed,
             Self::CobaltNight => Self::CeramicIvory,
-            Self::BraunPutty => Self::SaffronCarbon,
+            Self::BraunPutty => Self::OxidePhosphor,
             Self::CeramicIvory => Self::CobaltNight,
             Self::SwissRed => Self::SignalCrimson,
             Self::LabAlabaster => Self::OxidePhosphor,
@@ -293,5 +294,54 @@ impl ThemeSpec {
         static CACHE: [OnceLock<ThemeSpec>; SpecimenPalette::ALL.len()] =
             [const { OnceLock::new() }; SpecimenPalette::ALL.len()];
         CACHE[palette.index()].get_or_init(|| recipes::specimen(palette))
+    }
+}
+
+/// Highlight inks for Computah. Status colours remain independent of the chosen ink.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(usize)]
+pub enum ComputahAccent {
+    #[default]
+    Umber,
+    SlateIndigo,
+    DustySage,
+    MutedPlum,
+    Terracotta,
+    Graphite,
+}
+
+impl ComputahAccent {
+    pub const ALL: [Self; 6] = [Self::Umber, Self::SlateIndigo, Self::DustySage, Self::MutedPlum, Self::Terracotta, Self::Graphite];
+
+    pub const fn label(self) -> &'static str {
+        ["Umber", "Slate Indigo", "Dusty Sage", "Muted Plum", "Terracotta", "Graphite"][self as usize]
+    }
+
+    pub const fn id(self) -> &'static str {
+        ["umber", "slate-indigo", "dusty-sage", "muted-plum", "terracotta", "graphite"][self as usize]
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        let key = name.trim().replace(['-', '_', ' '], "");
+        Self::ALL.into_iter().find(|a| a.id().replace('-', "").eq_ignore_ascii_case(&key))
+    }
+
+    pub(super) const fn rgb(self, dark: bool) -> u32 {
+        let pair = match self {
+            Self::Umber => [0x6e4b2a, 0xc99b63],
+            Self::SlateIndigo => [0x3b4f73, 0x8fa8d6],
+            Self::DustySage => [0x3b5e4c, 0x86b59c],
+            Self::MutedPlum => [0x65425a, 0xbe92b0],
+            Self::Terracotta => [0x8a4736, 0xd48a76],
+            Self::Graphite => [0x3a3a36, 0xa6a49c],
+        };
+        pair[dark as usize]
+    }
+
+    pub fn spec(self, dark: bool) -> &'static ThemeSpec {
+        static CACHE: [[OnceLock<ThemeSpec>; 2]; ComputahAccent::ALL.len()] =
+            [const { [const { OnceLock::new() }; 2] }; ComputahAccent::ALL.len()];
+        if self == Self::default() { return DirectionTheme::Computah.spec(dark); }
+        CACHE[self as usize][usize::from(dark)].get_or_init(|| recipes::computah(dark, self.rgb(dark)))
     }
 }

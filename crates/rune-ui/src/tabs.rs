@@ -118,6 +118,7 @@ impl TabBar {
             let mut tab = row()
                 .key(format!("tab-{}", item.id))
                 .role("tab")
+                .cursor(rune::Cursor::Pointer)
                 .a11y_selected(on)
                 .w(width)
                 .h(h)
@@ -136,9 +137,17 @@ impl TabBar {
             if on {
                 match style {
                     TabStyle::Invert => tab = p.corner(tab, radius).fill(spec.primary_fill),
-                    TabStyle::Boxed => tab = p.corner(tab, radius).fill(spec.select_fill).border(p.hair, spec.border_strong),
+                    TabStyle::Boxed => {
+                        let rim = if p.theme == Dither { spec.accent.alpha(0.45) } else { spec.border_strong };
+                        tab = p.corner(tab, radius).fill(spec.select_fill).border(p.hair, rim);
+                    }
                     TabStyle::Underline => {
-                        let rule = plate().absolute(left, STRIP_PAD + h - 2.).h(2.).fill(spec.accent);
+                        let depth = match p.theme {
+                            crate::DirectionTheme::Editorial => 1.5,
+                            crate::DirectionTheme::Drafting => p.hair,
+                            _ => 2.,
+                        };
+                        let rule = plate().absolute(left, STRIP_PAD + h - depth).h(depth).fill(spec.accent);
                         strip = strip.child(crate::motion::underlay(rule, p));
                     }
                     _ => {
@@ -152,11 +161,15 @@ impl TabBar {
                 let (arrive, leave) = if style == TabStyle::Invert { cut } else { interact::hover_curves(p) };
                 tab = p.corner(tab.hover_group(), radius).hover_motion(arrive, leave);
                 tab = match style {
-                    _ if p.theme == Dither => tab.child(interact::sweep(p, interact::curtain(p, spec.bg_panel), radius)),
                     TabStyle::Invert => tab.hover_fill(p.text()),
                     TabStyle::Underline => tab,
                     _ => tab.hover_fill(p.k.c.hover),
                 };
+            }
+            // Selection changes the ground, never the identity of the moving wash.
+            if p.theme == Dither {
+                tab = crate::button::curtain(tab, p, interact::curtain(p, spec.bg_panel), radius, None)
+                    .child(interact::halo(p, radius));
             }
             left += width + gap;
             // Unselected copy takes the hover in its ink: paper on Computah's reversed ground, full

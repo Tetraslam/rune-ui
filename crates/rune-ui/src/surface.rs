@@ -151,7 +151,7 @@ pub(crate) fn sheet_print(p: Paint) -> Option<El> {
         return None;
     }
     let sheet = el().key("sheet-print").absolute(0., 0.).w_full().h_full().inert().a11y_hidden();
-    let mut sheet = material::printed(sheet, Print::new(Texture::Grid, p.text(), 0.16), p.hair, 0.);
+    let mut sheet = material::printed(sheet, Print::new(Texture::Grid, p.text(), 0.075), p.hair, 0.);
     for (left, top) in [(true, true), (false, true), (true, false), (false, false)] {
         let ink = if left && top { p.spec.accent } else { p.ink4 };
         let at = |on: bool| on.then_some(2.);
@@ -221,10 +221,14 @@ pub fn control_contact(p: Paint) -> Color {
 /// A surface that takes something from the reader (a field, a search box). Characters always
 /// stand on a clean ground; Dither keeps its grain in the focus rim.
 pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
+    if p.theme == DirectionTheme::Drafting {
+        let ink = if active { p.spec.accent } else { control_rim(p).0 };
+        return el.border_sides([0., 0., p.hair, 0.], ink);
+    }
     let key = el.key_ref().map(str::to_owned);
     let el = p.corner(el, radius).fill(control_fill(p, active)).border(p.hair, control_rim(p).0);
     match p.theme {
-        DirectionTheme::Studio | DirectionTheme::Editorial => el.shadow(1.0, 2.0, control_contact(p)),
+        DirectionTheme::Studio => el.shadow(1.0, 2.0, control_contact(p)),
         DirectionTheme::Dither => el.children(key.map(|key| dither_rim(p, key, radius))),
         _ => el,
     }
