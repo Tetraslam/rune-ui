@@ -199,7 +199,7 @@ impl NavItem {
             item = item.current(Current::Page);
         }
         if let Some(press) = self.press {
-            item = item.on_press(press);
+            item = item.cursor(rune::Cursor::Pointer).on_press(press);
         }
         // A click selects the page without leaving a ring behind; Tab still lands here.
         item.focusable(true)

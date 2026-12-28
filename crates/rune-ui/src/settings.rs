@@ -3,6 +3,8 @@
 //! sections of raised cards, rows on one text rail, inline selects, and feathered disclosures.
 
 mod controls;
+mod navigation;
+pub use navigation::{SettingsKeys, SettingsNav};
 mod nav;
 mod shell;
 mod shell_style;
@@ -315,6 +317,9 @@ impl SettingsRow {
                 if let Some(said) = said.clone() {
                     switch = switch.description(said);
                 }
+                if !self.disabled {
+                    switch = switch.cursor(rune::Cursor::Pointer).press_on_return();
+                }
                 controls.push(controls::switch_slot(switch));
                 None
             }
@@ -381,6 +386,8 @@ impl SettingsRow {
                     built = built.disabled(true);
                 } else {
                     built = p.k.interactive(built)
+                        .press_on_return()
+                        .cursor(rune::Cursor::Pointer)
                         .focusable(true)
                         .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, -2.0), crate::interact::ring(p).2)
                         .on_press(handler);

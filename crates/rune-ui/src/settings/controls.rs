@@ -152,7 +152,7 @@ impl<S: 'static> SettingsSelect<S> {
             select.build(&crate::popover::popup_kit(p, false), layer)
         } else {
             select.build(p.k, layer)
-        }
+        }.cursor(rune::Cursor::Pointer)
     }
 }
 
@@ -288,7 +288,7 @@ impl SettingsDisclosure {
         }
         let (trigger, content) = disclosure.build_parts();
         // A click toggles without lighting the focus ring; Tab still shows it.
-        let trigger = trigger.keyboard_focus_only();
+        let trigger = trigger.keyboard_focus_only().cursor(rune::Cursor::Pointer);
         // The rows keep their natural height inside a clipped fold whose height springs. Opening,
         // they are uncovered from the top as the fold grows, fading in on the same spring.
         // Closing, they stay whole and in place, cut by the fold's falling edge, and fade only

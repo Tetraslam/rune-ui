@@ -10,6 +10,31 @@ use rune_ui::{
 use crate::data::{Mailbox, Message, Thread};
 use crate::state::{App, Split};
 
+fn query_changed(s: &mut App) {
+    let visible = s.visible();
+    s.list.picked.retain(|id| visible.iter().any(|&i| s.threads[i].id == id));
+    s.list.anchor = None;
+    s.list.selected = 0;
+}
+
+pub fn exit_editor(s: &mut App, tx: &mut Tx) -> bool {
+    if tx.focus_within("search") && s.search.is_active() {
+        s.search.clear_and_close(tx);
+        query_changed(s);
+    } else if s.reply_open {
+        // The editor unmounts before Rune can write its blur through on_edit.
+        s.composer.body.focused = false;
+        s.reply_open = false;
+        tx.blur();
+    } else {
+        return false;
+    }
+    if let Some(thread) = s.open_thread() {
+        tx.focus(format!("row-{}", thread.id), false);
+    }
+    true
+}
+
 pub fn view(s: &App, p: Paint, cx: &Cx<App>) -> El {
     SplitPane::new("mail-split", list_pane(s, p, cx), reader(s, p, cx), &s.reader, |s: &mut App| &mut s.reader).build(p)
 }
@@ -68,12 +93,7 @@ fn toolbar(s: &App, p: Paint) -> El {
     let mut search = SearchBar::new("search", &s.search, |s: &mut App| &mut s.search)
         .placeholder("Search mail")
         .width(168.0)
-        .on_change(|s: &mut App, _| {
-            let visible = s.visible();
-            s.list.picked.retain(|id| visible.iter().any(|&i| s.threads[i].id == id));
-            s.list.anchor = None;
-            s.list.selected = 0;
-        })
+        .on_change(|s: &mut App, _| query_changed(s))
         .build(p);
     // Leave the magnifier and the key hint at their optical sizes.
     for target in &mut search.children {

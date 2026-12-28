@@ -1,6 +1,7 @@
 //! Settings: the controls a direction has to carry, each one changing something real.
 
-use rune::El;
+use rune::{El, Tx};
+use rune_ui::{SettingEntry, SpecimenPalette};
 use rune_ui::{
     Button, ButtonSize, ButtonTone, Density, DirectionTheme, FactRow, Paint, Picker, PickerOption, PickerStyle, RecorderLayout, Reserved,
     SecretRow, Segmented, SettingsRow, SettingsSection, ShellStyle, ShortcutRecorder, icons, page,
@@ -19,11 +20,7 @@ fn appearance(s: &App, p: Paint) -> El {
     let mut segment = p;
     segment.m.row_h_compact = segment.m.row_h_compact.max(24.0 + 2.0 * rune_ui::segmented::INSET);
     let specimen = s.theme == DirectionTheme::Specimen;
-    let appearance = match s.dark {
-        Some(false) => 0,
-        Some(true) => 1,
-        None => 2,
-    };
+    let appearance = mode(s);
     let mut section = SettingsSection::new("appearance", "Appearance")
         .row(
             SettingsRow::new("direction", s.theme.label())
@@ -60,14 +57,7 @@ fn appearance(s: &App, p: Paint) -> El {
                     Segmented::new("appearance-seg", &APPEARANCES, Some(appearance))
                         .fit()
                         .columns(SEGMENT_W)
-                        .on_pick(|s: &mut App, i, tx| match i {
-                            0 => { s.run_builtin("mode:light", tx); }
-                            1 => { s.run_builtin("mode:dark", tx); }
-                            _ => {
-                                s.dark = None;
-                                tx.color_motion(rune::Spring::new(0.15, 0.0));
-                            }
-                        })
+                        .on_pick(pick_mode)
                         .build(segment),
                 )
                 .build(p),
@@ -217,4 +207,76 @@ fn account(s: &App, p: Paint) -> El {
                 .build(p),
         )
         .build(p)
+}
+
+fn mode(s: &App) -> usize {
+    s.dark.map_or(2, usize::from)
+}
+
+fn pick_mode(s: &mut App, i: usize, tx: &mut Tx) {
+    match i {
+        0 => { s.run_builtin("mode:light", tx); }
+        1 => { s.run_builtin("mode:dark", tx); }
+        _ => {
+            s.dark = None;
+            tx.color_motion(rune::Spring::new(0.15, 0.0));
+        }
+    }
+}
+
+pub fn search(s: &App, p: Paint, layer: &mut Vec<El>) -> El {
+    let g = &s.settings;
+    let mut keys = g.nav.keys(|s: &mut App| &mut s.settings.nav);
+    let entry = |section: &str, row: &str, title: &str| SettingEntry::new("settings", section, row, title).keywords(&[row]);
+    keys.row(entry("Appearance", "direction", "Direction").description(s.theme.label()));
+    if s.theme == DirectionTheme::Specimen {
+        keys.row(entry("Appearance", "specimen-palette", "Specimen palette"));
+    }
+    keys.control(entry("Appearance", "appearance-mode", "Appearance"), format!("appearance-seg-{}", mode(s)));
+    keys.control(entry("Appearance", "density", "Density"), format!("density-seg-{}", s.density.index()));
+    keys.control(entry("Appearance", "frame", "Window frame").keywords(&["shell"]), format!("frame-seg-{}", s.shell.index()));
+    keys.row(entry("Reading", "snippets", "Show how each message begins"));
+    keys.row(entry("Reading", "group-by-day", "Group mail by day"));
+    keys.row(entry("Reading", "mark-read-row", "Mark a thread read"));
+    keys.row(entry("Notifications", "notify-mail", "Mail from people"));
+    keys.row(entry("Notifications", "notify-runs", "A run finishes or fails"));
+    keys.row(entry("Notifications", "quiet-hours", "Quiet hours"));
+    keys.row(entry("Keys", "all-shortcuts", "All shortcuts"));
+    keys.control(entry("Keys", "palette-key", "Commands"), "rec-palette");
+    keys.control(entry("Keys", "compose-key", "New message"), "rec-compose");
+    keys.control(entry("Account", "token", "Scheduler token"), "reveal");
+    keys.row(entry("Account", "sign-out", "Sign out"));
+    let enabled = s.dialog.is_none() && !s.palette.is_open() && !g.mark_read_picker.is_open()
+        && !g.palette_key.is_recording() && !g.compose_key.is_recording();
+    keys.build(p, layer, enabled, step)
+}
+
+fn step(s: &mut App, row: &str, by: isize, tx: &mut Tx) -> bool {
+    let next = |i: usize, len: usize| (i as isize + by).rem_euclid(len as isize) as usize;
+    match row {
+        "direction" => s.step_theme(by),
+        "specimen-palette" => {
+            let palette = s.specimen_palette.for_dark(s.is_dark());
+            s.set_specimen_palette(SpecimenPalette::ALL[next(palette.index(), SpecimenPalette::ALL.len())]);
+        }
+        "appearance-mode" => {
+            let i = next(mode(s), APPEARANCES.len());
+            pick_mode(s, i, tx);
+            tx.focus(format!("appearance-seg-{i}"), true);
+        }
+        "density" => {
+            let i = next(s.density.index(), Density::ALL.len());
+            s.density = Density::from_index(i);
+            tx.instant();
+            tx.focus(format!("density-seg-{i}"), true);
+        }
+        "frame" => {
+            let i = next(s.shell.index(), ShellStyle::ALL.len());
+            s.shell = ShellStyle::from_index(i);
+            tx.focus(format!("frame-seg-{i}"), true);
+        }
+        "mark-read-row" => s.settings.mark_read = next(s.settings.mark_read, MARK_READ.len()),
+        _ => return false,
+    }
+    true
 }

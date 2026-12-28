@@ -131,6 +131,7 @@ impl<S: 'static> SearchBar<S> {
             .child(
                 crate::surface::caret(text_input(&self.state.edit, p.row_title()), p, p.row_title())
                     .key(input_key.clone())
+                    .cursor(rune::Cursor::Text)
                     .single_line()
                     .h(28.0)
                     .align_y(rune::Align::Center)
@@ -171,6 +172,7 @@ impl<S: 'static> SearchBar<S> {
                     rune::Transition::none()
                 };
                 let hint = surface::mini_caps(p, "search-hint", &[self.shortcut_hint], 18.0)
+                    .cursor(rune::Cursor::Pointer)
                     .transition(fade)
                     .on_press(move |s: &mut S, tx: &mut Tx| {
                         access_open(s).open_and_focus(&input_key, tx);
@@ -181,6 +183,7 @@ impl<S: 'static> SearchBar<S> {
                     p.corner(row().key("search-clear").size(24.0, 24.0).center(), p.m.radii.xs)
                         .role("button")
                         .label("Clear search")
+                        .cursor(rune::Cursor::Pointer)
                         .focusable(true)
                         .hover_fill(p.k.c.hover)
                         .on_press(move |s: &mut S, tx: &mut Tx| {
@@ -201,7 +204,7 @@ impl<S: 'static> SearchBar<S> {
                 p.m.radii.md,
                 false,
             )
-            .role("button").label(self.placeholder.clone()).focusable(true).hover_fill(p.k.c.hover)
+            .role("button").cursor(rune::Cursor::Pointer).label(self.placeholder.clone()).focusable(true).hover_fill(p.k.c.hover)
             .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, 0.0), crate::interact::ring(p).2)
             .on_press(move |s: &mut S, tx: &mut Tx| {
                 access_open(s).open_and_focus(&focus_key, tx);

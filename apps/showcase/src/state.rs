@@ -144,6 +144,7 @@ pub const MARK_READ_IDS: [&str; 3] = ["opened", "delay", "never"];
 pub const APPEARANCES: [&str; 3] = ["Light", "Dark", "System"];
 
 pub struct Settings {
+    pub nav: rune_ui::settings::SettingsNav,
     pub snippets: bool,
     pub group_by_day: bool,
     pub mark_read: usize,
@@ -160,6 +161,7 @@ impl Default for Settings {
     fn default() -> Self {
         let chord = |spec: &str| spec.parse::<Shortcut>().ok();
         Self {
+            nav: Default::default(),
             snippets: true,
             group_by_day: true,
             mark_read: 0,
@@ -253,6 +255,10 @@ impl App {
         if self.view != view {
             self.list = ListState::new();
             self.reply_open = false;
+            self.composer.body.focused = false;
+            self.search.open = false;
+            self.search.edit.focused = false;
+            self.settings.nav.search.clear();
         }
         self.view = view;
         self.settings.mark_read_picker.close();
@@ -313,7 +319,7 @@ impl App {
     }
 
     pub fn is_typing(&self) -> bool {
-        self.search.open || self.reply_open
+        self.mailbox().is_some() && (self.search.open || self.reply_open)
     }
 
     /// Flips read and unread on the open thread.
