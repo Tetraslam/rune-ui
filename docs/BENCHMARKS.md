@@ -1,3 +1,5 @@
+> Historical V1 results. These timings do not describe V2.
+
 # 120 Hz frame timings
 
 20 / 20 app/scale pairs passed across 42,462 warm frames on a single commit (`07e0af2`). Showcase at 1.25× came closest to the CPU limit (8.027 ms CPU p99); Atelier at 1.25× came closest to the GPU limit (7.679 ms GPU p99).

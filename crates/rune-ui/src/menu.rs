@@ -1,4 +1,4 @@
-//! An action menu: a short list of commands in a top-lit floating surface anchored to the button
+//! An action menu: a short list of commands on a floating sheet anchored to the button
 //! that opened it (a row's `⋯`, a toolbar's overflow, a context menu).
 //!
 //! It is cut from the same cloth as a [`crate::Picker`]'s listbox: a [`SurfaceLevel::Floating`]
@@ -379,14 +379,14 @@ pub fn item_key(menu: &str, index: usize) -> String {
     format!("{menu}-item-{index}")
 }
 
-/// A hairline between groups, inset to the rows' text edge and centred in its band.
+/// The direction's rule between groups, inset to the rows' text edge and centred in its band.
 fn separator(p: Paint, at: usize) -> El {
     el().key(format!("separator-{at}"))
         .role("separator")
         .h(SEPARATOR_H)
         .px(ROW_PL)
         .center_y()
-        .child(el().key("hairline").w_full().h(p.hair.max(0.5)).fill(p.k.c.border_muted))
+        .child(crate::ornament::divider(p, "hairline"))
 }
 
 #[cfg(test)]

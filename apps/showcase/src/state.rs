@@ -207,7 +207,7 @@ impl Default for App {
         Self {
             workspace: WorkspaceState {
                 commands: crate::commands::navigation(),
-                ..WorkspaceState::from_env(DirectionTheme::BraunFunctionalism, false)
+                ..WorkspaceState::from_env(DirectionTheme::Studio, false)
             },
             view: std::env::var("RUNE_VIEW").ok().and_then(|k| View::from_key(&k)).unwrap_or(View::Mail(Mailbox::Inbox)),
             dialog: None,
@@ -261,6 +261,12 @@ impl App {
     pub fn directions(&mut self, tx: &mut Tx) {
         self.palette.open();
         self.run_builtin("direction", tx);
+        tx.instant();
+    }
+
+    pub fn palettes(&mut self, tx: &mut Tx) {
+        self.palette.open();
+        self.run_builtin("specimen-palette", tx);
         tx.instant();
     }
 

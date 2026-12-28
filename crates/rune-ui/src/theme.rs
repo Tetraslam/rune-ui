@@ -7,15 +7,16 @@ mod spec;
 
 use std::sync::OnceLock;
 
+use rune::tok::Family;
 use rune::{Anim, Color, Curve, Easing, El, TextStyle};
 use rune_kit::{Kit, PaletteFocus, PaletteSeed, Radius, StateColors};
 
 use crate::color::{mix_srgb, srgb};
-use crate::fonts::SERIF;
+
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
 
-pub use directions::{DirectionTheme, THEME_COUNT};
+pub use directions::{DirectionTheme, SpecimenPalette, THEME_COUNT};
 pub use profiles::{COMPACT, ROOMY, STANDARD};
 pub use spec::{
     Atmosphere, BadgeStyle, Block, ChartStyle, DirectionCategory, Divider, HeaderStyle, Idiom, LabelInk, LabelStyle, Lead, Marker, Material, MotionProfile, NavMark,
@@ -210,12 +211,23 @@ type KitSlot = [[OnceLock<Box<Kit>>; 2]; 3];
 
 /// Cached [`Kit`] for a `(DirectionTheme, dark, Density)` tuple and the active blend mode.
 pub fn kit_for(theme: DirectionTheme, dark: bool, density: Density) -> &'static Kit {
-    static KITS: [[KitSlot; 2]; THEME_COUNT] =
-        [const { [const { [const { [const { OnceLock::new() }; 2] }; 3] }; 2] }; THEME_COUNT];
-    let srgb = rune::theme::blends_srgb();
-    KITS[theme.index()][usize::from(dark)][density.index()][usize::from(srgb)]
-        .get_or_init(|| Box::new(build_kit(theme.spec(dark), density)))
-        .as_ref()
+    resolve(theme, dark, density, SpecimenPalette::default()).1
+}
+
+// A specimen is a complete appearance. Index both caches by the same recipe so a
+// palette change cannot leave kit controls in the previous palette's colors.
+fn resolve(theme: DirectionTheme, dark: bool, density: Density, palette: SpecimenPalette) -> (&'static ThemeSpec, &'static Kit) {
+    const fn empty_slot() -> KitSlot { [const { [const { OnceLock::new() }; 2] }; 3] }
+    static DIRECTIONS: [[KitSlot; 2]; THEME_COUNT] = [const { [const { empty_slot() }; 2] }; THEME_COUNT];
+    static PALETTES: [KitSlot; SpecimenPalette::ALL.len()] = [const { empty_slot() }; SpecimenPalette::ALL.len()];
+    let (spec, slots) = if theme == DirectionTheme::Specimen {
+        let palette = palette.for_dark(dark);
+        (ThemeSpec::for_specimen_palette(palette), &PALETTES[palette.index()])
+    } else {
+        (theme.spec(dark), &DIRECTIONS[theme.index()][usize::from(dark)])
+    };
+    let slot = &slots[density.index()][usize::from(rune::theme::blends_srgb())];
+    (spec, slot.get_or_init(|| Box::new(build_kit(spec, density))).as_ref())
 }
 
 /// Convenience wrapper for the default direction theme.
@@ -300,6 +312,7 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
         size: tv.size(points),
         weight,
         tracking: tv.body_tracking,
+        features: features(tv.body_family),
         ..base
     };
     k.ty.ui = body(k.ty.ui, 13.0, tv.body_weight);
@@ -309,7 +322,7 @@ pub fn build_kit(spec: &ThemeSpec, density: Density) -> Kit {
     k.ty.small_medium = body(k.ty.small_medium, 11.0, tv.strong_weight);
     k.ty.body = body(k.ty.body, 14.0, tv.body_weight);
     k.ty.body_medium = body(k.ty.body_medium, 14.0, tv.strong_weight);
-    k.ty.mono = TextStyle { family: tv.mono_family, size: tv.size(12.0), ..k.ty.mono };
+    k.ty.mono = TextStyle { family: tv.mono_family, features: "'tnum' 1", size: tv.size(12.0), ..k.ty.mono };
 
     k.metrics.checkbox = Some(rune_kit::CheckboxColors {
         fill: spec.accent,
@@ -370,6 +383,13 @@ pub enum Tone {
     Danger,
 }
 
+fn features(family: Family) -> &'static str {
+    match family {
+        Family::Sans => "'calt' 1, 'ss03' 1",
+        Family::Mono => "'tnum' 1",
+        _ => "",
+    }
+}
 const MICRO_TRACKING: f32 = 0.04;
 /// Captions sit a size under the body; a hair of tracking keeps them open.
 const META_TRACKING: f32 = 0.01;
@@ -384,6 +404,13 @@ pub struct Paint {
     pub theme: DirectionTheme,
     pub spec: &'static ThemeSpec,
     pub k: &'static Kit,
+    pub ink2: Color,
+    pub ink3: Color,
+    /// Decorative ink, never for reading text.
+    pub ink4: Color,
+    pub line: Color,
+    pub edge: Color,
+    pub shadow: Color,
     pub m: Metrics,
     pub density: Density,
     /// One device pixel, in points.
@@ -395,14 +422,25 @@ pub struct Paint {
 impl Paint {
     /// Constructs a [`Paint`] for a specific [`DirectionTheme`], appearance, density, and scale.
     pub fn themed(theme: DirectionTheme, dark: bool, density: Density, scale: f32) -> Self {
+        Self::themed_with_palette(theme, dark, density, scale, SpecimenPalette::default())
+    }
+
+    /// Use the preferred specimen or its nearest relative in the requested appearance.
+    pub fn themed_with_palette(theme: DirectionTheme, dark: bool, density: Density, scale: f32, palette: SpecimenPalette) -> Self {
         let scale = if scale > 0.0 { scale } else { 1.0 };
-        let spec = theme.spec(dark);
+        let (spec, k) = resolve(theme, dark, density, palette);
         let mut m = density.metrics();
         m.radii = spec.radii;
         Self {
             theme,
             spec,
-            k: kit_for(theme, dark, density),
+            k,
+            ink2: spec.ink_muted,
+            ink3: if theme == DirectionTheme::Studio { srgb(if dark { 0x8b8881 } else { 0x7b7e87 }) } else { spec.ink_faint },
+            ink4: spec.ink_ghost,
+            line: if theme == DirectionTheme::Studio { spec.ink.alpha(if dark { 0.07 } else { 0.075 }) } else { spec.border },
+            edge: if theme == DirectionTheme::Studio { spec.ink.alpha(if dark { 0.09 } else { 0.10 }) } else { spec.border_strong },
+            shadow: spec.shadow_color,
             renderer: rune::RendererKind::Gpu,
             m,
             density,
@@ -420,7 +458,11 @@ impl Paint {
     /// Preferred entry point inside a Rune view with an explicit [`DirectionTheme`].
     pub fn from_cx_themed<S>(cx: &rune::Cx<S>, theme: DirectionTheme, dark: Option<bool>, density: Density) -> Self {
         let dark = dark.unwrap_or_else(|| cx.system_dark());
-        let mut p = Self::themed(theme, dark, density, cx.env().scale);
+        Self::from_cx_with_palette(cx, theme, Some(dark), density, SpecimenPalette::default())
+    }
+
+    pub fn from_cx_with_palette<S>(cx: &rune::Cx<S>, theme: DirectionTheme, dark: Option<bool>, density: Density, palette: SpecimenPalette) -> Self {
+        let mut p = Self::themed_with_palette(theme, dark.unwrap_or_else(|| cx.system_dark()), density, cx.env().scale, palette);
         p.layout = ShellLayout::measure(cx);
         p.renderer = cx.renderer_kind();
         p.reduced_motion = cx.is_reduced_motion();
@@ -450,18 +492,14 @@ impl Paint {
     /// past the direction's largest corner otherwise, so a control cut for a soft theme never
     /// arrives rounder than the surfaces around it.
     pub fn round(self, radius: f32) -> f32 {
+        if self.theme == DirectionTheme::Drafting { return radius.clamp(0., 2.); }
         let xl = self.spec.radii.xl;
         if xl <= 0.0 || radius <= 0.0 { 0.0 } else { radius.min((xl * 1.25).max(xl + 2.0)) }
     }
 
-    /// Applies the active theme's corner: [`Self::round`]ed, and continuous for studio, glossy
-    /// and organic themes (geometric for brutalist, retro, pixel and technical ones).
+    /// Applies the active direction’s continuous or geometric corners.
     pub fn corner(self, el: El, radius: f32) -> El {
         let radius = self.round(radius);
-        if self.spec.leaf_corners && radius >= 4.0 {
-            // A leaf: full at the top left and the bottom right, nearly square at the others.
-            return el.corners([radius * 1.7, radius * 0.35, radius * 1.7, radius * 0.35]);
-        }
         let el = el.radius(radius);
         if self.spec.continuous_corners && radius > 0.0 { el.continuous_corners() } else { el }
     }
@@ -470,8 +508,11 @@ impl Paint {
         let tv = self.spec.type_voice;
         let size = tv.display_size(points);
         TextStyle {
+            features: features(tv.display_family),
             italic: tv.display_italic,
-            variations: tv.display_variations,
+            variations: if self.theme == DirectionTheme::Editorial && tv.display_variations.is_empty() {
+                if size > 22. { "'opsz' 28" } else { "'opsz' 18" }
+            } else { tv.display_variations },
             ..TextStyle::new(size, tv.display_weight)
                 .family(tv.display_family)
                 .lh((line * size / points).round().max(size + 2.0))
@@ -497,6 +538,7 @@ impl Paint {
         let base = if tv.label_uppercase { 11.0 } else { 12.5 };
         let size = if tv.snap > 0.0 { tv.size(base) } else { (base * tv.scale * tv.label_scale).round() };
         TextStyle {
+            features: features(tv.label_family),
             italic: tv.label_italic,
             ..TextStyle::new(size, tv.label_weight)
                 .family(tv.label_family)
@@ -519,14 +561,14 @@ impl Paint {
     pub fn description(self) -> TextStyle {
         let tv = self.spec.type_voice;
         let size = tv.size(12.0);
-        TextStyle::new(size, tv.body_weight).family(tv.body_family).lh((size * 1.36).round()).tracking(0.0)
+        TextStyle::new(size, tv.body_weight).features(features(tv.body_family)).family(tv.body_family).lh((size * 1.36).round()).tracking(0.0)
     }
 
     /// Label accessory, sidebar foot, timestamps, and captions.
     pub fn meta(self) -> TextStyle {
         let tv = self.spec.type_voice;
         let size = if tv.snap > 0.0 { tv.size(11.0) } else { (11.0 * tv.scale * tv.meta_scale).round() };
-        TextStyle::new(size, tv.body_weight).family(tv.meta_family).lh((size * 1.36).round()).tracking(META_TRACKING)
+        TextStyle::new(size, tv.body_weight).features(features(tv.meta_family)).family(tv.meta_family).lh((size * 1.36).round()).tracking(META_TRACKING)
     }
 
     /// Count or tag inside a chip or badge.
@@ -560,7 +602,11 @@ impl Paint {
     /// Long-form content: the face, size and leading the direction reads in.
     pub fn reading(self) -> TextStyle {
         let tv = self.spec.type_voice;
-        TextStyle::new(tv.reading_size, tv.body_weight.min(440.0)).family(tv.reading_family).lh(tv.reading_leading)
+        TextStyle {
+            features: features(tv.reading_family),
+            variations: if self.theme == DirectionTheme::Editorial { "'opsz' 16" } else { "" },
+            ..TextStyle::new(tv.reading_size, tv.body_weight.min(440.0)).family(tv.reading_family).lh(tv.reading_leading)
+        }
     }
 
     /// Monospace copy (code, timestamps, IDs).
@@ -568,19 +614,9 @@ impl Paint {
         self.k.ty.mono
     }
 
-    /// Explicit serif reading style (always uses bundled Source Serif 4).
-    pub fn serif(self, size: f32, weight: f32, lh: f32) -> TextStyle {
-        TextStyle::new(size, weight).family(SERIF).lh(lh)
-    }
-
-    /// Explicit italic serif accent style (Source Serif 4 Italic).
-    pub fn serif_italic(self, size: f32, lh: f32) -> TextStyle {
-        TextStyle { italic: true, ..TextStyle::new(size, 400.0).family(SERIF).lh(lh) }
-    }
-
     /// Tabular figures, for numbers that change in place or align in columns.
     pub fn tabular(self, style: TextStyle) -> TextStyle {
-        style.features("'tnum' 1")
+        style.features(if style.family == Family::Sans { "'tnum' 1, 'calt' 1, 'ss03' 1" } else { "'tnum' 1" })
     }
 
     /// Transforms a section label string according to the active theme's casing preference.
@@ -618,32 +654,10 @@ impl Paint {
     }
 
     /// Four luminance- and chroma-separated data-series colors for charts, stacked bars, and
-    /// diagrams across every direction (including 4-shade monochrome directions like `GameBoyDmg`
-    /// and `Blueprint`).
+    /// diagrams across every direction.
     pub fn data_ramp(self) -> [Color; 4] {
-        use crate::color::{luminance, srgb};
-        if self.theme == DirectionTheme::GameBoyDmg {
-            return if self.dark() {
-                [0x78c8a0, 0x112620, 0xb6f0d0, 0x3d8c68]
-            } else {
-                [0x306230, 0xc4cfa1, 0x0f380f, 0x8b956d]
-            }
-            .map(srgb);
-        }
-        let colors = if self.theme == DirectionTheme::Blueprint {
-            [0x22baff, 0xffb53f, 0xffffff, 0x376ccd].map(srgb)
-        } else {
-            [
-                self.accent(),
-                self.spec.status.warning.signal,
-                self.text(),
-                if self.dark() && self.theme == DirectionTheme::HardwareSpecimen {
-                    srgb(0x32c7ff)
-                } else {
-                    self.spec.status.success.signal
-                },
-            ]
-        };
+        use crate::color::luminance;
+        let colors = [self.accent(), self.spec.status.warning.signal, self.text(), self.spec.status.success.signal];
         let levels = if self.dark() {
             [0.40, 0.62, 0.87, 0.16]
         } else {
@@ -746,12 +760,7 @@ impl Paint {
             .a11y_hidden()
     }
 
-    pub fn pulsing_dot(self, tone: Tone) -> El {
-        self.dot(tone).looping(PULSE)
-    }
 }
-
-const PULSE: rune::LoopSpec = rune::LoopSpec::opacity(2.0, 0.0, 1.0, 0.45);
 
 #[cfg(test)]
 #[path = "theme_tests.rs"]

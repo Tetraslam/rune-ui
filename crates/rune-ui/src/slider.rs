@@ -7,21 +7,18 @@ use rune_kit::{ControlSize, Kit, State};
 /// stays independent of the native slider's capture, keyboard and focus target.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ScrubberLook {
-    Fader, Needle, Scope, Dot, Square, Written, Bevel, Gel, Plain,
+    Fader, Needle, Scope, Dot, Square, Written, Plain,
 }
 
 impl ScrubberLook {
     pub(crate) fn of(theme: Theme) -> Self {
         match theme {
-            Theme::BraunFunctionalism => Self::Fader,
-            Theme::WarmPaper | Theme::Lens => Self::Needle,
-            Theme::HardwareSpecimen => Self::Scope,
-            Theme::TufteDataInk => Self::Dot,
-            Theme::SwissTypographic => Self::Square,
-            Theme::RawText => Self::Written,
-            Theme::RetroWin95 => Self::Bevel,
-            Theme::FrutigerAero => Self::Gel,
-            _ => Self::Plain,
+            Theme::Studio => Self::Dot,
+            Theme::Editorial => Self::Needle,
+            Theme::Specimen => Self::Scope,
+            Theme::Drafting => Self::Fader,
+            Theme::Computah => Self::Written,
+            Theme::Dither => Self::Square,
         }
     }
 
@@ -34,8 +31,6 @@ impl ScrubberLook {
             Self::Dot => (1., 6., 6.),
             Self::Square => (4., 10., 10.),
             Self::Written => (6., 7., 14.),
-            Self::Bevel => (4., 10., h),
-            Self::Gel => (5., h, h),
             Self::Plain => (3., 4., h),
         }
     }
@@ -50,18 +45,14 @@ impl ScrubberLook {
 
     pub(crate) fn track(self, line: El, p: Paint, played: bool, signal: rune::Color) -> El {
         let ink = if played { signal } else { p.spec.border_strong };
-        if !played && p.theme == Theme::Blueprint {
+        if !played && p.theme == Theme::Drafting {
             return line.fill(ink.alpha(0.32));
         }
         match self {
-            Self::Bevel => crate::surface::bevel(line.fill(p.spec.bg_panel), p, false),
-            Self::Gel if played => line.radius(2.5).gradient(crate::color::srgb(0x2a9bdf), crate::surface::sapphire(p))
-                .child(el().key("specular").pin(Some(1.), Some(0.), Some(1.), None).h(2.)
-                    .gradient(rune::Color::WHITE.alpha(0.85), rune::Color::WHITE.alpha(0.18)).inert()),
             Self::Written if played => pattern(line.fill(p.spec.bg_panel), ink, &EQUAL, [8., 6.]),
             Self::Written => pattern(line, p.muted(), &DASH, [8., 6.]),
             Self::Scope => pattern(line, ink, &SEGMENT, [5., 5.]),
-            Self::Needle | Self::Gel => line.fill(ink).radius(2.),
+            Self::Needle => line.fill(ink).radius(2.),
             _ => line.fill(ink),
         }
     }
@@ -84,12 +75,10 @@ impl ScrubberLook {
     pub(crate) fn cap(self, knob: El, p: Paint, h: f32) -> El {
         let knob = knob.center().fill(p.text());
         match self {
-            Self::Fader => knob.border(1., p.spec.border).child(el().size(1., h * 0.5).fill(p.spec.bg_panel)),
+            Self::Fader => knob.border(p.hair, p.spec.border).child(el().size(1., h * 0.5).fill(p.spec.bg_panel)),
             Self::Scope => knob.fill(p.spec.accent),
             Self::Dot => knob.radius(h / 2.).fill(p.accent()),
-            Self::Square => knob.fill(p.spec.bg_panel).border(1., p.text()),
-            Self::Bevel => crate::surface::bevel(knob.fill(p.spec.bg_panel), p, true),
-            Self::Gel => crate::surface::aqua_gel(knob, p, h / 2.),
+            Self::Square => knob.fill(p.spec.bg_panel).border(p.hair, p.text()),
             _ => knob,
         }
     }
@@ -269,7 +258,7 @@ impl Slider {
             GridTrack::new(0., 2. * (1. - f).max(0.)),
         ]);
         let line = |key: &'static str, n, played| {
-            let bar = if paint.is_some_and(|p| p.theme == Theme::Blueprint) {
+            let bar = if paint.is_some_and(|p| p.theme == Theme::Drafting) {
                 if played { 3.5 } else { 1.5 }
             } else { bar };
             el().key(key)
@@ -349,7 +338,7 @@ impl Slider {
 mod tests {
     use super::*;
     #[test]
-    fn target_and_glass_across_directions() {
+    fn target_and_scale_across_directions() {
         for theme in Theme::ALL {
             for dark in [true, false] {
                 let p = Paint::themed(theme, dark, crate::Density::Standard, 2.);
@@ -378,7 +367,7 @@ mod tests {
                     rune::Env::new(dark, 2.),
                 );
                 rt.frame(0.);
-                if matches!(theme, Theme::BraunFunctionalism | Theme::HardwareSpecimen) {
+                if matches!(theme, Theme::Drafting | Theme::Specimen) {
                     let thumb = rt.presented("thumb").unwrap().0;
                     let marks = rt.presented("scale").unwrap().0;
                     assert!(marks[1] >= thumb[1] + thumb[3] + 2.);
@@ -387,10 +376,6 @@ mod tests {
                     let [_, _, w, h] = rt.presented(&i.to_string()).unwrap().0;
                     assert!(w >= 24. && h >= 26., "{theme:?} {i} {h}");
                 }
-                assert_eq!(
-                    rt.presented("specular").is_some(),
-                    theme == Theme::FrutigerAero
-                );
             }
         }
     }

@@ -407,14 +407,9 @@ fn field_hint(phase: &RecorderPhase) -> Option<&'static str> {
     }
 }
 
-/// The listening mark: a breathing accent dot (a still one under Reduce Motion), or a still
-/// danger dot on a refusal. It keeps one key and one place, so a refusal and the next try only
-/// change its colour.
 fn mark(p: Paint, phase: &RecorderPhase) -> Option<El> {
     match phase {
-        RecorderPhase::Idle { .. } => None,
-        RecorderPhase::Listening { .. } if p.reduced_motion => Some(p.dot(Tone::Accent).key("mark")),
-        RecorderPhase::Listening { .. } => Some(p.pulsing_dot(Tone::Accent).key("mark")),
+        RecorderPhase::Idle { .. } | RecorderPhase::Listening { .. } => None,
         RecorderPhase::Refused { .. } => Some(p.dot(Tone::Danger).key("mark")),
     }
 }

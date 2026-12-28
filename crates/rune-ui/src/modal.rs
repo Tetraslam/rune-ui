@@ -4,14 +4,14 @@
 //! hairline and a faint tray, whose buttons end on the control rail. The footer's default button
 //! closes it, as do Escape and (for non-alert modals) a press outside; a reference sheet can also
 //! carry a close button beside its title ([`ModalPanel::close_button`]). It is an
-//! [`SurfaceLevel::Overlay`] surface on its own rounder corner ([`MODAL_RADIUS`]), lit like the
-//! command palette and toasts, and it rises a few points into place from its centre over a fading
+//! [`SurfaceLevel::Overlay`] surface on its own rounder corner ([`MODAL_RADIUS`]), casting
+//! the same shadows as the command palette and toasts, and it rises a few points into place from its centre over a fading
 //! scrim ([`motion::modal_panel`], [`motion::modal_scrim`]).
 //! A form's fields say what's wrong under themselves ([`field_error`]), folding the message open
 //! in place while the whole sheet reflows around it on one spring ([`motion::FOLD`]).
 
 use rune::{
-    Color, El, Icon, ScrollFade, ScrollSpec, Shadow, Spring, SpringPair, TextStyle, Transition, Tx, TxHandler, col, el, icon,
+    Color, El, Icon, ScrollFade, ScrollSpec, Spring, SpringPair, TextStyle, Transition, Tx, TxHandler, col, el, icon,
     row, text,
 };
 use rune_headless::Dialog;
@@ -67,8 +67,6 @@ const EMBLEM_GAP: f32 = 14.0;
 const CLOSE: f32 = 24.0;
 const CLOSE_GLYPH: f32 = 14.0;
 const CLOSE_INK: f32 = 8.0;
-/// How far the close button sinks while pressed.
-const PRESS_SCALE: f32 = 0.97;
 
 /// A field error's glyph, the gap after it, and its words' inset: a field's own text inset, so
 /// the message starts where the field's words do.
@@ -108,14 +106,7 @@ pub fn title_font(p: Paint) -> TextStyle {
 
 /// The scrim's colour for `p`'s appearance ([`SCRIM`]).
 pub fn scrim(p: Paint) -> Color {
-    if rack_focus(p) {
-        return if p.dark() { crate::color::srgb(0x071324).alpha(0.52) } else { crate::color::srgb(0xf6e9d0).alpha(0.22) };
-    }
     Color::BLACK.alpha(if p.dark() { SCRIM.0 } else { SCRIM.1 })
-}
-
-fn rack_focus(p: Paint) -> bool {
-    p.theme == crate::DirectionTheme::Lens && !p.reduced_motion
 }
 
 /// What a modal's scrim covers.
@@ -217,10 +208,7 @@ impl ModalPanel {
         let desc_key = format!("{}-description", self.key);
         let has_desc = self.description.is_some();
         let has_footer = !self.footer.is_empty() || self.footer_lead.is_some();
-        // Directions whose windows carry a caption bar or a sign band give a sheet one too.
-        let captioned = matches!(p.spec.idiom.header, crate::theme::HeaderStyle::TitleBar | crate::theme::HeaderStyle::Band);
-        let caption = captioned.then(|| caption_bar(p, &self.title));
-        let heading = self.heading(p, &desc_key, captioned);
+        let heading = self.heading(p, &desc_key);
         let body = (!self.body.is_empty()).then(|| {
             col()
                 .key("modal-body")
@@ -248,7 +236,7 @@ impl ModalPanel {
             .w_full()
             .shrink()
             .min_h(0.0)
-            .pt(if captioned { HEADER_TOP - 6.0 } else { HEADER_TOP })
+            .pt(HEADER_TOP)
             .px(m.card_edge())
             .pb(if has_footer { BODY_TO_FOOTER } else { BODY_BOTTOM })
             .gap(MODAL.gap)
@@ -267,9 +255,6 @@ impl ModalPanel {
             .fill(SurfaceLevel::Overlay.fill(p))
             // Keep focused controls active when clicking empty panel space (with tx.live_only()).
             .child(Dialog::focus_shield())
-            .children((self.role == "alertdialog" && p.theme == crate::DirectionTheme::EvangelionNerv)
-                .then(|| crate::nerv_instruments::hazard(p)))
-            .children(caption)
             .child(content)
             .children(footer);
         if has_desc {
@@ -280,18 +265,13 @@ impl ModalPanel {
 
     /// The title (with the close button on its line, if any) over the description, on the text
     /// rail, beside the emblem when there is one.
-    fn heading(&mut self, p: Paint, desc_key: &str, captioned: bool) -> El {
-        // Under a caption bar the title is already said; the heading keeps its place for the
-        // close button and the description.
-        let title = text(if captioned { String::new() } else if p.theme == crate::DirectionTheme::RawText {
-            format!("# {}", self.title)
-        } else { self.title.clone() })
+    fn heading(&mut self, p: Paint, desc_key: &str) -> El {
+        let title = text(p.format_title(&self.title))
             .key("title")
             .role("heading")
             .level(1)
             .font(title_font(p))
             .color(p.text());
-        let title = if captioned { title.h(0.0).a11y_hidden() } else { title };
         let title = match self.close.take() {
             Some(close) => row()
                 .key("title-row")
@@ -323,36 +303,12 @@ impl ModalPanel {
     }
 }
 
-/// A sheet's caption: the window's own caption bar or sign band, carrying the title.
-fn caption_bar(p: Paint, title: &str) -> El {
-    let s = p.spec;
-    let bevelled = s.surface_style == crate::theme::SurfaceStyle::BevelClassic;
-    let inset = if bevelled { 3.0 } else { 0.0 };
-    let bar = row()
-        .key("caption-bar")
-        .w_full()
-        .h(28.0)
-        .px(p.m.card_edge() + p.m.row_px - inset)
-        .center_y()
-        .fill(s.header_fill)
-        .child(text(p.format_title(title)).key("caption").font(p.title()).color(s.header_ink).truncate().a11y_hidden());
-    let bar = if s.surface_style == crate::theme::SurfaceStyle::AquaGloss {
-        bar.gradient(
-            crate::color::mix_srgb(s.header_fill, Color::WHITE, 0.30),
-            crate::color::mix_srgb(s.header_fill, Color::BLACK, 0.14),
-        )
-    } else {
-        bar
-    };
-    row().key("caption-frame").w_full().px(inset).pt(inset).child(bar)
-}
-
 /// The footer band: a hairline, then the actions on a faint tray that runs to the sheet's
-/// rounded foot, its buttons ending on the control rail. It sits half a point inside the sheet's
-/// rim, on a concentric corner, so the rim stays whole around it.
+/// rounded foot, its buttons ending on the control rail. It sits one device pixel inside the
+/// sheet's rim, on a concentric corner, so the rim stays whole around it.
 fn footer_band(p: Paint, lead: Option<El>, buttons: Vec<El>) -> El {
     let rail = p.m.card_edge() + p.m.row_px;
-    let inset = surface::RIM;
+    let inset = p.hair;
     let foot = (p.round(MODAL_RADIUS) - inset).max(0.0);
     let tray = Color::BLACK.alpha(if p.dark() { TRAY.0 } else { TRAY.1 });
     let actions = row()
@@ -375,30 +331,24 @@ fn footer_band(p: Paint, lead: Option<El>, buttons: Vec<El>) -> El {
     let band = if p.spec.continuous_corners && foot > 0.0 { band.continuous_corners() } else { band };
     band
         .fill(tray)
-        .child(el().key("footer-rule").w_full().h(p.hair.max(0.5)).fill(p.k.c.border_muted).a11y_hidden())
+        .child(crate::ornament::divider(p, "footer-rule"))
         .child(actions)
 }
 
-/// The header's emblem: `glyph` on a squircle washed in `tone`'s signal, with a top-lit rim of the
-/// same hue (brighter along the top in dark, settling deeper along the bottom on paper) and, in
-/// dark, a half-point catch-light inside its top edge.
+/// The header's emblem: `glyph` on a squircle washed in `tone`'s signal, inside one hairline of
+/// the same hue.
 fn emblem(p: Paint, glyph: &'static Icon, tone: Tone) -> El {
     let mark = p.tone_mark(tone);
-    let (wash, top, bottom) = if p.dark() { (0.15, 0.38, 0.14) } else { (0.10, 0.16, 0.30) };
-    let medallion = row()
+    let (wash, line) = if p.dark() { (0.15, 0.26) } else { (0.10, 0.24) };
+    row()
         .key("emblem")
         .size(EMBLEM, EMBLEM)
         .center()
         .rounded_for(p, EMBLEM_RADIUS)
         .fill(mark.alpha(wash))
-        .border_gradient(surface::RIM, mark.alpha(top), mark.alpha(bottom))
+        .border(p.hair, mark.alpha(line))
         .a11y_hidden()
-        .child(icon(glyph, EMBLEM_GLYPH).key("glyph").color(mark));
-    if p.dark() {
-        medallion.box_shadow(Shadow { y: 0.5, color: Color::WHITE.alpha(0.07), inset: true, ..Shadow::default() })
-    } else {
-        medallion
-    }
+        .child(icon(glyph, EMBLEM_GLYPH).key("glyph").color(mark))
 }
 
 /// A field's inline error, placed straight after the field (no gap: the fold carries its own
@@ -470,7 +420,7 @@ fn close_button(p: Paint, close: TxHandler) -> El {
         tint(k, 0.11, 0.08),
     )
     .keyboard_focus_only();
-    if p.reduced_motion { button } else { button.press_scale(PRESS_SCALE) }
+    motion::tactile_press(button, p)
 }
 
 /// Mounts a [`ModalPanel`] on `layer` over a scrim with overlay motion, optional `ContentInset`
@@ -596,22 +546,15 @@ impl ModalSheet {
 
         // Scrim is purely visual; Rune's `.modal_handler(...)` owns outside-click dismissal so
         // clicking the backdrop never double-invokes `close`.
-        let cut = motion::arrival(p) == motion::Arrival::Cut && !p.reduced_motion;
-        let scrim_motion = if cut { Transition::opacity().springs(motion::POP_PRESS) } else { motion::modal_scrim(p) };
         let backdrop = pin(el().key(format!("{}-scrim", self.key)))
                 .role("none")
                 .rounded_for(p, radius)
                 .fill(scrim(p))
-                .transition(scrim_motion)
+                .transition(motion::modal_scrim(p))
                 .a11y_hidden();
-        layer.push(if rack_focus(p) { backdrop.backdrop_blur(12.0) } else { backdrop });
+        layer.push(backdrop);
 
         let mut modal_panel = panel.shrink().min_h(0.0);
-        if motion::arrival(p) == motion::Arrival::Cut {
-            // A direction that cuts shows the whole sheet in one frame, fields and all: nothing
-            // inside it fades up through what lies behind.
-            modal_panel = modal_panel.instant_changes();
-        }
         modal_panel = match (self.close_disabled, self.close) {
             (false, Some(close)) => modal_panel.modal_handler(outside, close),
             _ => modal_panel.modal_trap(),
@@ -630,18 +573,7 @@ impl ModalSheet {
         // open) moves on one spring, so the sheet's edges and what's in it travel together;
         // under Reduce Motion it lands at once.
         let mut presence = motion::modal_panel(p);
-        if cut {
-            presence = Transition::scale(0.96).springs(motion::POP_PRESS);
-            presence.insertion.opacity = 1.0;
-        } else if !p.reduced_motion && presence.insertion.scale == 1.0 {
-            presence.insertion.scale = 0.96;
-        }
         if !p.reduced_motion {
-            // A sheet can be dismissed as soon as the controls are usable. Finish the
-            // entrance before the slower glass profile would leave a partial reversal.
-            if presence.springs.enter.duration > motion::SWIFT.enter.duration {
-                presence.springs = motion::SWIFT;
-            }
             presence.removal.reveal = Transition::reveal(rune::Edge::Top).removal.reveal;
             presence = presence.fade_last(0.01);
         }
@@ -666,7 +598,7 @@ mod tests {
 
     #[test]
     fn alert_paragraphs_share_the_description_rail() {
-        for theme in [crate::DirectionTheme::RetroWin95, crate::DirectionTheme::BraunFunctionalism] {
+        for theme in crate::DirectionTheme::ALL {
             let mut rt = Runtime::new(theme, |theme, _| {
                 let p = Paint::themed(*theme, false, Density::Standard, 1.);
                 col().child(ModalPanel::alert("merge", "Merge?", ModalWidth::Medium)
@@ -679,18 +611,6 @@ mod tests {
         }
     }
     const MESSAGE: &str = "A workspace needs a name.";
-
-    #[test]
-    fn lens_scrim_returns_to_the_static_scrim_under_reduced_motion() {
-        for dark in [true, false] {
-            let p = Paint::themed(crate::DirectionTheme::Lens, dark, Density::Standard, 2.);
-            assert!(rack_focus(p));
-            assert_eq!(scrim(p).a, if dark { 0.52 } else { 0.22 });
-            let still = p.with_reduced_motion(true);
-            assert!(!rack_focus(still));
-            assert_eq!(scrim(still), scrim(Paint::new(dark, Density::Standard, 2.)));
-        }
-    }
 
     #[test]
     fn builds_open_and_shut_in_both_appearances_and_under_reduce_motion() {

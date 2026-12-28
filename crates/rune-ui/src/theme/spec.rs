@@ -16,17 +16,15 @@ pub enum DirectionCategory {
     Technical,
     Modernist,
     Atmospheric,
-    Expressive,
     Retro,
 }
 
 impl DirectionCategory {
-    pub const ALL: [DirectionCategory; 6] = [
+    pub const ALL: [DirectionCategory; 5] = [
         Self::Editorial,
         Self::Technical,
         Self::Modernist,
         Self::Atmospheric,
-        Self::Expressive,
         Self::Retro,
     ];
 
@@ -36,7 +34,6 @@ impl DirectionCategory {
             Self::Technical => "Technical & Ops",
             Self::Modernist => "Modernist & Grid",
             Self::Atmospheric => "Atmospheric & Craft",
-            Self::Expressive => "Expressive & Bold",
             Self::Retro => "Retro & Tactile",
         }
     }
@@ -48,7 +45,6 @@ impl DirectionCategory {
             Self::Technical => "Technical",
             Self::Modernist => "Modernist",
             Self::Atmospheric => "Atmospheric",
-            Self::Expressive => "Expressive",
             Self::Retro => "Retro",
         }
     }
@@ -60,19 +56,19 @@ pub enum SurfaceStyle {
     /// Overhead softbox light: 0.5pt top-lit gradient rim, soft multi-layer drops, frosted glass overlays.
     #[default]
     StudioLit,
-    /// Thick solid ink border with crisp 0-blur hard offset drop shadow (Neobrutalism, Memphis, Kinetic).
+    /// Thick solid ink border with crisp 0-blur hard offset drop shadow (Computah).
     HardOffset,
-    /// Classic directional 3D bevels: raised chrome panels and sunken fields (Win95, Classic Mac, Skeuomorphism).
+    /// Classic directional 3D bevels: raised chrome panels and sunken fields.
     BevelClassic,
-    /// Glossy linear gradient fills, top specular sheen, translucent frosted glass (Frutiger Aero, Y2K).
+    /// Glossy linear gradient fills, top specular sheen, translucent frosted glass.
     AquaGloss,
     /// Crisp 1pt architectural/instrument hairlines, flat disciplined fills, zero ornamental shadows.
     TechnicalHairline,
-    /// Stepped 2pt pixel borders, zero corner radius, crisp hard 2px shadow (Game Boy, PICO-8).
+    /// Stepped 2pt pixel borders, zero corner radius, crisp hard 2px shadow.
     PixelStep,
-    /// Carved ink outlines around flat pigment planes, subtle paper lift (Ukiyo-e, Risograph, Deco, Manuscript).
+    /// Carved ink outlines around flat pigment planes, subtle paper lift.
     PrintOutline,
-    /// Atmospheric tinted ambient bloom shadows and gentle translucent layers (Lens, Painterly, Live Dither).
+    /// Atmospheric tinted ambient bloom shadows and gentle translucent layers (Dither).
     SoftBloom,
 }
 
@@ -84,12 +80,11 @@ pub enum MotionProfile {
     Studio,
     /// Mechanical, tight response (`0.14s` in / `0.10s` out).
     Snappy,
-    /// Hard cuts and immediate landing (Retro OS, Game Boy, Raw Text, Title Card, NERV, Receipt).
+    /// Hard cuts and immediate landing.
     Instant,
-    /// Gentle, optical settle (`0.32s` in / `0.24s` out) for Lens, Painterly, Solarpunk, Aero.
+    /// Gentle, optical settle (`0.32s` in / `0.24s` out).
     Dreamy,
-    /// A quick arrival with a little overshoot, and a clean exit (Kinetic Menu, Memphis,
-    /// Neobrutalism): the one profile whose enter and exit differ in character.
+    /// A quick arrival with a little overshoot, and a clean exit: the one profile whose enter and exit differ in character.
     Lively,
 }
 
@@ -206,6 +201,18 @@ impl TypeVoice {
             scale: 1.0,
             snap: 0.0,
         }
+    }
+
+    /// Every face this voice sets type in, repeats included.
+    pub const fn families(self) -> [Family; 6] {
+        [
+            self.display_family,
+            self.body_family,
+            self.mono_family,
+            self.label_family,
+            self.meta_family,
+            self.reading_family,
+        ]
     }
 
     /// Titles in `family` at `weight`, tracked `tracking` points at 18.
@@ -514,21 +521,13 @@ pub enum Block {
 /// What lies behind everything, across the whole window ([`crate::atmosphere`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Atmosphere {
-    Bokashi,
-    /// A plain ground, or one that is only printed.
+    /// A plain ground.
     #[default]
     None,
-    /// Watercolour washes laid wet on wet, with their tide lines, blooms and granulation.
-    Wash,
-    /// Daylight through a window out of frame, falling across the ground in panes.
-    WindowLight,
-    GrainField,
-    Aurora,
-    Risograph,
-    Cyanotype,
-    VellumGold,
-    Cornice,
-    DmgLcd,
+    /// Dither's ordered field.
+    Warp,
+    /// Drafting's ruled grid.
+    Grid,
 }
 
 /// What stands before a navigation item's name.
@@ -692,6 +691,9 @@ pub struct ThemeSpec {
     pub ink: Color,
     pub ink_muted: Color,
     pub ink_faint: Color,
+    /// The fourth tier, for ticks, placeholder rules and disabled marks. Below the text floor:
+    /// never set copy in it.
+    pub ink_ghost: Color,
     // Accent & Primary action
     pub accent: Color,
     pub accent_ink: Color,
@@ -726,8 +728,6 @@ pub struct ThemeSpec {
     pub lift: f32,
     /// Panes stand apart as separate tiles instead of sharing one sheet (Bento).
     pub tiled_panes: bool,
-    /// Boxes and rules are drawn by hand ([`crate::sketch`]) instead of ruled.
-    pub sketch: bool,
     /// Rows stand close, as a terminal's lines or a 1995 list's do: no modern air.
     pub tight: bool,
     /// Forms are ruled sections on the open page, not boxes.
@@ -737,8 +737,6 @@ pub struct ThemeSpec {
     pub atmosphere: Atmosphere,
     /// Only the detail pane of a split is a sheet; the list beside it lies on the ground.
     pub detail_sheet: bool,
-    /// Corners are a leaf's: two opposite ones full, the other two nearly square.
-    pub leaf_corners: bool,
     /// The field print belongs to the one input that leads the window; every other field is plain.
     pub one_live_field: bool,
     pub type_voice: TypeVoice,
@@ -764,6 +762,8 @@ pub struct ThemeDraft {
     /// Explicit secondary and tertiary inks; otherwise mixed from ink and panel.
     pub ink_muted: Option<u32>,
     pub ink_faint: Option<u32>,
+    /// Explicit decorative ink; otherwise mixed from ink and panel.
+    pub ink_ghost: Option<u32>,
     /// Optional explicit primary button fill; defaults to `ink` (or `accent` for loud/glossy styles).
     pub primary_fill: Option<u32>,
     /// Optional explicit strong border color; defaults to ink-derived rim.
@@ -791,7 +791,6 @@ pub struct ThemeDraft {
     pub button_radius: Option<f32>,
     pub lift: f32,
     pub tiled_panes: bool,
-    pub sketch: bool,
     pub tight: bool,
     /// Forms are ruled sections on the open page, not boxes.
     pub open_forms: bool,
@@ -800,8 +799,6 @@ pub struct ThemeDraft {
     pub atmosphere: Atmosphere,
     /// Only the detail pane of a split is a sheet; the list beside it lies on the ground.
     pub detail_sheet: bool,
-    /// Corners are a leaf's: two opposite ones full, the other two nearly square.
-    pub leaf_corners: bool,
     /// The field print belongs to the one input that leads the window; every other field is plain.
     pub one_live_field: bool,
     pub type_voice: TypeVoice,
@@ -837,6 +834,7 @@ impl ThemeDraft {
             accent: if dark { 0x8ab4ff } else { 0x1f5fd0 },
             ink_muted: None,
             ink_faint: None,
+            ink_ghost: None,
             primary_fill: None,
             border_strong: None,
             border: None,
@@ -854,13 +852,11 @@ impl ThemeDraft {
             button_radius: None,
             lift: 1.0,
             tiled_panes: false,
-            sketch: false,
             tight: false,
             open_forms: false,
             block_caret: false,
             atmosphere: Atmosphere::None,
             detail_sheet: false,
-            leaf_corners: false,
             one_live_field: false,
             type_voice: TypeVoice::new(),
             idiom: Idiom::new(),
@@ -888,6 +884,10 @@ impl ThemeDraft {
 
     pub const fn quiet_inks(self, muted: u32, faint: u32) -> Self {
         Self { ink_muted: Some(muted), ink_faint: Some(faint), ..self }
+    }
+
+    pub const fn ghost_ink(self, ghost: u32) -> Self {
+        Self { ink_ghost: Some(ghost), ..self }
     }
 
     pub const fn primary(self, fill: u32) -> Self {
@@ -964,9 +964,9 @@ impl ThemeDraft {
         Self { block_caret: true, ..self }
     }
 
-    /// The ground is an atmosphere, and the reading pane the one sheet laid over it.
+    /// What the window ground is drawn with. Copy still lies on a sheet over it.
     pub const fn atmosphere(self, atmosphere: Atmosphere) -> Self {
-        Self { atmosphere, detail_sheet: true, ..self }
+        Self { atmosphere, ..self }
     }
 
     /// The reading pane of a split is a sheet of its own on the ground.
@@ -974,20 +974,12 @@ impl ThemeDraft {
         Self { detail_sheet: true, ..self }
     }
 
-    /// Corners take a leaf's form.
-    pub const fn leaf_corners(self) -> Self {
-        Self { leaf_corners: true, ..self }
-    }
 
     /// Rows stand close together.
     pub const fn tight(self) -> Self {
         Self { tight: true, ..self }
     }
 
-    /// Boxes and rules are drawn by hand.
-    pub const fn sketched(self) -> Self {
-        Self { sketch: true, ..self }
-    }
 
     pub const fn voice(self, voice: TypeVoice) -> Self {
         Self { type_voice: voice, ..self }
@@ -1045,19 +1037,19 @@ impl ThemeDraft {
         let well = self.well.map(srgb).unwrap_or(bg_panel);
         let surfaces = [bg_panel, bg_card, bg_sidebar, bg_window, well];
         let ink = rune_kit::legible_on_all(raw_ink, &surfaces, 7.0);
-        let raw_muted = self.ink_muted.map(srgb).unwrap_or_else(|| mix_srgb(bg_panel, ink, if dark { 0.72 } else { 0.64 }));
-        // Faint is still small text. Keep a separate, stronger step for secondary copy.
-        let ink_muted = rune_kit::legible_on_all(raw_muted, &surfaces, 5.6);
+        // An ink the direction names is kept as drawn once it reads; a mixed one gets more room.
+        let (raw_muted, muted_floor) = match self.ink_muted {
+            Some(rgb) => (srgb(rgb), 4.65),
+            None => (mix_srgb(bg_panel, ink, if dark { 0.72 } else { 0.64 }), 5.6),
+        };
+        let ink_muted = rune_kit::legible_on_all(raw_muted, &surfaces, muted_floor);
+        // Faint is still small text.
         let raw_faint = self.ink_faint.map(srgb).unwrap_or_else(|| mix_srgb(bg_panel, ink, if dark { 0.54 } else { 0.48 }));
         let ink_faint = rune_kit::legible_on_all(raw_faint, &surfaces, 4.65);
+        let ink_ghost = self.ink_ghost.map(srgb).unwrap_or_else(|| mix_srgb(bg_panel, ink, 0.36));
 
         let accent_signal = rune_kit::legible_on_all(accent, &[bg_panel, bg_card, bg_sidebar], 3.1);
-        let accent_wash = mix_srgb(bg_card, accent_signal, crate::color::WASH);
-        let accent_ink = rune_kit::legible_on_all(
-            accent,
-            &[bg_panel, bg_card, bg_sidebar, accent_wash],
-            if dark { 7.0 } else { 5.0 },
-        );
+        let accent_ink = rune_kit::legible_on_all(accent, &surfaces, 4.5);
         let accent_on = pick_on_color(accent, ink, bg_panel);
 
         let primary_fill = self.primary_fill.map(srgb).unwrap_or(match self.surface_style {
@@ -1099,7 +1091,7 @@ impl ThemeDraft {
         } else {
             if dark { mix_srgb(bg_card, Color::WHITE, 0.04) } else { bg_card }
         };
-        let bg_overlay = if solid_chrome {
+        let bg_overlay = if solid_chrome || self.surface_style == SurfaceStyle::StudioLit {
             bg_panel
         } else if glass {
             let lifted = if dark {
@@ -1197,6 +1189,7 @@ impl ThemeDraft {
             ink,
             ink_muted,
             ink_faint,
+            ink_ghost,
             accent,
             accent_ink,
             accent_on,
@@ -1221,13 +1214,11 @@ impl ThemeDraft {
             button_radius: self.button_radius,
             lift: self.lift,
             tiled_panes: self.tiled_panes,
-            sketch: self.sketch,
             tight: self.tight,
             open_forms: self.open_forms,
             block_caret: self.block_caret,
             atmosphere: self.atmosphere,
             detail_sheet: self.detail_sheet,
-            leaf_corners: self.leaf_corners,
             one_live_field: self.one_live_field,
             type_voice: self.type_voice,
             idiom: self.idiom,
@@ -1273,4 +1264,3 @@ fn calibrate_status(base: StatusPalette, card: Color, panel: Color, _dark: bool)
 pub const RADII_SQUARE: Radii = Radii { xs: 0.0, sm: 0.0, md: 0.0, lg: 0.0, xl: 0.0 };
 pub const RADII_CRISP: Radii = Radii { xs: 1.0, sm: 2.0, md: 3.0, lg: 4.0, xl: 6.0 };
 pub const RADII_STUDIO: Radii = Radii { xs: 2.0, sm: 4.0, md: 6.0, lg: 9.0, xl: 12.0 };
-pub const RADII_LUSH: Radii = Radii { xs: 4.0, sm: 8.0, md: 12.0, lg: 16.0, xl: 20.0 };

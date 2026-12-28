@@ -1,13 +1,13 @@
 //! A status pill: a short word or count in a semantic tone (`Synced`, `Beta`, `3`, `v2.4.1`).
 //!
-//! It is a callout in miniature, under the same overhead light: a few percent of the role's
-//! signal as its wash, a hairline rim lifted along the top ([`surface::callout_rim`]) and the
-//! role's verified ink for its words, so a pill tints the row it sits in rather than shouting
-//! over it. Muted and Neutral pills are a quiet translucent neutral on the control rim. An
-//! optional dot carries the role's crisper signal, for something live or at a glance.
+//! A few percent of the role's signal washes it, one hairline of the same hue holds it
+//! ([`surface::callout_rim`]) and the role's verified ink sets its words, so a pill tints the row
+//! it sits in without shouting over it. Muted and Neutral pills are a quiet translucent neutral.
+//! It carries no dot: the word and its ink already say it. Keep pills for exceptions; a row in
+//! its normal state needs none.
 //!
 //! ```ignore
-//! StatusPill::new("Synced").tone(Tone::Success).dot(true).build(p)
+//! StatusPill::new("Paused").tone(Tone::Warning).build(p)
 //! StatusPill::new(unread.to_string()).compact(true).tabular(true).build(p)
 //! ```
 
@@ -20,16 +20,13 @@ use crate::theme::{Paint, Tone};
 /// A pill's height: regular beside a title, compact for a sidebar count or an inline badge.
 pub const PILL_H: f32 = 20.0;
 pub const COMPACT_H: f32 = 16.0;
-/// The status dot: crisp at a size where colour still reads.
-pub const DOT: f32 = 6.0;
 /// The words' inset from the pill's ends.
 const PX: f32 = 8.0;
 const COMPACT_PX: f32 = 5.0;
-/// A dot is round and light, so the pill's leading inset gives it this much back.
 /// The compact legend: a half step under the tag size, so a count sits inside 16 points.
 const COMPACT_SIZE: f32 = 10.5;
 
-const _: () = assert!(COMPACT_H < PILL_H && DOT < COMPACT_H);
+const _: () = assert!(COMPACT_H < PILL_H);
 
 /// A pill's materials in one tone.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,7 +36,8 @@ pub struct PillColors {
     /// The rim's `(top, bottom)`: brighter where the light lands.
     pub rim: (Color, Color),
     pub ink: Color,
-    pub dot: Color,
+    /// The role's crisp signal, for idioms that lay it solid or draw their rim in it.
+    pub signal: Color,
 }
 
 impl PillColors {
@@ -49,14 +47,14 @@ impl PillColors {
                 fill: state.icon.alpha(WASH),
                 rim: surface::callout_rim(p, state.border),
                 ink: state.fg,
-                dot: state.icon,
+                signal: state.icon,
             },
             None => {
                 let (fill, ink) = match tone {
                     Tone::Neutral => (surface::tint(p, 0.06, 0.05), p.text()),
                     _ => (surface::tint(p, 0.045, 0.035), p.muted()),
                 };
-                Self { fill, rim: surface::control_rim(p), ink, dot: p.tone_mark(tone) }
+                Self { fill, rim: surface::control_rim(p), ink, signal: p.tone_mark(tone) }
             }
         }
     }
@@ -68,7 +66,6 @@ pub struct StatusPill {
     key: String,
     label: String,
     tone: Tone,
-    dot: bool,
     tabular: bool,
     compact: bool,
     on_selection: bool,
@@ -81,7 +78,6 @@ impl StatusPill {
             key: "status-pill".to_owned(),
             label: label.into(),
             tone: Tone::Muted,
-            dot: false,
             tabular: false,
             compact: false,
             on_selection: false,
@@ -95,12 +91,6 @@ impl StatusPill {
 
     pub fn tone(mut self, tone: Tone) -> Self {
         self.tone = tone;
-        self
-    }
-
-    /// A leading dot in the role's signal.
-    pub fn dot(mut self, dot: bool) -> Self {
-        self.dot = dot;
         self
     }
 
@@ -127,7 +117,7 @@ impl StatusPill {
         let mut colors = PillColors::of(p, self.tone);
         if self.on_selection && crate::ornament::selection_is_solid(p) {
             let ink = p.spec.select_ink;
-            colors = PillColors { fill: Color::TRANSPARENT, rim: (ink.alpha(0.6), ink.alpha(0.6)), ink, dot: ink };
+            colors = PillColors { fill: Color::TRANSPARENT, rim: (ink.alpha(0.6), ink.alpha(0.6)), ink, signal: ink };
         }
         let (h, px) = if self.compact { (COMPACT_H, COMPACT_PX) } else { (PILL_H, PX) };
         let font = TextStyle { line_height: 12.0, ..p.tag() };
@@ -139,7 +129,7 @@ impl StatusPill {
                 wash: colors.fill,
                 rim: colors.rim,
                 ink: colors.ink,
-                signal: colors.dot,
+                signal: colors.signal,
                 toned: p.state(self.tone).is_some(),
             },
             crate::ornament::TagSpec {
@@ -150,7 +140,7 @@ impl StatusPill {
                 px,
                 // A lone digit sits in a circle, never a sliver.
                 radius: h / 2.0,
-                dot: self.dot,
+                dot: false,
                 count: self.tabular,
                 lead: None,
                 trail: None,

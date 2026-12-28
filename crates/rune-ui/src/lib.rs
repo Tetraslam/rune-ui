@@ -1,10 +1,7 @@
 //! # rune-ui
 //!
 //! Native desktop components for [Rune](https://github.com/anomalyco/rune).
-//! [`DirectionTheme::VANGUARD`] holds 24 flagship systems (48 Light/Dark skins).
-//! [`DirectionTheme::EXPERIMENTAL`] adds 3 more, for 27 directions and 54 skins.
-//! [`DirectionTheme::tier`] reports [`surface::ThemeTier::Vanguard`] or
-//! [`surface::ThemeTier::Experimental`].
+//! [`DirectionTheme::ALL`] and [`DirectionTheme::VANGUARD`] expose the same six directions.
 //!
 //! ## One-shot desktop app
 //!
@@ -21,7 +18,7 @@
 //!     AppFrame::new("Desk", s, lens!(Desk => ws), body).no_sidebar().build(cx)
 //! }
 //! fn main() {
-//!     let init = || Desk { ws: WorkspaceState::new(DirectionTheme::WarmPaper, false) };
+//!     let init = || Desk { ws: WorkspaceState::new(DirectionTheme::Studio, false) };
 //!     let mut spec = AppSpec::new("Desk", (960., 640.), init, view);
 //!     (spec.fonts, spec.families) = (fonts::FONTS, fonts::FAMILIES);
 //!     spec.poll = Some(|s, t, tx| s.ws.tick(t, tx, &mut []) | s.ws.layers.tick(t, tx));
@@ -33,8 +30,8 @@
 //!
 //! 1. [`behaviors`], [`physics`] and [`prefs`] own interaction rules, time and validated state.
 //!    Drive disjoint controllers with [`TickGroup`].
-//! 2. [`reactive_field`] and [`atmosphere`] assemble 13 WGSL sources into three Vulkan
-//!    shader families. Keep CPU fallback art below content. Idle materials request no frames.
+//! 2. [`reactive_field`] and [`atmosphere`] assemble the Vulkan
+//!    shaders. Keep CPU fallback art below content. Idle materials request no frames.
 //! 3. [`WorkspaceState`] routes commands and overlays. [`AppFrame`] composes desktop chrome
 //!    around views such as [`PosterGrid`], [`DataTable`] and [`TimeScrubber`].
 //! 4. Each Vanguard system resolves a [`ThemeSpec`] for each appearance. Draw with
@@ -42,21 +39,8 @@
 //!
 //! ## Workspace examples
 //!
-//! The 10 reference apps in `apps/` cover command routing (`showcase`), playback
-//! (`kaleidoscope`), instruments (`telemetry`), reading (`folio`) and code review
-//! (`meridian`). Study `atelier` for modelling, `synth` for [`StepMatrix`], `ledger`
-//! for formulas, `loom` for graph navigation and `deck` for cross-column Kanban drag.
-//!
-//! The headless `rune-ui-lab` gate covers 10 apps × 54 skins (480 Vanguard cells
-//! and 60 experimental cells per scale).
-//! Use `fuzz` for input sequences, `audit-gpu` and `shader-proof` for pixels,
-//! and `gallery`, `loupe` or `filmstrip` for headless inspection.
-//!
-//! ## Benchmarks
-//!
-//! `bench --app showcase --theme lens --runs 3 --jobs 1` in release mode on Intel ARL
-//! Vulkan measured warm CPU/GPU p99 of 8.027/4.244 ms at 1.25× and 6.409/5.149 ms
-//! at 1.5× (Light, 1280 × 800, commit `07e0af2`). See `docs/BENCHMARKS.md` for all 20 measured pairs.
+//! Study `showcase` for mail and commands, `atelier` for modelling and `telemetry` for instruments.
+//! Use `rune-ui-lab gate` for layout checks and `specimen-palettes` for a 5×4 proof sheet.
 
 #![forbid(unsafe_code)]
 
@@ -99,7 +83,6 @@ pub mod material;
 pub mod menu;
 pub mod modal;
 pub mod motion;
-pub mod nerv_instruments;
 pub mod ornament;
 pub mod palette;
 pub mod permissions;
@@ -115,7 +98,6 @@ pub mod scrubber;
 pub mod search_bar;
 pub mod segmented;
 pub mod settings;
-pub mod sketch;
 pub mod settings_search;
 pub mod shortcut_recorder;
 pub mod shortcut_sheet;
@@ -198,7 +180,6 @@ pub use keyboard::ListKeyAction;
 pub use keyboard::dispatch_list_key;
 pub use keycaps::Held;
 pub use keycaps::KeySize;
-pub use keycaps::Material;
 pub use keycaps::chord;
 pub use keycaps::keycap;
 pub use keycaps::keycaps;
@@ -218,10 +199,6 @@ pub use modal::ModalPanel;
 pub use modal::ModalSheet;
 pub use modal::ScrimBounds;
 pub use modal::field_error;
-pub use nerv_instruments::ActionBand;
-pub use nerv_instruments::SevenSeg;
-pub use nerv_instruments::SharedEdgeStrip;
-pub use nerv_instruments::VoteCells;
 pub use palette::CommandPalette;
 pub use palette::Hit;
 pub use palette::PaletteItem;
@@ -294,6 +271,7 @@ pub use theme::COMPACT;
 pub use theme::Density;
 pub use theme::DirectionCategory;
 pub use theme::DirectionTheme;
+pub use theme::SpecimenPalette;
 pub use theme::HEADER_H;
 pub use theme::KEYS;
 pub use theme::MODAL;

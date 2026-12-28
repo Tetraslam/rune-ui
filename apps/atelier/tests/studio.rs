@@ -12,6 +12,7 @@ fn mount(theme: DirectionTheme, dark: bool, scene: &str) -> Desk {
     let mut r = app().headless_runtime((1280., 800.), Env::new(dark, 2.));
     r.state.ws.set_theme(theme);
     r.state.ws.dark = Some(dark);
+    r.state.ws.specimen_palette = r.state.ws.specimen_palette.for_dark(dark);
     spec()
         .scenes
         .iter()
@@ -22,7 +23,7 @@ fn mount(theme: DirectionTheme, dark: bool, scene: &str) -> Desk {
     r
 }
 fn studio() -> Desk {
-    mount(DirectionTheme::BraunFunctionalism, true, "viewport")
+    mount(DirectionTheme::Studio, true, "viewport")
 }
 fn rect(r: &Desk, key: &str) -> [f32; 4] {
     r.presented(key)
@@ -118,7 +119,7 @@ fn command() {
     assert_eq!(r.state.params().fillet, 4.5);
     assert!(r.presented("command-card").is_none());
     key(&mut r, Key::Escape);
-    assert!(r.presented("context-pill").is_none());
+    assert!(r.presented("selection-bar").is_none());
 }
 #[test]
 fn gallery() {
@@ -152,14 +153,14 @@ fn outliner() {
 }
 #[test]
 fn palette() {
-    let mut r = mount(DirectionTheme::BraunFunctionalism, true, "palette");
+    let mut r = mount(DirectionTheme::Studio, true, "palette");
     key(&mut r, Key::Enter);
     assert_eq!(r.state.tool, Tool::Fillet);
     rect(&r, "command-card");
 }
 #[test]
 fn matrix() {
-    for &t in DirectionTheme::VANGUARD {
+    for &t in &DirectionTheme::ALL {
         for dark in [false, true] {
             for &(scene, _) in spec().scenes {
                 let r = mount(t, dark, scene);
@@ -208,7 +209,7 @@ fn matrix() {
                     "vis-base-flange",
                     "tool-fillet",
                     "param-fillet",
-                    "dof-ring",
+                    "dof",
                 ] {
                     let [_, _, w, h] = rect(&r, id);
                     assert!(w > 0. && h > 0., "{id}");
@@ -237,7 +238,7 @@ fn marquee_and_blank_click() {
     r.pointer_down(360., 120.);
     r.pointer_up(360., 120.);
     settle(&mut r);
-    assert!(r.presented("context-pill").is_none());
+    assert!(r.presented("selection-bar").is_none());
 }
 #[test]
 fn apply_groups_edits_and_preserves_inspector_changes() {
@@ -357,7 +358,7 @@ fn dag_bypass_and_undo() {
 }
 #[test]
 fn scene_menu() {
-    let mut r = mount(DirectionTheme::BraunFunctionalism, true, "outliner-context");
+    let mut r = mount(DirectionTheme::Studio, true, "outliner-context");
     assert!(r.state.menu.is_open());
     tap(&mut r, "vis-base-flange");
     // Native menus consume the first outside press.

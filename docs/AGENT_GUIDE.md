@@ -2,7 +2,7 @@
 
 Write the first acceptance test before drawing the window. For a Jellyfin client: filter the library, preview a film, start playback, seek, then return to the same poster. The player stays reachable while browsing. Disconnect the server during the seek. Show the last confirmed position and a retry action; never mark the film watched on a failed request.
 
-Start from [Kaleidoscope](../apps/kaleidoscope/src/lib.rs) for the library and transport. Keep authentication, streaming and server state in the host. Use the server's item ID for selection, history and element keys. An index belongs only to the current filtered projection.
+Keep authentication, streaming and server state in the host. Use the server's item ID for selection, history and element keys. An index belongs only to the current filtered projection.
 
 For a smaller starting point, use [starter_workspace.rs](../crates/rune-ui/examples/starter_workspace.rs) for a searchable table and Quick Look or [starter_instrument.rs](../crates/rune-ui/examples/starter_instrument.rs) for scrubbing and undo. Both include headless tests and use the crate-root re-exports (`rune_ui::*`).
 
@@ -25,7 +25,7 @@ struct Library {
 }
 fn init() -> Library {
     Library {
-        ws: WorkspaceState::from_env(DirectionTheme::Lens, true),
+        ws: WorkspaceState::from_env(DirectionTheme::Studio, true),
         films: vec![], favourites_only: false,
         scrub: ScrubberState::default(), drop_motion: Default::default(),
     }
@@ -93,10 +93,10 @@ Test menu → sheet → poster with two Escapes. Press outside a menu and releas
 | Navigate branches | `TreeView` | Preserve expansion and keyboard traversal. Use a flat sidebar for destinations. |
 | Seek through time | `TimeScrubber` | Bind `live` to playback position, use `preview` for inspection and `on_seek` for the player request. |
 | Set a bounded value | `Slider` | Show range and units. Use `ScrubNumber` for precise drag plus typed entry; tick it for single-click editing. |
-| Adjust a bank of parameters | `RotaryKnob` | Label each dial with its units. Commit one undo step per gesture. See [Synth’s panel](../apps/synth/src/panel.rs). |
-| Paint a sequence | `StepMatrix` | Store zero-based steps by row: 0 off, 1 normal, 2 accent. Keep the playhead separate. See [Synth](../apps/synth/src/lib.rs). |
+| Adjust a bank of parameters | `RotaryKnob` | Label each dial with its units. Commit one undo step per gesture. |
+| Paint a sequence | `StepMatrix` | Store zero-based steps by row: 0 off, 1 normal, 2 accent. Keep the playhead separate. |
 | Monitor a signal | `LevelMeter` | Supply levels in dB (−60 to 0). The host owns peak decay. Stop ticking at silence. |
-| Compare parts of a whole | `SegmentedTrack` | Pass positive, finite weights. Match the legend to the weights, as in [Ledger](../apps/ledger/src/report.rs) and [Loom](../apps/loom/src/inspector.rs). |
+| Compare parts of a whole | `SegmentedTrack` | Pass positive, finite weights. Match the legend to the weights. |
 | Show keyboard bindings | `ShortcutSheet` | Use `from_registry` for dispatched commands and `section` for local keys. |
 | Confirm a destructive action | `ConfirmButton` | Second press confirms in place. Poll `ConfirmState` for expiry. |
 | Require sustained intent | `confirm_button::HoldButton` | Poll `HoldState`; abort on target change or deactivation. Early release and Escape cancel. |
@@ -108,14 +108,7 @@ Test menu → sheet → poster with two Escapes. Press outside a menu and releas
 
 ## Change pixels without rebuilding
 
-Keep a `rune::Live<T>` in host state. For a light field, initialise `Live::new([0.42_f32, 0.34])` once and pass its handle to `reactive_field::light_in(p, cx.renderer_kind(), &s.point)`. In a pointer handler with local coordinates:
-
-```rust
-point.set([(ev.x / ev.w.max(1.)).clamp(0., 1.), (ev.y / ev.h.max(1.)).clamp(0., 1.)]);
-tx.live_only();
-```
-
-Use `tx.live_only()` only when every change in the transaction is live-bound. Text, layout, focus and accessibility changes need normal updates. For the built-in binding see [`optical_surface_in`](../crates/rune-ui/src/reactive_field.rs). Use a fixed light at rest. Avoid a repeating timer for grain or gloss.
+See [fields.rs](../crates/rune-ui/examples/fields.rs) for `ReactiveDropZone`. Keep `DropMotion` in the host and poll it with `tick`. The warp uses a live uniform for phase so a resting field can drift without rebuilding the view.
 
 An element shader replaces its subtree's pixels. Put the inert art first and readable children above it as siblings. Supply CPU source art, prewarm WGSL once, and verify that changing the uniform changes pixels inside the clip only. Freeze decorative motion for `p.reduced_motion` and `MotionProfile::Instant`; preserve input and final state.
 
@@ -125,17 +118,15 @@ From the workspace root, use the lab binary. Bare demo binaries open windows. Th
 
 ```sh
 cargo run --release -p rune-ui-lab -- --help
-cargo run --release -p rune-ui-lab -- gate --app kaleidoscope --theme lens --appearance both --scale 1.25 --jobs 1
-cargo run --release -p rune-ui-lab -- gate --app kaleidoscope --theme raw-text --appearance both --scale 1.5
-cargo run --release -p rune-ui-lab -- audit-gpu --app kaleidoscope --theme lens --appearance both --scale 1.5 --out target/audit
+cargo run --release -p rune-ui-lab -- gate --app showcase --theme studio --appearance both --scale 1.25 --jobs 1
+cargo run --release -p rune-ui-lab -- gate --app showcase --theme computah --appearance both --scale 1.5
+cargo run --release -p rune-ui-lab -- audit-gpu --app showcase --theme studio --appearance both --scale 1.5 --out target/audit
 cargo run --release -p rune-ui-lab -- shader-proof --scale 1.25
 cargo run --release -p rune-ui-lab -- shader-proof --scale 1.5
-cargo run --release -p rune-ui-lab -- gallery --app kaleidoscope --out target/gallery --contact-sheet
+cargo run --release -p rune-ui-lab -- gallery --app showcase --out target/gallery --contact-sheet
 ```
 
-Omit the case to include every tape and the gate's scene checks. For shared changes, run `gate --app all --theme vanguard --appearance both` (10 apps × 24 systems × 2 appearances = 480 cells per scale). Use `--theme all` to include experimental skins (540 cells). `gallery` makes a 6 × 4 Vanguard sheet for each appearance. Inspect individual plates at native scale. For failures, capture `loupe kaleidoscope/queue --out target/queue` or `filmstrip kaleidoscope/transport-scrub --out target/seek.png --diff` after the Cargo `--`.
-
-Use `fuzz` to find unexpected input sequences. Run `shader-proof` for the 13 WGSL sources and `audit-gpu` for the composited scene. Compare release `bench` runs with the [measured app/scale pairs](BENCHMARKS.md).
+For shared changes, run `gate --app all --theme all --appearance both` (36 cells per scale). `gallery` makes a 3 × 2 sheet for each appearance. `specimen-palettes --out target/palettes` renders the showcase in every Specimen palette. Inspect individual plates at native scale.
 
 ## Release checklist
 

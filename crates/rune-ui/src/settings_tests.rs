@@ -107,7 +107,7 @@ fn card_dividers_run_edge_to_edge_inside_the_rim() {
         assert!((sep[2] - card[2]).abs() < 0.01, "dark {dark}: the divider spans the card");
         assert!(sep[3] <= 0.5 + 1e-3, "dark {dark}: a half-point hairline, {}", sep[3]);
         let p = Paint::new(dark, Density::Standard, 2.0);
-        assert_eq!(info(&rt, "sep1").fill, p.spec.border, "dark {dark}: one theme border ink for every divider");
+        assert_eq!(info(&rt, "sep1").fill, p.line, "dark {dark}: one theme border ink for every divider");
     }
 }
 

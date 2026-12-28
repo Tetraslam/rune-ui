@@ -220,14 +220,13 @@ mod tests {
     use rune::{App, AppSpec, Cx, Env, col};
 
     #[test]
-    fn raw_prompts_replace_leading_glyphs() {
+    fn computah_omits_leading_glyphs() {
         for dark in [false, true] {
-            let p = Paint::themed(crate::DirectionTheme::RawText, dark, Density::Standard, 1.);
+            let p = Paint::themed(crate::DirectionTheme::Computah, dark, Density::Standard, 1.);
             assert!(crate::input::leading_icon(p, &icons::REPLY, p.muted()).is_none());
             for open in [true, false] {
                 let bar = SearchBar::new("search", &SearchBarState::new(), |s| s)
                     .always_open(open).build(p);
-                assert!(bar.children.iter().any(|c| c.key_ref() == Some("prompt")));
                 assert!(bar.children.iter().all(|c| c.vis.icon.is_none()));
             }
         }

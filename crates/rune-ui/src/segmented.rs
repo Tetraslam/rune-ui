@@ -38,7 +38,7 @@ use rune_headless::{Segmented as RadioSegments, SegmentedItem};
 
 use crate::theme::Corners as _;
 use crate::motion;
-use crate::surface::{self, RIM};
+
 use crate::theme::Paint;
 
 /// Between the groove's edge and the pill: the pill's corner is the groove's less this.
@@ -297,32 +297,11 @@ impl Segmented {
     /// The width each segment needs to show its label whole, set in the selected weight so a
     /// pick never moves a boundary.
     pub(crate) fn needs(&self, p: Paint) -> Vec<f32> {
-        self.measured(p, self.short_marks(p))
-    }
-
-    // Fill has no width until layout. Reserve just one cell for the selected mark
-    // there and in narrow fixed strips, independent of which option is selected.
-    fn short_marks(&self, p: Paint) -> bool {
-        SegLook::of(p) == SegLook::Written && match self.width {
-            Width::Fit => false,
-            Width::Fill => true,
-            Width::Points(w) => self.measured(p, false).iter().sum::<f32>() > Self::room(w),
-        }
-    }
-
-    fn measured(&self, p: Paint, short: bool) -> Vec<f32> {
-        let (font, pad) = (selected_font(p), 2.0 * if short { 1.0 } else { self.padding_x(p) });
-        let mark = if SegLook::of(p) == SegLook::Written {
-            crate::fonts::measure_cached(font, if short { "*" } else { "(*) " }).ceil()
-        } else { 0.0 };
-        let floor = self.floor;
-        let needs: Vec<f32> = self.labels.iter().map(|l| (crate::fonts::measure_cached(font, l).ceil() + pad + mark).max(floor)).collect();
-        if SegLook::of(p) == SegLook::Written && floor > 0.0 {
-            // Written, the marks are a column: every choice takes the widest one's width.
-            let widest = needs.iter().copied().fold(0.0, f32::max).max(floor + mark);
-            return needs.iter().map(|_| widest).collect();
-        }
-        needs
+        let font = selected_font(p);
+        let pad = 2.0 * self.padding_x(p);
+        self.labels.iter().map(|label| {
+            (crate::fonts::measure_cached(font, label).ceil() + pad).max(self.floor)
+        }).collect()
     }
 
     /// The room a fixed width leaves the segments inside the groove.
@@ -366,10 +345,9 @@ impl Segmented {
         };
         let inner_h = height - 2.0 * inset_y;
         let inner_r = (p.m.radii.md - INSET).max(0.0);
-        let short = self.short_marks(p);
-        let pad = if short { 1.0 } else { self.padding_x(p) };
+        let pad = self.padding_x(p);
         let on: Rc<[bool]> = (0..self.labels.len()).map(|i| self.on(i)).collect();
-        let knocked = crate::ornament::selection_is_solid(p) && p.spec.surface_style != crate::theme::SurfaceStyle::BevelClassic;
+        let knocked = look == SegLook::Blocks;
 
         let mut groove = row().key(self.key.clone()).h(height).px(INSET).py(inset_y).grid_columns(&self.tracks(p));
         groove = match self.width {
@@ -378,9 +356,6 @@ impl Segmented {
             Width::Fit => groove,
         };
         groove = recess(groove, p);
-        if look == SegLook::Blocks {
-            groove = groove.gap(6.0);
-        }
         if let Some(sel) = self.selected {
             // The moving box tracks the full hit target. Keep a concentric
             // groove around its painted face even at compact densities.
@@ -420,23 +395,10 @@ impl Segmented {
             let checked = self.selected == Some(i);
             let live = on[i];
             let help = self.help_for(i).map(str::to_owned);
-            let shown = match (look, checked) {
-                (SegLook::Written, true) if short => format!("*{label}"),
-                (SegLook::Written, false) if short => label.clone(),
-                (SegLook::Written, true) => format!("(*) {label}"),
-                (SegLook::Written, false) => format!("( ) {label}"),
-                _ => label.clone(),
-            };
-            let mut ink = text(shown)
+            let mut ink = text(label.clone())
                 .key("label")
                 .font(if checked { selected_font(p) } else { p.row_title() })
-                .color(match (checked, look) {
-                    (true, SegLook::Written) => c.text_base,
-                    (true, SegLook::Blocks) => p.spec.primary_ink,
-                    (true, _) if knocked => p.spec.select_ink,
-                    (true, _) => c.text_base,
-                    (false, _) => c.text_muted,
-                })
+                .color(if !checked { c.text_muted } else if knocked { p.spec.select_ink } else { c.text_base })
                 .truncate()
                 .a11y_hidden();
             if !checked {
@@ -453,19 +415,6 @@ impl Segmented {
                 .keyboard_focus_only();
             seg = crate::interact::focus_ring(seg, p, 0.);
             // An off segment doesn't light under the pointer, as a native disabled item doesn't.
-            // A bank of keys: every choice is a button, and the chosen one is the one held in.
-            if look == SegLook::Keys && !checked {
-                seg = if p.spec.surface_style == crate::theme::SurfaceStyle::BevelClassic {
-                    surface::bevel(seg.fill(p.spec.bg_panel), p, true)
-                } else {
-                    // A moulded key: its own face, rim and contact shadow.
-                    let (top, bottom) = surface::control_rim(p);
-                    seg.fill(p.spec.bg_control).border_gradient(p.spec.border_width.max(RIM), top, bottom).shadow(1.0, 2.0, surface::control_contact(p))
-                };
-            }
-            if look == SegLook::Blocks && !checked {
-                seg = seg.border(p.spec.border_width.max(1.0), p.spec.border_strong);
-            }
             if live {
                 let (enter, exit) = crate::interact::hover_curves(p);
                 seg = seg.hover_group().hover_motion(enter, exit);
@@ -473,8 +422,7 @@ impl Segmented {
             if let Some(help) = &help {
                 seg = seg.help(help.clone());
             }
-            // Written marks stand in a column: `(*)` under `( )`, whatever the label's length.
-            let seg = if look == SegLook::Written && !short { seg } else { seg.justify_center() };
+            let seg = seg.justify_center();
             let seg = p.k.disabled_dim_alpha(seg.child(ink), !live, DISABLED_DIM);
             let mut item = SegmentedItem::new(keys[i].clone(), label.clone()).visual(seg).disabled(!live);
             if let Some(help) = help {
@@ -500,35 +448,18 @@ impl Segmented {
 /// control; other traditions have their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SegLook {
-    /// A recessed groove with a raised pill that slides: studio, bloom and gel directions.
     Tray,
-    /// A bank of push buttons, the chosen one held down: the bevelled systems.
-    Keys,
-    /// No groove: the choices stand on the page and the chosen one is marked the way the
-    /// direction marks a selection (a rule under it, a key line, reticle corners, a block).
     Ruled,
-    /// Separate outlined blocks, the chosen one filled and standing on its hard shadow.
     Blocks,
-    /// `(*) light  ( ) dark`, typed.
-    Written,
 }
 
 impl SegLook {
     pub fn of(p: Paint) -> Self {
-        use crate::theme::SurfaceStyle;
-        if surface::KeyLook::of(p) == surface::KeyLook::Written {
-            return Self::Written;
-        }
-        // A studio direction whose selection is a solid key (Braun's black ones) has a bank of
-        // keys too, each standing on its own.
-        if p.spec.surface_style == SurfaceStyle::StudioLit && p.spec.idiom.selection == crate::theme::Selection::Invert && p.spec.motion != crate::theme::MotionProfile::Instant {
-            return Self::Keys;
-        }
-        match p.spec.surface_style {
-            SurfaceStyle::BevelClassic => Self::Keys,
-            SurfaceStyle::HardOffset => Self::Blocks,
-            SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline | SurfaceStyle::PixelStep => Self::Ruled,
-            SurfaceStyle::StudioLit | SurfaceStyle::SoftBloom | SurfaceStyle::AquaGloss => Self::Tray,
+        use crate::DirectionTheme::*;
+        match p.theme {
+            Studio | Dither => Self::Tray,
+            Editorial | Drafting | Specimen => Self::Ruled,
+            Computah => Self::Blocks,
         }
     }
 }
@@ -538,113 +469,40 @@ fn selected_font(p: Paint) -> TextStyle {
 }
 
 fn recess(groove: El, p: Paint) -> El {
-    use crate::theme::SurfaceStyle;
-    let style = p.spec.surface_style;
-    let bw = p.spec.border_width.max(RIM);
-    // Where the chosen segment is a solid block or a bevel, the groove is only a frame for it.
-    // Only a studio control is cut into the surface; everywhere else the choices stand on it.
-    if SegLook::of(p) != SegLook::Tray {
-        return groove;
+    match SegLook::of(p) {
+        SegLook::Blocks => groove.border(p.hair, p.text()),
+        SegLook::Ruled => groove,
+        SegLook::Tray => {
+            let fill = if p.dark() {
+                crate::color::mix_srgb(p.spec.bg_window, Color::BLACK, 0.25)
+            } else {
+                crate::color::mix_srgb(p.spec.bg_panel, p.spec.ink, 0.065)
+            };
+            p.corner(groove, p.m.radii.md).fill(fill).border(p.hair, p.line)
+                .box_shadow(Shadow {
+                    y: 1., blur: 2., inset: true,
+                    color: p.shadow.alpha(if p.dark() { 0.28 } else { 0.06 }),
+                    ..Shadow::default()
+                })
+        }
     }
-    let _ = style;
-    if crate::ornament::selection_is_solid(p) && p.spec.idiom.selection != crate::theme::Selection::Gloss {
-        return p.corner(groove, p.m.radii.md).border(bw.max(1.0), p.spec.border);
-    }
-    let fill = if p.dark() {
-        crate::color::mix_srgb(p.spec.bg_window, Color::BLACK, 0.25)
-    } else {
-        crate::color::mix_srgb(p.spec.bg_panel, p.spec.ink, 0.065)
-    };
-    let mut g = p.corner(groove, p.m.radii.md).fill(fill).border(bw, p.spec.border);
-    if !matches!(style, SurfaceStyle::TechnicalHairline | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline) {
-        g = g.box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: Color::BLACK.alpha(if p.dark() { 0.28 } else { 0.06 }),
-            inset: true,
-            ..Shadow::default()
-        });
-    }
-    g
 }
 
 fn pill(p: Paint, h: f32, radius: f32) -> El {
-    use crate::color::mix_srgb;
-    use crate::theme::{Selection, SurfaceStyle};
-    let s = p.spec;
-    let dark = p.dark();
-    let (top, bottom) = surface::control_rim(p);
-    let bw = s.border_width.max(RIM);
-    let (contact, lift) = if dark { (0.34, 0.18) } else { (0.08, 0.06) };
     let base = el().h(h).a11y_hidden();
-    let look = SegLook::of(p);
-    match (s.idiom.selection, s.surface_style) {
-        _ if look == SegLook::Written => base,
-        _ if look == SegLook::Blocks => {
-            let d = 1.5 * s.lift.max(1.0);
-            p.corner(base, radius)
-                .fill(s.primary_fill)
-                .border(s.border_width.max(1.0), s.border_strong)
-                .box_shadow(Shadow { x: d, y: d, blur: 0.0, color: s.shadow_color, ..Shadow::default() })
-        }
-        // A pressed-in toggle: the bevel reversed, the face a step lighter.
-        (_, SurfaceStyle::BevelClassic) => {
-            surface::bevel(base.fill(mix_srgb(s.bg_panel, s.bevel_light, 0.5)), p, false)
-        }
-        (Selection::Invert, _) => p.corner(base, radius.min(s.radii.sm)).fill(s.select_fill),
-        (Selection::Slab, _) => base
-            .child(el().absolute(0.0, 0.0).w_full().h_full().fill(s.shadow_color).slant(crate::ornament::LEAN).offset(2.0, 2.0))
-            .child(el().absolute(0.0, 0.0).w_full().h_full().fill(s.select_fill).slant(crate::ornament::LEAN)),
-        (Selection::Gloss, _) => {
-            let fill = s.select_fill;
-            p.corner(base, radius)
-                .fill(fill)
-                .gradient(mix_srgb(fill, Color::WHITE, 0.28), mix_srgb(fill, Color::BLACK, 0.12))
-                .box_shadow(Shadow { y: 1.0, color: Color::WHITE.alpha(0.35), inset: true, ..Shadow::default() })
-                .box_shadow(Shadow { y: 1.0, blur: 2.0, color: s.shadow_color.alpha(0.25), ..Shadow::default() })
-        }
-        // Standing on the page, the chosen one is marked as the direction marks any selection.
-        (Selection::Brackets, _) if look == SegLook::Ruled => {
-            let w = s.border_width.max(1.0);
-            let corner = |l: Option<f32>, t: Option<f32>, r: Option<f32>, b: Option<f32>, sides: [f32; 4]| {
-                el().pin(l, t, r, b).size(6.0, 6.0).border_sides(sides, s.accent)
-            };
-            base.child(corner(Some(0.0), Some(0.0), None, None, [w, 0.0, 0.0, w]))
-                .child(corner(None, Some(0.0), Some(0.0), None, [w, w, 0.0, 0.0]))
-                .child(corner(None, None, Some(0.0), Some(0.0), [0.0, w, w, 0.0]))
-                .child(corner(Some(0.0), None, None, Some(0.0), [0.0, 0.0, w, w]))
-        }
-        (Selection::Outline, _) if look == SegLook::Ruled => {
-            p.corner(base, radius).fill(s.select_fill).border(s.border_width.max(1.0), s.border_strong)
-        }
-        (Selection::Marker, _) if look == SegLook::Ruled => base.child(
-            el().pin(Some(2.0), Some(4.0), Some(2.0), Some(4.0)).radius(3.0).fill(s.select_fill).rotate(crate::ornament::TILT),
-        ),
-        (_, _) if look == SegLook::Ruled => {
-            base.child(el().key("underline").pin(Some(6.0), None, Some(6.0), Some(0.0)).h(s.border_width.max(2.0)).fill(s.ink))
-        }
-        (_, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep) => {
-            let d = 1.5 * s.lift;
-            p.corner(base, radius)
-                .fill(s.bg_control)
-                .border_gradient(bw, top, bottom)
-                .box_shadow(Shadow { x: d, y: d, blur: 0.0, color: s.shadow_color, ..Shadow::default() })
-        }
-        (_, SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline) => {
-            p.corner(base, radius).fill(s.bg_control).border_gradient(bw, top, bottom)
-        }
-        _ => p
-            .corner(base, radius)
-            .fill(s.bg_control)
-            .border_gradient(bw, top, bottom)
-            .box_shadow(Shadow { y: 2.0, blur: 5.0, color: s.shadow_color.alpha(lift), ..Shadow::default() })
-            .box_shadow(Shadow { y: 1.0, blur: 1.5, color: s.shadow_color.alpha(contact), ..Shadow::default() }),
+    match SegLook::of(p) {
+        SegLook::Blocks => base.fill(p.spec.select_fill),
+        SegLook::Ruled => base.child(el().key("underline").pin(Some(0.), None, Some(0.), Some(0.))
+            .h(2. * p.hair).fill(p.accent())),
+        SegLook::Tray => p.corner(base, radius).fill(p.spec.bg_control).border(p.hair, p.edge)
+            .shadow(2., 5., p.shadow.alpha(if p.dark() { 0.18 } else { 0.06 }))
+            .shadow(1., 1.5, p.shadow.alpha(if p.dark() { 0.34 } else { 0.08 })),
     }
 }
 
 #[test]
 fn compact_rules_meet_the_rail_without_shrinking_targets() {
-    for theme in [crate::DirectionTheme::SwissTypographic, crate::DirectionTheme::HardwareSpecimen] {
+    for theme in [crate::DirectionTheme::Drafting, crate::DirectionTheme::Specimen] {
         let mut rt = rune::Runtime::new(theme, |theme, _| {
             let p = Paint::themed(*theme, false, crate::Density::Compact, 1.);
             rune::col().child(Segmented::new("view", &["ISO", "TOP"], Some(0)).build(p))

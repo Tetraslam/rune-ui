@@ -6,16 +6,19 @@ use rune::{Color, El, Shape, canvas, col, el, row, text};
 
 use crate::theme::{ChartStyle, Paint};
 
-/// The stroke a direction draws data in: pixel directions take a whole device step, hairline
-/// ones a fine line, everything else a point and a quarter.
+/// The stroke a direction draws data in: a fine line where the drawing is technical or printed,
+/// a point and a half everywhere else.
 fn stroke_width(p: Paint) -> f32 {
-    use crate::theme::SurfaceStyle;
-    match p.spec.surface_style {
-        SurfaceStyle::PixelStep => 2.0,
-        SurfaceStyle::HardOffset => 2.0,
-        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => 1.25,
+    use crate::DirectionTheme;
+    match p.theme {
+        DirectionTheme::Editorial | DirectionTheme::Specimen | DirectionTheme::Drafting => 1.25,
         _ => 1.5,
     }
+}
+
+/// The middle of the device pixel `v` falls in, so a one-pixel rule there is one sharp pixel.
+fn on_pixel(p: Paint, v: f32) -> f32 {
+    if p.hair > 0.0 { ((v / p.hair).floor() + 0.5) * p.hair } else { v }
 }
 
 fn sample_x(i: usize, count: usize, width: f32) -> f32 {
@@ -34,47 +37,13 @@ fn scale(values: &[f32], lo: f32, hi: f32, total: usize, w: f32, h: f32, pad: f3
         .collect()
 }
 
-/// The way this direction draws data: drawn by hand where it sketches, on the pixel grid where
-/// it is made of pixels, and otherwise as its idiom says.
+/// The way this direction draws data.
 pub fn style_of(p: Paint) -> ChartStyle {
-    use crate::theme::SurfaceStyle;
-    if p.spec.sketch {
-        ChartStyle::Rough
-    } else if p.spec.surface_style == SurfaceStyle::PixelStep {
-        ChartStyle::Stepped
-    } else {
-        p.spec.idiom.chart
-    }
+    p.spec.idiom.chart
 }
 
-fn jitter(i: usize, seed: u32) -> f32 {
-    let mut h = (i as u32).wrapping_mul(0x9e37_79b9) ^ seed.wrapping_mul(0x85eb_ca6b);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x2c1b_3c6d);
-    h ^= h >> 13;
-    (h & 0xffff) as f32 / 65_535.0 - 0.5
-}
-
-// Sample boundaries coincide with the inspector's nearest-sample changes.
-// Both end samples own half an interval, including on incomplete runs.
-fn stairs(points: &[[f32; 2]], pixel: bool) -> Vec<[f32; 2]> {
-    let snap = |v: f32| if pixel { (v / 2.0).round() * 2.0 } else { v };
-    let mut path = Vec::with_capacity(points.len() * 2);
-    if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
-        path.push(first.map(snap));
-        for pair in points.windows(2) {
-            let [[x0, y0], [x1, y1]] = [pair[0], pair[1]];
-            let mid = snap(x0.midpoint(x1));
-            path.push([mid, snap(y0)]);
-            path.push([mid, snap(y1)]);
-        }
-        path.push(last.map(snap));
-    }
-    path
-}
-
-/// Draws one series into `shape` the way `style` draws a line.
-fn draw_series(shape: Shape, style: ChartStyle, points: &[[f32; 2]], width: f32, color: Color, lead: bool) -> Shape {
+/// Draws one series into `shape`.
+fn draw_series(shape: Shape, points: &[[f32; 2]], width: f32, color: Color) -> Shape {
     // Preserve missing time on the x axis. Never send NaNs to the renderer, or
     // imply that a continuous sample was observed during a collector outage.
     if points.iter().any(|p| !p[1].is_finite()) {
@@ -84,7 +53,7 @@ fn draw_series(shape: Shape, style: ChartStyle, points: &[[f32; 2]], width: f32,
             if let Some(last) = previous {
                 shape = dotted(shape, last, run[0], 4.0, 1.0, color);
             }
-            shape = draw_series(shape, style, run, width, color, lead);
+            shape = draw_series(shape, run, width, color);
             previous = run.last().copied();
         }
         return shape;
@@ -92,28 +61,7 @@ fn draw_series(shape: Shape, style: ChartStyle, points: &[[f32; 2]], width: f32,
     if points.len() < 2 {
         return shape;
     }
-    match style {
-        ChartStyle::Stepped | ChartStyle::Cells => {
-            let mut shape = shape;
-            if style == ChartStyle::Cells && lead {
-                // Thin witness marks may be decimated; the signal never is.
-                let mut next_tick = 0.0;
-                for &[x, y] in points {
-                    if x >= next_tick {
-                        shape = shape.rect([x - 0.5, y - 2.5, 1.0, 5.0], color.alpha(0.55));
-                        next_tick = x + 7.0;
-                    }
-                }
-            }
-            shape.stroke(stairs(points, style == ChartStyle::Stepped), width, color)
-        }
-        ChartStyle::Rough => {
-            // Two passes that wander apart, as a pen does when a line is gone over.
-            let pass = |seed: u32, reach: f32| points.iter().enumerate().map(|(i, &[x, y])| [x, y + jitter(i / 3, seed) * reach]).collect::<Vec<_>>();
-            shape.stroke(pass(3, 1.6), width, color).stroke(pass(11, 2.2), (width - 0.4).max(0.8), color.alpha(0.7))
-        }
-        _ => shape.stroke(points.to_vec(), width, color),
-    }
+    shape.stroke(points.to_vec(), width, color)
 }
 
 /// A row of dots from `a` to `b`, `gap` points apart.
@@ -155,17 +103,11 @@ pub fn sparkline_about(
     let points = scale(values, lo, hi, total, width, height, sw + 1.0);
     let mut shape = Shape::new();
     if let Some(datum) = datum.filter(|d| d.is_finite()) {
-        let y = scale(&[datum], lo, hi, 2, width, height, sw + 1.0)[0][1].round() + p.hair.max(0.5) / 2.0;
-        shape = shape.stroke(vec![[0.0, y], [width, y]], p.hair.max(0.5), p.spec.border_strong);
+        let y = scale(&[datum], lo, hi, 2, width, height, sw + 1.0)[0][1];
+        let y = on_pixel(p, y);
+        shape = shape.stroke(vec![[0.0, y], [width, y]], p.hair, p.spec.border_strong);
     }
-    // A word-sized line is a measurement against a rule: it is never roughened, or a run that
-    // equals the baseline would seem to wander from it.
-    let style = match style_of(p) {
-        // Keep the word-sized trace free of witness marks.
-        ChartStyle::Rough => ChartStyle::Line,
-        other => other,
-    };
-    if p.theme == crate::DirectionTheme::RawText {
+    if p.theme == crate::DirectionTheme::Computah {
         // Bucket by glyph cell rather than sample, keeping missing intervals blank.
         let slots = total.max(1);
         let stride = slots.div_ceil((width / 4.).floor().max(1.) as usize);
@@ -178,7 +120,7 @@ pub fn sparkline_about(
             }
         }
     } else {
-        shape = draw_series(shape, style, &points, sw, color, false);
+        shape = draw_series(shape, &points, sw, color);
     }
     if let (true, Some(&[x, y])) = (values.len() < total, points.last().filter(|p| p[1].is_finite())) {
         shape = shape.rounded_rect([x - 2.0, y - 2.0, 4.0, 4.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.0 }, color);
@@ -363,7 +305,7 @@ impl LineChart {
         // Keep the full line box of each range label within the plot.
         let pad = if frame.is_some() { (figure.line_height / 2.0).min(plot_h / 2.0) } else { 4.0 };
         let y_of = |v: f32| pad + (1.0 - ((v - lo) / (hi - lo).max(f32::EPSILON)).clamp(0.0, 1.0)) * (plot_h - 2.0 * pad);
-        let hair = p.hair.max(0.5);
+        let hair = p.hair;
 
         let grid = p.spec.border;
         let mut shape = Shape::new();
@@ -377,27 +319,20 @@ impl LineChart {
             }
         }
         for &tick in &self.y_ticks {
-            let y = y_of(tick).round() + hair / 2.0;
-            shape = match style {
-                ChartStyle::RangeFrame => {
-                    let y = y_of(tick);
-                    shape.stroke(vec![[-4.0, y], [0.0, y]], hair, grid)
-                }
-                ChartStyle::Reticle => dotted(shape, [0.0, y], [plot_w, y], 6.0, 1.0, p.spec.border_strong),
-                ChartStyle::Drafting => dotted(shape, [0.0, y], [plot_w, y], 4.0, 1.0, grid),
-                _ => shape.stroke(vec![[0.0, y], [plot_w, y]], hair, grid),
+            let y = y_of(tick);
+            let ruled = on_pixel(p, y);
+            shape = if style == ChartStyle::RangeFrame {
+                shape.stroke(vec![[-4.0, y], [0.0, y]], hair, grid)
+            } else {
+                shape.stroke(vec![[0.0, ruled], [plot_w, ruled]], hair, grid)
             };
         }
-        if matches!(style, ChartStyle::Reticle | ChartStyle::Drafting | ChartStyle::Cells) {
-            // The grid closes: an upright at every labelled step.
+        if matches!(style, ChartStyle::Drafting | ChartStyle::Cells) {
+            // The grid closes: an upright at every labelled step, fainter than the measured rules.
             let n = self.x_labels.len().max(2) - 1;
             for i in 0..=n {
-                let x = (plot_w * i as f32 / n as f32).round().min(plot_w - 0.5);
-                shape = match style {
-                    ChartStyle::Cells => shape.stroke(vec![[x, pad], [x, plot_h - pad]], hair, grid),
-                    ChartStyle::Drafting => dotted(shape, [x, pad], [x, plot_h - pad], 6.0, 1.0, grid.alpha(grid.a * 0.55)),
-                    _ => dotted(shape, [x, pad], [x, plot_h - pad], 6.0, 1.0, p.spec.border_strong),
-                };
+                let x = on_pixel(p, (plot_w * i as f32 / n as f32).min(plot_w - hair));
+                shape = shape.stroke(vec![[x, pad], [x, plot_h - pad]], hair, grid.alpha(grid.a * 0.55));
             }
         }
         let sw = stroke_width(p);
@@ -407,7 +342,7 @@ impl LineChart {
         let mut ends = Vec::new();
         for s in order {
             let points = scale(&s.values, lo, hi, self.total, plot_w, plot_h, pad);
-            shape = draw_series(shape, style, &points, if s.lead { sw } else { (sw - 0.5).max(1.0) }, s.color, s.lead);
+            shape = draw_series(shape, &points, if s.lead { sw } else { (sw - 0.5).max(1.0) }, s.color);
             if let Some(&[x, y]) = points.iter().rev().find(|p| p[1].is_finite()) {
                 if s.values.len() < self.total && style != ChartStyle::RangeFrame {
                     shape = shape.rounded_rect([x - 2.5, y - 2.5, 5.0, 5.0], if p.m.radii.md == 0.0 { 0.0 } else { 2.5 }, s.color);
@@ -415,17 +350,6 @@ impl LineChart {
                 ends.push((if style == ChartStyle::RangeFrame { plot_w } else { x }, y, s));
             }
         }
-        let lead_end = ends.iter().find(|(_, _, s)| s.lead).map(|&(x, y, _)| [x, y]);
-        if let (ChartStyle::Reticle, Some([x, y])) = (style, lead_end) {
-                // A crosshair held on the latest reading, and a box round it.
-                let line = p.spec.accent.alpha(0.55);
-                shape = shape
-                    .stroke(vec![[0.0, y], [x - 7.0, y]], hair.max(1.0), line)
-                    .stroke(vec![[x, pad], [x, y - 7.0]], hair.max(1.0), line)
-                    .stroke(vec![[x, y + 7.0], [x, plot_h - pad]], hair.max(1.0), line)
-                    .stroke(vec![[x - 5.0, y - 5.0], [x + 5.0, y - 5.0], [x + 5.0, y + 5.0], [x - 5.0, y + 5.0], [x - 5.0, y - 5.0]], 1.0, p.spec.accent);
-        }
-
         if style == ChartStyle::Drafting && let [a, b, ..] = ends.as_slice() {
             let x = (a.0.max(b.0) - 6.0).max(4.0);
             shape = shape.stroke(vec![[x, a.1], [x, b.1]], hair, p.spec.accent);
@@ -509,14 +433,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn steps_hold_both_endpoints_and_switch_at_scrub_boundaries() {
-        for pixel in [false, true] {
-            assert_eq!(stairs(&[[12., 8.], [32., 2.], [52., 14.]], pixel),
-                [[12., 8.], [22., 8.], [22., 2.], [42., 2.], [42., 14.], [52., 14.]]);
-        }
-    }
-
-    #[test]
     fn scrub_endpoints_and_empty_plot() {
         assert_eq!(sample_index(0., 100., 0), None);
         assert_eq!(sample_index(-1., 100., 7), Some(0));
@@ -543,7 +459,7 @@ mod tests {
 
     #[test]
     fn accessible_name_prefers_explicit_copy_then_the_last_observed_lead_value() {
-        let p = Paint::themed(DirectionTheme::TufteDataInk, false, Density::Standard, 2.);
+        let p = Paint::themed(DirectionTheme::Editorial, false, Density::Standard, 2.);
         let chart = || LineChart::new("range", 360., 140.)
             .series(Series::new("Baseline", vec![2., 4.], Color::BLACK))
             .series(Series::new("Requests", vec![3., 8.5, f32::NAN], Color::BLACK).lead());
@@ -563,7 +479,7 @@ mod tests {
 
     #[test]
     fn range_frame_labels_center_on_axis_endpoints() {
-        let p = Paint::themed(DirectionTheme::TufteDataInk, false, Density::Standard, 1.25);
+        let p = Paint::themed(DirectionTheme::Editorial, false, Density::Standard, 1.25);
         let mut rt = rune::Runtime::new(p, |&p, _| {
             LineChart::new("trace", 320., 110.)
                 .series(Series::new("Sales", vec![210., 450., 738.7], p.text()))
@@ -585,7 +501,7 @@ mod tests {
 
     #[test]
     fn month_labels_center_on_every_sample() {
-        for &theme in DirectionTheme::VANGUARD {
+        for theme in DirectionTheme::ALL {
             let p = Paint::themed(theme, true, Density::Standard, 2.);
             for (width, labels) in [
                 (306., ["J", "F", "M", "A", "M", "J", "J", "A"]),

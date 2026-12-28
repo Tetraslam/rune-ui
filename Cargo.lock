@@ -62,15 +62,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kaleidoscope"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-kit",
- "rune-ui",
-]
-
-[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -81,15 +72,6 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
-
-[[package]]
-name = "meridian"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-kit",
- "rune-ui",
-]
 
 [[package]]
 name = "pin-project-lite"
@@ -820,69 +802,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "rune-ui-deck"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-ui",
-]
-
-[[package]]
-name = "rune-ui-folio"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-kit",
- "rune-ui",
-]
-
-[[package]]
 name = "rune-ui-lab"
 version = "0.1.0"
 dependencies = [
- "kaleidoscope",
- "meridian",
  "rune",
  "rune-ui",
  "rune-ui-atelier",
- "rune-ui-deck",
- "rune-ui-folio",
- "rune-ui-ledger",
- "rune-ui-loom",
  "rune-ui-showcase",
- "rune-ui-synth",
  "serde_json",
  "telemetry",
 ]
 
 [[package]]
-name = "rune-ui-ledger"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-kit",
- "rune-ui",
-]
-
-[[package]]
-name = "rune-ui-loom"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-ui",
-]
-
-[[package]]
 name = "rune-ui-showcase"
-version = "0.1.0"
-dependencies = [
- "rune",
- "rune-kit",
- "rune-ui",
-]
-
-[[package]]
-name = "rune-ui-synth"
 version = "0.1.0"
 dependencies = [
  "rune",

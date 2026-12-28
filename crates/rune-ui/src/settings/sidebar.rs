@@ -15,10 +15,10 @@ use crate::theme::{HEADER_H, PANEL_INSET, Paint, STANDARD};
 pub const SIDEBAR_MIN: f32 = 180.0;
 pub const SIDEBAR_MAX: f32 = 380.0;
 /// The sidebar's open and close, the panel beside it and the toggle that rides its edge.
-pub const SIDEBAR_SPRING: Spring = Spring::new(0.3, 0.0);
+pub const SIDEBAR_SPRING: Spring = Spring::new(0.16, 0.0);
 
 pub(super) fn spring(p: Paint) -> Spring {
-    if p.reduced_motion { Spring::NONE } else { p.spec.motion.disclosure_springs().enter }
+    if p.reduced_motion { Spring::NONE } else { SIDEBAR_SPRING }
 }
 /// Where the zoom button ends, with the lights on the header's centre line.
 pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") { 85.0 } else { 0.0 };

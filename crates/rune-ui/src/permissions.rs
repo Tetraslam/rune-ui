@@ -1,25 +1,22 @@
 //! The OS permissions an app needs, as a checklist of rows: what each is for, where it stands,
 //! and the one thing to do about it.
 //!
-//! Where a permission stands reads with its name: a pending row says so right after its title,
-//! a soft dot and a muted word ("● Required", "● Optional", "● Waiting for you", "● Needs
-//! relaunch"). The right rail holds only what to do: one fixed, right-aligned column per row
+//! Where a permission stands reads with its name: a pending row says so right after its title in
+//! a plain word ("Required", "Optional", "Waiting for you", "Needs relaunch"). A row that wants
+//! the person now says it in its tone's ink; the rest stay muted. Nothing blinks and no dot
+//! repeats the word. The right rail holds only what to do: one fixed, right-aligned column per row
 //! with its button (or buttons), as wide as the widest ("Allow…" matches "Relaunch", a custom
 //! "Open Settings" included), or a muted "✓ Granted" ending on the same edge.
 //!
 //! Granting changes a row in the frame it happens: no fades, no cross-fades, nothing that
-//! travels. The header's count is plain text that reads the new number at once. Nothing
-//! animates at rest, except a live [`PermissionStatus::Waiting`] row, which breathes because it
-//! is polling while a person decides.
+//! travels. The header's count is plain text that reads the new number at once.
 
-use rune::{Anim, Color, El, Icon, Transition, Tx, TxHandler, icon, row, text};
+use rune::{Anim, El, Icon, Transition, Tx, TxHandler, icon, row, text};
 
 use crate::button::{Button, ButtonSize, ButtonTone};
 use crate::settings::{SettingsRow, SettingsSection};
 use crate::theme::{Paint, Tone};
 
-/// Between a status dot and its word.
-const CHIP_GAP: f32 = 6.0;
 /// Between a row's title and its pending status, on top of the title line's own gap.
 const TITLE_GAP: f32 = 2.0;
 /// Room for a button's ring and rounding beyond its measured label.
@@ -30,7 +27,7 @@ const ACTION_GAP: f32 = 8.0;
 const CHECK_SIZE: f32 = 13.0;
 /// Between the check and "Granted".
 const CHECK_GAP: f32 = 4.0;
-/// How far a status mark leans from its tone toward the quiet icon ink: a hint of the tone,
+/// How far the granted check leans from its tone toward the quiet icon ink: a hint of the tone,
 /// never a signal light.
 const QUIET_MARK: f32 = 0.45;
 
@@ -93,9 +90,9 @@ impl PermissionStatus {
         !matches!(self, Self::Optional)
     }
 
-    /// Whether the row is polling for a person's answer, and so should breathe.
-    pub const fn is_pulsing(self) -> bool {
-        matches!(self, Self::Waiting)
+    /// Whether the app is held up on the person right now, so the word takes its tone's ink.
+    const fn wants_attention(self) -> bool {
+        matches!(self, Self::Waiting | Self::NeedsRestart)
     }
 }
 
@@ -291,34 +288,17 @@ fn chip_font(p: Paint) -> rune::TextStyle {
     p.description()
 }
 
-/// A status tone's mark, leaned toward the quiet icon ink so it hints rather than shouts.
-fn quiet_mark(p: Paint, tone: Tone) -> Color {
-    p.tone_mark(tone).mix(p.k.c.icon_faint, QUIET_MARK)
-}
-
-/// A soft status dot and its muted word in meta type, for beside a row's title. Nothing here
-/// loops, except a live [`PermissionStatus::Waiting`] dot (and never under Reduce Motion): a
-/// checklist at rest draws no frames. A granted status is a granted mark instead.
+/// A pending status in meta type, for beside a row's title: the word and nothing else. A granted
+/// status is a granted mark instead.
 pub fn status_chip(p: Paint, status: PermissionStatus) -> El {
     if status.is_granted() {
         return granted_mark(p);
     }
-    let dot = if status.is_pulsing() && !p.reduced_motion {
-        p.pulsing_dot(status.tone())
-    } else {
-        rune::el()
-            .key("dot")
-            .size(p.m.dot, p.m.dot)
-            .radius(p.m.dot / 2.0)
-            .fill(quiet_mark(p, status.tone()))
-            .a11y_hidden()
-    };
+    let ink = if status.wants_attention() { p.tone(status.tone()) } else { p.muted() };
     row()
         .key("status")
-        .gap(CHIP_GAP)
         .center_y()
-        .child(dot)
-        .child(text(status.label()).key("status-label").font(p.meta()).color(p.muted()))
+        .child(text(status.label()).key("status-label").font(p.meta()).color(ink).nowrap())
         .transition(Transition::none())
         .a11y_hidden()
 }
@@ -332,7 +312,7 @@ fn granted_mark(p: Paint) -> El {
         .center_y()
         .frame_motion(Anim::INSTANT)
         .transition(Transition::none())
-        .child(icon(p.k.glyph.check, CHECK_SIZE).key("granted-check").color(quiet_mark(p, Tone::Success)))
+        .child(icon(p.k.glyph.check, CHECK_SIZE).key("granted-check").color(p.tone_mark(Tone::Success).mix(p.k.c.icon_faint, QUIET_MARK)))
         .child(text(PermissionStatus::Granted.label()).key("granted-label").font(chip_font(p)).color(p.muted()))
         .a11y_hidden()
 }

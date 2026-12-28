@@ -5,7 +5,7 @@ use rune::{Current, El, Icon, Spring, Transition, Tx, TxHandler, col, el, icon, 
 
 use super::shell_style::ShellStyle;
 use crate::ornament;
-use crate::theme::{Paint, Selection};
+use crate::theme::{NavMark, Paint, Selection};
 
 /// The gap between the compact top bar's tabs.
 pub(crate) const TAB_GAP: f32 = 2.0;
@@ -81,7 +81,7 @@ impl NavItem {
     }
 
     /// Marks the item as a tool, not a place (a command palette, settings): it keeps its icon
-    /// where the direction gives places a mark of their own, such as a route bullet.
+    /// where the direction lists places by name alone.
     pub fn utility(mut self, utility: bool) -> Self {
         self.utility = utility;
         self
@@ -158,13 +158,8 @@ impl NavItem {
         };
         let pill = if knocked { p.corner(pill, look.radius).fill(p.spec.select_fill) } else { pill };
         let mut pill = pill
-            .children(match if compact { crate::theme::NavMark::Icon } else { p.spec.idiom.nav } {
-                crate::theme::NavMark::Icon => Some(icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden()),
-                crate::theme::NavMark::Text => None,
-                crate::theme::NavMark::Bullet if self.utility => Some(icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden()),
-                crate::theme::NavMark::Bullet => Some(ornament::route_bullet(p, &self.title, look.icon + 2.0)),
-                crate::theme::NavMark::Dash => Some(text("-").key("dash").font(p.row_title()).color(glyph).a11y_hidden()),
-            })
+            .children((compact || self.utility || p.spec.idiom.nav == NavMark::Icon)
+                .then(|| icon(self.icon, look.icon).key("icon").color(glyph).a11y_hidden()))
             .child(title)
             .children(self.trailing);
         let mut label = self.title;

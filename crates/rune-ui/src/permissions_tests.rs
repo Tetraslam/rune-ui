@@ -14,13 +14,11 @@ fn optional_and_waiting_carry_their_own_words_tones_and_actions() {
     assert_eq!(PermissionStatus::Optional.label(), "Optional");
     assert_eq!(PermissionStatus::Optional.tone(), Tone::Muted);
     assert!(!PermissionStatus::Optional.is_required());
-    assert!(!PermissionStatus::Optional.is_pulsing());
     assert_eq!(PermissionStatus::Optional.action(), PermissionStatus::Required.action());
 
     assert_eq!(PermissionStatus::Waiting.label(), "Waiting for you");
     assert_eq!(PermissionStatus::Waiting.tone(), Tone::Warning);
     assert!(PermissionStatus::Waiting.is_required());
-    assert!(PermissionStatus::Waiting.is_pulsing());
     assert_eq!(PermissionStatus::Waiting.action(), Some("Open Settings"));
 
     // "Waiting for you" is wider than the words it replaces, so the count still fits it.
@@ -60,13 +58,13 @@ fn the_shared_rail_widens_for_a_custom_action_label() {
 }
 
 #[test]
-fn a_waiting_row_only_breathes_while_motion_is_allowed() {
-    let still = Paint::new(true, Density::Standard, 2.0);
-    let calm = still.with_reduced_motion(true);
-    assert!(!still.reduced_motion && calm.reduced_motion);
-    // Both build the same anatomy; Reduce Motion only drops the loop.
-    for p in [still, calm] {
-        let _waiting = status_chip(p, PermissionStatus::Waiting);
-        let _rest = status_chip(p, PermissionStatus::Required);
+fn a_pending_status_is_a_word_and_nothing_else() {
+    for reduced in [false, true] {
+        let p = Paint::new(true, Density::Standard, 2.0).with_reduced_motion(reduced);
+        for status in PermissionStatus::ALL.into_iter().filter(|s| !s.is_granted()) {
+            let chip = status_chip(p, status);
+            assert_eq!(chip.children.len(), 1, "{status:?}: no dot beside the word");
+            assert_eq!(chip.children[0].key_ref(), Some("status-label"), "{status:?}");
+        }
     }
 }

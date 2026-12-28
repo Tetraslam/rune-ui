@@ -1,5 +1,5 @@
 use super::*;
-use rune_ui::{Badge, Segmented, SurfaceLevel, Tone, Tooltip, motion, popover::Placement, surface};
+use rune_ui::{Segmented, SurfaceLevel, Tooltip, motion, popover::Placement, surface};
 pub fn bay(e: El, p: Paint) -> El {
     surface::apply_fill(
         e,
@@ -14,11 +14,6 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
     for (t, id, name, k, glyph) in TOOLS {
         let key = format!("tool-{id}");
         let active = t == s.tool;
-        let inset = if active && p.theme == DirectionTheme::RetroClassicMac {
-            1.5
-        } else {
-            0.
-        };
         let button = Button::icon_only(&key, glyph, name)
             .tone(if active {
                 ButtonTone::Primary
@@ -38,15 +33,12 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
                         line_height: 10.,
                         ..p.mono()
                     })
-                    .color(match (active, p.theme) {
-                        (false, _) => p.muted(),
-                        (true, DirectionTheme::RawText | DirectionTheme::TufteDataInk) => {
-                            p.accent()
-                        }
-                        (true, DirectionTheme::RetroWin95) => p.text(),
-                        _ => ButtonTone::Primary.material(p).ink,
+                    .color(if active {
+                        ButtonTone::Primary.material(p).ink
+                    } else {
+                        p.muted()
                     })
-                    .pin(None, None, Some(4. + inset), Some(3. + inset))
+                    .pin(None, None, Some(4.), Some(3.))
                     .inert()
                     .a11y_hidden(),
             );
@@ -69,7 +61,7 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
     let view_height = p.m.row_h_compact;
     let views = Segmented::new(
         "projection",
-        &["ISO", "TOP", "FRONT", "RIGHT"],
+        &["Iso", "Top", "Front", "Right"],
         Some(s.camera.proj as usize),
     )
     .label("Projection")
@@ -87,7 +79,7 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
         .shortcut_caps(&["Space"])
         .on_press(Atelier::sheet)
         .build(p);
-    let snap = Button::new(if s.snap { "SNAP 5 mm" } else { "FREE" })
+    let snap = Button::new(if s.snap { "Snap 5 mm" } else { "Free" })
         .key("snap-toggle")
         .size(ButtonSize::Small)
         .active(s.snap)
@@ -113,19 +105,14 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
         )
         .child(
             text(format!("{:.0}%", s.camera.zoom / 4.2 * 100.))
-                .font(p.meta())
+                .font(p.tabular(p.meta()))
                 .color(p.muted()),
         );
     let mut out = vec![
         bay(rail, p).absolute(14., h / 2. - 120.),
         bay(row().padding(4.).child(views), p).absolute(14., 14.),
         bay(row().padding(4.).child(sheet.w(166.).h(view_height)), p).absolute(w - 188., 14.),
-        if p.theme == DirectionTheme::RetroWin95 {
-            surface::bevel(coords.fill(p.spec.bg_panel), p, false)
-        } else {
-            bay(coords, p)
-        }
-        .absolute(14., h - 48.),
+        bay(coords, p).absolute(14., h - 48.),
     ];
     let right = w - 14. - inspector::panel_width(p);
     if s.inspector_open {
@@ -148,8 +135,8 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
         } else {
             format!("{count} bodies")
         };
-        let mut pill = row()
-            .key("context-pill")
+        let mut bar = row()
+            .key("selection-bar")
             .center_y()
             .gap(4.)
             .h(38.)
@@ -162,8 +149,8 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
                     .truncate(),
             );
         for (t, id, label, k, glyph) in TOOLS[2..5].iter().copied() {
-            pill = pill.child(
-                Button::icon_only(format!("pill-{id}"), glyph, label)
+            bar = bar.child(
+                Button::icon_only(format!("selection-{id}"), glyph, label)
                     .help(format!("{label}   {k}"))
                     .size(ButtonSize::Small)
                     .tone(ButtonTone::Ghost)
@@ -172,23 +159,23 @@ pub fn overlays(s: &Atelier, p: Paint, [w, h]: [f32; 2], layers: &mut Vec<El>) -
                     .w(34.),
             );
         }
-        pill = pill
+        bar = bar
             .child(
-                Button::icon_only("pill-sheet", &icons::BLUEPRINT, "Sheet")
+                Button::icon_only("selection-sheet", &icons::BLUEPRINT, "Sheet")
                     .tone(ButtonTone::Ghost)
                     .on_press(Atelier::sheet)
                     .build(p)
                     .w(34.),
             )
             .child(
-                Button::icon_only("pill-hide", &icons::EYE_OFF, "Hide")
+                Button::icon_only("selection-hide", &icons::EYE_OFF, "Hide")
                     .tone(ButtonTone::Ghost)
                     .on_press(|s: &mut Atelier| s.action("hide"))
                     .build(p)
                     .w(34.),
             );
         out.push(
-            bay(pill, p)
+            bay(bar, p)
                 .absolute(w - 318., h - 52.)
                 .transition(motion::modal_panel(p)),
         );
@@ -211,15 +198,7 @@ fn card(s: &Atelier, mut p: Paint) -> El {
             .color(p.text()),
         )
         .child(el().grow(1.))
-        .child(
-            Badge::new("4 edges")
-                .tone(if p.theme == DirectionTheme::SwissTypographic {
-                    Tone::Neutral
-                } else {
-                    Tone::Accent
-                })
-                .build(p),
-        );
+        .child(text("4 edges").font(p.tabular(p.meta())).color(p.muted()));
     let cont = Segmented::new(
         "fillet-continuity",
         &["G1 Arc", "G2 Curvature"],

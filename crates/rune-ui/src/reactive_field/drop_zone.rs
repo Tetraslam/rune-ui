@@ -1,5 +1,6 @@
-use crate::{Paint, color::mix_srgb, ornament};
-use rune::{Curve, Easing, El, FileHandle, Live, Tx, col, el, row, text};
+use super::FieldInks;
+use crate::{DirectionTheme, Paint, color::mix_srgb, ornament};
+use rune::{Curve, Easing, El, FileHandle, Live, Shadow, Tx, col, el, row, text};
 
 #[derive(Default, Clone, Copy)]
 struct Track {
@@ -29,26 +30,34 @@ impl Track {
 const OUT: Easing = Easing::cubic(0., 0., 0.2, 1.);
 const DISK: Easing = Easing::cubic(0.4, 0., 0.2, 1.);
 
-// Antiderivative of 1-smoothstep, including its plateau. Frame skips and
-// sub-frame retargets integrate exactly, independent of refresh rate.
-struct Impulse {
+/// Field time per second at rest, and while the zone is hovered, focused or dragged over.
+const REST: f64 = 0.2;
+const LIVE: f64 = 0.6;
+/// Seconds to change speed.
+const RAMP: f64 = 0.5;
+
+// Speed eases from `from` to `to` and then holds. Integrating it exactly, instead of adding a
+// step per frame, keeps the phase continuous across retargets, dropped frames and refresh rates.
+#[derive(Clone, Copy)]
+struct Flow {
     start: f64,
     base: f64,
-    rate: f64,
-    hold: f64,
-    decay: f64,
+    from: f64,
+    to: f64,
 }
-impl Impulse {
+impl Flow {
+    /// Field time and speed at `now`.
     fn sample(&self, now: f64) -> (f64, f64) {
         let age = (now - self.start).max(0.);
-        let u = ((age - self.hold) / self.decay).clamp(0., 1.);
-        let area = age.min(self.hold) + self.decay * (u - u.powi(3) + 0.5 * u.powi(4));
-        (self.base + self.rate * area, self.rate * (1. - u * u * (3. - 2. * u)))
+        let u = (age / RAMP).min(1.);
+        let gain = self.to - self.from;
+        let eased = RAMP * (u.powi(3) - 0.5 * u.powi(4)) + (age - RAMP).max(0.);
+        (self.base + self.from * age + gain * eased, self.from + gain * u * u * (3. - 2. * u))
     }
 }
 
-/// One per mounted zone. Forward `AppSpec::poll` to `tick(now, tx)` and reset
-/// on unmount. File validation, picker permissions and submit belong to the host.
+/// One per mounted zone. Forward `AppSpec::poll` to `tick(now, tx)`. File validation, picker
+/// permissions and submit belong to the host.
 pub struct DropMotion {
     hover: bool,
     focus: bool,
@@ -61,9 +70,14 @@ pub struct DropMotion {
     disk: Track,
     wash: Track,
     submit_edge: Track,
-    impulse: Option<Impulse>,
+    /// The drift layer is on screen: Dither, in a focused window, with motion allowed.
+    mounted: bool,
+    flow: Option<Flow>,
+    /// The clock at the last sample.
+    seen: f64,
     phase: Live<f32>,
     edge_uniform: Live<f32>,
+    zoom_uniform: Live<f32>,
 }
 impl Default for DropMotion {
     fn default() -> Self {
@@ -79,9 +93,12 @@ impl Default for DropMotion {
             disk: Track::default(),
             wash: Track::default(),
             submit_edge: Track::default(),
-            impulse: None,
+            mounted: false,
+            flow: None,
+            seen: 0.,
             phase: Live::new(0.),
             edge_uniform: Live::new(0.),
+            zoom_uniform: Live::new(1.),
         }
     }
 }
@@ -90,31 +107,82 @@ impl DropMotion {
     pub fn hovered() -> Self {
         let mut motion = Self::default();
         motion.change(|m| m.hover = true, false, &mut Tx::default());
-        motion.phase.set(0.1875);
         motion
     }
     /// Cancel pending motion without invalidating shader bindings on a same-frame remount.
     pub fn reset(&mut self) {
-        self.phase.set(0.);
-        self.edge_uniform.set(0.);
         *self = Self {
+            mounted: self.mounted,
+            seen: self.seen,
             phase: self.phase.clone(),
             edge_uniform: self.edge_uniform.clone(),
+            zoom_uniform: self.zoom_uniform.clone(),
             ..Self::default()
         };
+        self.phase.set(0.);
+        self.steer(self.seen);
+        self.publish();
     }
     /// Host validation is a hard cut, even while a drag is animating.
     pub fn set_rejected(&mut self, rejected: bool) {
         self.rejected = rejected;
-        self.impulse = None;
         let on = self.active();
         for track in [&mut self.edge, &mut self.zoom, &mut self.disk] {
             track.aim(on, 0., false);
         }
-        self.edge_uniform.set(self.edge.value);
+        self.steer(self.seen);
+        self.publish();
+    }
+    /// The integrated angle the warp draws, in `0..TAU`. It is periodic, so wrapping never shows.
+    pub fn phase(&self) -> &Live<f32> {
+        &self.phase
+    }
+    /// When [`Self::tick`] is next due; `None` while nothing moves.
+    pub fn next_wake(&self) -> Option<f64> {
+        let quick = self.tracking() || self.flow.is_some_and(|f| f.to > REST || f.sample(self.seen).1 > REST);
+        // The resting drift moves a dot every few frames; it does not need the display rate.
+        (quick || self.flow.is_some()).then(|| self.seen + if quick { 1. / 120. } else { 1. / 30. })
     }
     fn active(&self) -> bool {
         !self.rejected && (self.hover || self.focus || self.drag)
+    }
+    fn tracking(&self) -> bool {
+        [self.edge, self.zoom, self.disk, self.wash, self.submit_edge].iter().any(|t| t.value != t.to)
+    }
+    fn set_mounted(&mut self, mounted: bool, tx: &mut Tx) {
+        self.mounted = mounted;
+        self.steer(tx.clock());
+        self.wake(tx);
+    }
+    /// Retarget the flow from exactly where it is, or stop it.
+    fn steer(&mut self, now: f64) {
+        self.advance_phase(now);
+        if !self.mounted {
+            self.flow = None;
+            return;
+        }
+        let to = if self.active() { LIVE } else { REST };
+        if self.flow.is_some_and(|f| f.to == to) {
+            return;
+        }
+        let (base, from) = self.flow.map_or((2. * f64::from(self.phase.get()), 0.), |f| f.sample(now));
+        self.flow = Some(Flow { start: now, base, from, to });
+    }
+    fn advance_phase(&mut self, now: f64) {
+        self.seen = now;
+        if let Some(flow) = &self.flow {
+            // The reference shader turns by half its clock.
+            self.phase.set((0.5 * flow.sample(now).0).rem_euclid(std::f64::consts::TAU) as f32);
+        }
+    }
+    fn publish(&self) {
+        self.edge_uniform.set(self.edge.value);
+        self.zoom_uniform.set(1. + 0.05 * self.zoom.value);
+    }
+    fn wake(&self, tx: &mut Tx) {
+        if let Some(at) = self.next_wake() {
+            tx.wake_at(at);
+        }
     }
     fn change(&mut self, set: impl FnOnce(&mut Self), animate: bool, tx: &mut Tx) {
         let active = self.active();
@@ -123,15 +191,6 @@ impl DropMotion {
         let now = tx.clock();
         let on = self.active();
         if on != active {
-            let (base, rate) = self.impulse.as_ref().map_or((self.phase.get() as f64, 0.), |i| i.sample(now));
-            self.phase.set(base as f32);
-            self.impulse = animate.then_some(Impulse {
-                start: now,
-                base,
-                rate: if on { 0.30 } else { rate },
-                hold: if on { 0.35 } else { 0. },
-                decay: if on { 0.55 } else { 0.24 },
-            });
             for track in [&mut self.edge, &mut self.zoom, &mut self.disk] {
                 track.aim(on, now, animate);
             }
@@ -140,33 +199,21 @@ impl DropMotion {
             self.wash.aim(!submit, now, animate);
             self.submit_edge.aim(!submit, now, animate);
         }
-        self.edge_uniform.set(self.edge.value);
-        if animate && self.running() {
-            tx.wake_at(now + 1. / 120.);
-        }
+        self.steer(now);
+        self.publish();
+        self.wake(tx);
     }
-    fn running(&self) -> bool {
-        self.impulse.is_some() || [self.edge, self.zoom, self.disk, self.wash, self.submit_edge].iter().any(|t| t.value != t.to)
-    }
+    /// Returns whether the view must rebuild. The drift itself only moves live uniforms.
     pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let moving = self.impulse.is_some();
-        if let Some(i) = &self.impulse {
-            let (phase, rate) = i.sample(now);
-            self.phase.set(phase as f32);
-            if rate <= 0. {
-                self.impulse = None;
-            }
-        }
+        self.advance_phase(now);
         let rebuild = self.edge.tick(now, 0.5, OUT)
             | self.disk.tick(now, 0.5, DISK)
             | self.zoom.tick(now, 0.7, OUT)
             | self.wash.tick(now, 0.5, OUT)
             | self.submit_edge.tick(now, 0.3, DISK);
-        self.edge_uniform.set(self.edge.value);
-        if self.running() {
-            tx.wake_at(now + 1. / 120.);
-        }
-        moving || rebuild
+        self.publish();
+        self.wake(tx);
+        rebuild
     }
 }
 impl crate::lens::Tickable for DropMotion {
@@ -244,18 +291,27 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
     pub fn build(
         self,
         p: Paint,
-        renderer: rune::RendererKind,
+        cx: &rune::Cx<S>,
         browse: impl Fn(&mut S, &mut Tx) + 'static,
         drop_files: impl Fn(&mut S, &[FileHandle], &mut Tx) + 'static,
         submit: impl Fn(&mut S, &mut Tx) + 'static,
     ) -> El {
         let Self { key, state: s, access, staged, rows, scale, contrast, extensions } = self;
+        let renderer = cx.renderer_kind();
         let animate = ornament::glides(p);
         let compact = staged > 0;
         let active = s.active();
         let edge = if animate { s.edge.value } else { f32::from(active) };
         let disk = if animate { s.disk.value } else { 0. };
-        let accent = if s.rejected { p.danger() } else { p.accent() };
+        let dither = p.theme == DirectionTheme::Dither;
+        let inks = FieldInks::of(p.dark());
+        let accent = if s.rejected {
+            p.danger()
+        } else if dither {
+            inks.rim
+        } else {
+            p.accent()
+        };
         let ink_text = p.text();
         let title = if s.rejected {
             "Unsupported file type".to_owned()
@@ -274,16 +330,29 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
         let button = |e: El| crate::interact::focus_ring(e.role("button").focusable(true).keyboard_focus_only(), p, 0.).instant_changes();
         let rim = if s.rejected { p.danger() } else { mix_srgb(p.spec.border, accent, edge) };
         let radius = p.round(p.m.radii.lg);
-        let classic = p.spec.surface_style == crate::SurfaceStyle::BevelClassic;
-        let frame = if classic {
-            crate::surface::bevel(super::layer(), p, false)
+        let frame = p.corner(super::layer(), radius).border(p.spec.border_width.max(p.hair), rim);
+        let frame = if dither && edge > 0. {
+            frame.box_shadow(Shadow { blur: 40., spread: -10., color: accent.alpha(0.15 * edge), ..Shadow::default() })
         } else {
-            let rim = if p.theme == crate::DirectionTheme::UkiyoeWoodblock && active {
-                p.spec.border_strong
-            } else {
-                rim
-            };
-            p.corner(super::layer(), radius).border(p.spec.border_width.max(1.), rim)
+            frame
+        };
+        let ground = if dither { inks.back } else { p.spec.bg_card };
+        let art: Vec<El> = if dither {
+            let field = super::warp_in(p, renderer, &s.phase, &s.edge_uniform).opacity(contrast).scale(scale);
+            let field = if animate { field.live_scale(&s.zoom_uniform) } else { field };
+            // Mounted only while the field may drift, so the clock follows theme, Reduce Motion and
+            // window focus. (Only a root hears `on_window_focus`; this read rebuilds on a change.)
+            let clock = (animate && cx.window_focused()).then(|| {
+                super::layer()
+                    .key("drift")
+                    .on_mount(move |s: &mut S, tx| access(s).set_mounted(true, tx))
+                    .on_unmount(move |s: &mut S, tx| access(s).set_mounted(false, tx))
+            });
+            vec![field].into_iter().chain(clock).collect()
+        } else if p.theme == DirectionTheme::Drafting {
+            vec![super::grid_in(p, renderer)]
+        } else {
+            Vec::new()
         };
         let diameter = if compact { 40. } else { 64. };
         let ink = if active && !animate {
@@ -338,16 +407,13 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
         .child(
             p.corner(super::layer(), radius)
                 .clip_rounded(radius)
-                .fill(p.spec.bg_card)
-                .children((!classic).then(|| {
-                    super::warp_in(p, renderer, &s.phase, &s.edge_uniform)
-                        .opacity(contrast)
-                        .scale(scale * if animate { 1. + s.zoom.value * 0.05 } else { 1. })
-                }))
+                .fill(ground)
+                .children(art)
+                .child(super::layer().fill(accent.alpha(if dither { 0. } else { 0.05 * edge })))
                 .child(super::layer().radial_gradient(
                     [0.5, 0.65],
                     0.46,
-                    [(0., p.spec.bg_card), (0.34, p.spec.bg_card.alpha(0.92)), (1., p.spec.bg_card.alpha(0.))],
+                    [(0., ground), (0.34, ground.alpha(0.92)), (1., ground.alpha(0.))],
                 )),
         )
         .child(frame)
@@ -393,12 +459,7 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
             .corner(row().key(format!("{key}-submit")).w_full().h(48.).center(), radius)
             .clip_rounded(radius)
             .fill(p.spec.bg_card);
-        let face = if classic {
-            crate::surface::bevel(face, p, true)
-        } else {
-            face.border(1., p.accent().alpha(0.3 + 0.3 * edge))
-        };
-        let accent = p.accent();
+        let face = face.border(p.hair.max(1.), accent.alpha(0.3 + 0.3 * edge));
         stack.children(rows).child(activate(
             button(crate::motion::tactile_press(face, p))
                 .label(if staged == 1 {
@@ -424,44 +485,87 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(clock: f64) -> Tx {
+        Tx { clock, ..Tx::default() }
+    }
+
+    fn mounted() -> (DropMotion, Tx) {
+        let (mut m, mut tx) = (DropMotion::default(), Tx::default());
+        m.set_mounted(true, &mut tx);
+        (m, tx)
+    }
+
     #[test]
-    fn reset_preserves_live_bindings_and_cancels_the_impulse_tail() {
-        let mut m = DropMotion::default();
+    fn reset_preserves_live_bindings_and_settles_every_track() {
+        let (mut m, mut tx) = mounted();
         let (phase, edge) = (m.phase.clone(), m.edge_uniform.clone());
-        let mut tx = Tx::default();
         m.change(|s| s.hover = true, true, &mut tx);
         assert!(m.tick(0.71, &mut tx));
-        assert!(crate::lens::Tickable::tick(&mut m, 0.78, &mut tx));
         assert_eq!(edge.get(), 1.);
         m.set_rejected(true);
-        assert!(!m.active());
+        assert!(!m.active() && !m.tracking());
         m.reset();
-        assert!(!m.running());
-        assert_eq!((phase.get(), edge.get()), (0., 0.));
+        assert_eq!((phase.get(), edge.get(), m.zoom_uniform.get()), (0., 0., 1.));
         m.change(|s| s.focus = true, false, &mut tx);
         assert_eq!(edge.get(), 1.);
     }
+
     #[test]
-    fn independent_tracks_and_exact_phase() {
+    fn phase_is_the_same_at_every_refresh_rate() {
+        // Rest ramps from 0 to 0.2, then a hover at 1 s ramps to 0.6; the shader takes half.
+        let expected = 0.5 * (0.2 * 0.75 + 0.2 + 0.4 * 0.75);
         for hz in [30, 60, 120, 144, 240] {
-            let mut m = DropMotion::default();
-            let mut tx = Tx::default();
-            m.change(|s| s.hover = true, true, &mut tx);
+            let (mut m, mut tx) = mounted();
             let mut last = 0.;
-            for frame in 1..=hz {
-                let time = frame as f64 / hz as f64;
-                m.tick(time, &mut tx);
+            for frame in 1..=2 * hz {
+                if frame == hz + 1 {
+                    m.change(|s| s.hover = true, true, &mut at(1.));
+                    assert!((m.phase.get() - last).abs() < 1e-6, "a hover never jumps the field");
+                }
+                m.tick(frame as f64 / hz as f64, &mut tx);
                 assert!(m.phase.get() >= last);
                 last = m.phase.get();
-                if (time - 0.1).abs() < 1e-6 {
-                    assert!((m.edge.value - 0.5).abs() < 0.002);
-                    assert!((m.disk.value - 0.1339).abs() < 0.002);
-                }
             }
-            assert_eq!(last, 0.1875);
-            assert!(!m.running());
-            m.change(|s| s.drag = true, true, &mut tx);
-            assert!(!m.running());
+            assert!((last - expected).abs() < 1e-5, "{hz} Hz: {last}");
+            assert!(!m.tracking() && (m.zoom_uniform.get() - 1.05).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn resting_drift_moves_uniforms_without_rebuilding() {
+        let (mut m, mut tx) = mounted();
+        assert!(!m.tick(1., &mut tx));
+        assert!(m.phase.get() > 0.);
+        let wait = m.next_wake().map(|at| at - 1.);
+        assert!(wait.is_some_and(|w| w > 1. / 60.), "rest does not run at the display rate");
+    }
+
+    #[test]
+    fn nothing_wakes_while_the_drift_layer_is_away() {
+        let mut m = DropMotion::default();
+        let mut tx = Tx::default();
+        m.tick(1., &mut tx);
+        assert_eq!(m.next_wake(), None);
+
+        // Blurring the window unmounts the drift layer; focusing it mounts it again.
+        let (mut m, _) = mounted();
+        m.set_mounted(false, &mut at(2.));
+        let held = m.phase.get();
+        assert!(held > 0.);
+        assert_eq!(m.next_wake(), None);
+        m.tick(9., &mut tx);
+        assert_eq!(m.phase.get(), held);
+        m.set_mounted(true, &mut at(9.));
+        assert!((m.phase.get() - held).abs() < 1e-6, "it resumes from where it stopped");
+        assert!(m.next_wake().is_some());
+    }
+
+    #[test]
+    fn a_reduced_pose_lands_at_once_and_sleeps() {
+        let mut m = DropMotion::default();
+        m.change(|s| s.hover = true, false, &mut at(1.));
+        assert_eq!(m.edge_uniform.get(), 1.);
+        assert_eq!(m.next_wake(), None);
     }
 }

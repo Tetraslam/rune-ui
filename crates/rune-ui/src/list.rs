@@ -149,30 +149,10 @@ impl ListSectionHeader {
 /// A row's `(outer margin, inner padding)`: rounded washes sit inset from the pane's edge;
 /// bars, rules and solid blocks run the full width.
 fn row_inset(p: Paint) -> (f32, f32) {
-    // Extend the corners 3pt toward the edge without moving the unread rail.
-    if p.spec.idiom.selection == Selection::Brackets { return (1., p.m.row_px - 1.); }
-    let flush = p.m.radii.md == 0.0
-        || matches!(p.spec.idiom.selection, Selection::Bar | Selection::Rules | Selection::Cursor);
+    let flush = p.m.radii.md == 0.0 || p.spec.idiom.selection == Selection::Bar;
     // Either way the row's content starts on the pane's text rail, under its title.
     let rail = p.m.row_px;
     if flush { (0.0, rail) } else { (6.0, (rail - 6.0).max(4.0)) }
-}
-
-// On a fixed-pitch line, leave the last word intact rather than printing a
-// fraction of the next one. Keep the full subject for assistive technology.
-fn mono_subject(key: &str, copy: String, font: rune::TextStyle) -> El {
-    if let Some(width) = rune::memo::layout_with(&format!("{key}/mid"), |r| r[2].floor())
-        && width > 0. && crate::fonts::measure_cached(font, &copy) > width
-    {
-        let room = (width - crate::fonts::measure_cached(font, "…")).max(1.);
-        let lines = rune::text::measure_lines(&copy, font, Some(room));
-        if let Some((line, _)) = lines.first()
-            && line.end < copy.len()
-        {
-            return text(format!("{}…", copy[line.clone()].trim_end())).label(copy);
-        }
-    }
-    text(copy)
 }
 
 /// A desktop list row (mail thread, issue, note, log entry, file) with unread/selected/picked
@@ -361,12 +341,12 @@ impl ListRow {
                 icon(&icons::CHECK, 12.0).color(if knocked { on_ink } else { accent }).a11y_hidden(),
             )
         } else if self.unread {
-            let signal = match p.theme {
-                _ if knocked => on_ink,
-                crate::DirectionTheme::Blueprint if p.dark() => rune::Color::WHITE,
-                crate::DirectionTheme::HardwareSpecimen => p.spec.accent,
-                _ if p.spec.idiom.quiet_marks => p.spec.ink,
-                _ => accent,
+            let signal = if knocked {
+                on_ink
+            } else if p.spec.idiom.quiet_marks {
+                p.spec.ink
+            } else {
+                accent
             };
             ornament::marker(p, signal, true).w(MARK_W)
         } else {
@@ -375,17 +355,14 @@ impl ListRow {
 
         // Weight carries unread on the sender; the subject is the darkest thing on a live row.
         let live = self.unread || self.selected || self.picked;
-        let riso = p.theme == crate::DirectionTheme::RisographZine;
-        let mut primary_font = if self.unread { p.strong() } else { p.row_title() };
-        if riso { primary_font.tracking = -0.2; }
+        let primary_font = if self.unread { p.strong() } else { p.row_title() };
         let primary_color = if live { ink } else { muted };
         let subject_color = if live { ink } else { crate::color::mix_srgb(p.text(), p.muted(), 0.45) };
 
         let has_snippet = self.snippet.as_deref().is_some_and(|s| !s.is_empty());
         let mut mid = row().key("mid").grow(1.0).shrink().min_w(0.0).gap(10.0).center_y();
         if let Some(sec) = self.secondary {
-            let subject = if riso && !has_snippet { mono_subject(&self.key, sec, p.row_title()) } else { text(sec) };
-            let mut sec_el = subject.key("subject").font(p.row_title()).color(subject_color).truncate().min_w(0.0);
+            let mut sec_el = text(sec).key("subject").font(p.row_title()).color(subject_color).truncate().min_w(0.0);
             // With a snippet beside it the subject keeps its own width and the snippet gives way.
             let leaders = p.spec.idiom.leaders && !has_snippet;
             sec_el = if has_snippet {
@@ -405,12 +382,18 @@ impl ListRow {
             mid = mid.child(text(snip).font(p.row_title()).color(faint).truncate().grow(1.0).shrink().min_w(0.0));
         }
 
-        let lead_w = self.lead_width.unwrap_or(if self.compact { 108.0 } else if riso { 112. } else { 136.0 });
-        // A pointing cursor needs a gutter of its own before the row's mark.
-        let lead_pad = if p.spec.idiom.selection == Selection::Cursor { px + 8.0 } else { px };
-        let mut r = row().key(self.key).role("option").a11y_selected(self.picked || self.selected).h(row_h).mx(mx).pl(lead_pad).pr(px).center_y();
+        let lead_w = self.lead_width.unwrap_or(if self.compact { 108.0 } else { 136.0 });
+        let mut r = row().key(self.key).role("option").a11y_selected(self.picked || self.selected).h(row_h).mx(mx).pl(px).pr(px).center_y();
+        // Computah reverses the whole row, ink for paper, both on the one quick track.
+        let reverses = p.theme == crate::DirectionTheme::Computah && !self.selected && !self.picked;
         r = if self.selected && tracked {
             r
+        } else if reverses {
+            let block = rune::el().key("hover-block").absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
+            let (arrive, leave) = crate::interact::hover_curves(p);
+            r.hover_group()
+                .hover_motion(arrive, leave)
+                .child(block.fill(p.text()).group_opacity(0.0, 1.0))
         } else if self.selected {
             ornament::selected_gliding(r, p, radius, self.glide.as_deref())
         } else if self.picked {
@@ -423,11 +406,6 @@ impl ListRow {
             // Inverted ink must never wait for a travelling plate to catch it.
             let fill = p.spec.select_fill;
             r = p.corner(r, radius.min(p.spec.radii.sm)).fill(fill);
-            if p.spec.idiom.selection == Selection::Gloss {
-                r = crate::surface::aqua_gel(r, p, radius);
-            } else if p.spec.idiom.selection == Selection::Slab {
-                r = r.border_sides([0., 0., 0., 4.], p.spec.shadow_color);
-            }
         }
         r = r
             .child(mark)
@@ -437,7 +415,7 @@ impl ListRow {
                 row()
                     .key("lead")
                     .w(lead_w)
-                    .pr(if riso { 6. } else { 12. })
+                    .pr(12.0)
                     .gap(6.0)
                     .items_baseline()
                     .shrink()
@@ -456,18 +434,8 @@ impl ListRow {
             meta = meta.child(text(label).key("row-tag").font(p.meta()).color(tone_ink).nowrap());
         }
         if self.attachment {
-            let clip = match p.theme {
-                crate::DirectionTheme::RetroWin95 | crate::DirectionTheme::RawText if self.selected && !p.dark() => rune::Color::WHITE,
-                _ if self.selected => ink,
-                _ => faint,
-            };
-            let file = match p.theme {
-                crate::DirectionTheme::RawText => text("[+]").font(p.tag()).nowrap(),
-                // At 13pt the diagonal stroke is less than a pixel wide. Keep
-                // a full white core on navy without shifting the row on select.
-                crate::DirectionTheme::RetroWin95 => icon(&icons::PAPERCLIP, 18.),
-                _ => icon(&icons::PAPERCLIP, 13.),
-            };
+            let clip = if self.selected { ink } else { faint };
+            let file = icon(&icons::PAPERCLIP, 13.);
             meta = meta.child(file.key("row-file").color(clip).a11y_hidden());
         }
         r = r.child(meta);
@@ -480,10 +448,11 @@ impl ListRow {
                     .child(text(trail).key("time").font(p.tabular(p.meta())).color(if self.unread || knocked { muted } else { faint }).nowrap()),
             );
         }
+        if reverses {
+            r.children = std::mem::take(&mut r.children).into_iter().map(|part| crate::interact::reversed(part, p.spec.bg_panel)).collect();
+        }
         if let Some(press) = self.on_press {
-            r = r.focusable(true)
-                .focus_ring(crate::interact::ring(p).0, crate::interact::ring_offset(p, -1.0), crate::interact::ring(p).2)
-                .on_press(press);
+            r = crate::interact::focus_ring(r.focusable(true), p, -2.0).on_press(press);
         }
         if let Some(dbl) = self.on_double_press {
             r = r.on_double_press(dbl);
@@ -501,7 +470,7 @@ const MARK_W: f32 = 18.0;
 /// How tall a list row stands at this density: 34, 38 or 42 points.
 pub fn row_height(p: Paint) -> f32 {
     if p.spec.tight {
-        // A terminal line, a 1995 list item: the type's own height and a little more.
+        // A receipt's line: the type's own height and a little more.
         return match p.density {
             crate::theme::Density::Compact => 26.0,
             crate::theme::Density::Standard => 28.0,
@@ -519,8 +488,7 @@ pub fn row_height(p: Paint) -> f32 {
 /// its rail.
 pub fn text_rail(p: Paint) -> f32 {
     let (mx, px) = row_inset(p);
-    let cursor = if p.spec.idiom.selection == Selection::Cursor { 8.0 } else { 0.0 };
-    mx + px + cursor + MARK_W
+    mx + px + MARK_W
 }
 
 /// Bulk action bar shown in place of filter tabs while rows are multi-selected.
@@ -577,28 +545,25 @@ mod tests {
     use crate::theme::{Density, DirectionTheme, Paint};
 
     #[test]
-    fn selected_file_marks_are_white_on_navy_and_black() {
-        for theme in [DirectionTheme::RetroWin95, DirectionTheme::RawText] {
+    fn selected_file_marks_read_on_the_selection() {
+        for theme in DirectionTheme::ALL {
             let p = Paint::themed(theme, false, Density::Standard, 1.25);
-            let r = ListRow::new("thread", "Maya Okafor")
-                .attachment(true).selected(true).build_inner(p, true);
-            let file = r.children.iter().flat_map(|c| &c.children)
-                .find(|c| c.key_ref() == Some("row-file")).unwrap();
-            let ink = match theme {
-                DirectionTheme::RawText => file.text.as_ref().unwrap().color,
-                _ => file.vis.icon.as_ref().unwrap().1,
-            };
-            assert_eq!(ink, rune::Color::WHITE);
-            assert!(crate::color::wcag(ink, r.vis.fill) >= 4.5);
+            let r = ListRow::new("thread", "Maya Okafor").attachment(true).selected(true).build_inner(p, true);
+            let file = r.children.iter().flat_map(|c| &c.children).find(|c| c.key_ref() == Some("row-file")).unwrap();
+            let ground = rune_kit::over(p.spec.select_fill, p.spec.bg_panel);
+            assert!(crate::color::wcag(file.vis.icon.as_ref().unwrap().1, ground) >= 4.5, "{theme:?}");
         }
     }
 
     #[test]
-    fn bracket_gutter_grows_without_shifting_the_unread_rail() {
-        let p = Paint::themed(DirectionTheme::EvangelionNerv, true, Density::Standard, 1.);
-        let (margin, pad) = row_inset(p);
-        assert_eq!(margin, 1.);
-        assert_eq!(margin + pad, p.m.row_px);
+    fn a_hovered_receipt_line_reverses_ground_and_copy_together() {
+        let p = Paint::themed(DirectionTheme::Computah, false, Density::Standard, 1.25);
+        let row = ListRow::new("thread", "Maya Okafor").secondary("Valve order").trailing("09:12").build(p);
+        assert_eq!(row.children[0].key_ref(), Some("hover-block"));
+        assert_eq!((row.children[0].vis.fill, row.children[0].vis.cold.group_opacity), (p.text(), Some([0.0, 1.0])));
+        let copy: Vec<_> = row.children.iter().flat_map(|c| &c.children).filter(|c| c.text.is_some()).collect();
+        assert!(copy.len() >= 3);
+        assert!(copy.iter().all(|c| c.vis.cold.group_color == Some(p.spec.bg_panel)));
     }
 
     #[test]
@@ -617,7 +582,7 @@ mod tests {
 
     #[test]
     fn list_row_builds_across_themes() {
-        for theme in [DirectionTheme::WarmPaper, DirectionTheme::GameBoyDmg, DirectionTheme::EvangelionNerv] {
+        for theme in DirectionTheme::ALL {
             let p = Paint::themed(theme, true, Density::Standard, 2.0);
             let _ = ListRow::new("r1", "Ada Lovelace")
                 .secondary("Analytical Engine notes")

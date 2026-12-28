@@ -1,7 +1,7 @@
 //! Window chrome and routing shared by desktop apps. The host owns view state;
 //! the workspace owns navigation, commands, modal lifetimes and their clocks.
 use crate::{
-    AppShell, Button, ChordBar, ChordHint, CommandPalette, Density, DirectionTheme, Lens, Paint,
+    AppShell, Button, ChordBar, ChordHint, CommandPalette, Density, DirectionTheme, Lens, Paint, SpecimenPalette,
     PaletteItem, PaletteState, PaletteStep, ShellStyle, SidebarSection, SidebarState, Tickable,
     ToastHost, ToastOverlay,
     behaviors::{CommandRegistry, Context, Dispatch},
@@ -12,6 +12,7 @@ use rune::{Cx, El, Icon, Key, KeyEvent, Spring, Tx, col, el, icon, row, text};
 
 pub struct WorkspaceState {
     pub theme: DirectionTheme,
+    pub specimen_palette: SpecimenPalette,
     pub dark: Option<bool>,
     pub density: Density,
     pub shell: ShellStyle,
@@ -27,6 +28,7 @@ impl WorkspaceState {
     pub fn new(theme: DirectionTheme, dark: bool) -> Self {
         Self {
             theme,
+            specimen_palette: SpecimenPalette::default(),
             dark: Some(dark),
             density: theme.recommended_density(),
             shell: theme.recommended_shell(),
@@ -54,7 +56,25 @@ impl WorkspaceState {
             "0" | "false" | "light" => false,
             _ => default_dark,
         };
-        Self::new(theme, dark)
+        let mut ws = Self::new(theme, dark);
+        if let Ok(id) = std::env::var("RUNE_SPECIMEN_PALETTE")
+            && let Some(palette) = SpecimenPalette::parse(id.trim())
+        {
+            ws.specimen_palette = palette;
+            if theme == DirectionTheme::Specimen {
+                ws.dark = Some(palette.dark());
+            }
+        }
+        ws
+    }
+
+    /// A palette is an authored light or dark surface, never an inverted color table.
+    pub fn set_specimen_palette(&mut self, palette: SpecimenPalette) {
+        self.specimen_palette = palette;
+        self.dark = Some(palette.dark());
+        if self.theme != DirectionTheme::Specimen {
+            self.set_theme(DirectionTheme::Specimen);
+        }
     }
 
     pub fn set_theme(&mut self, theme: DirectionTheme) {
@@ -94,8 +114,13 @@ impl WorkspaceState {
     }
 
     pub fn toggle_dark(&mut self, tx: &mut Tx) {
-        tx.color_motion(Spring::new(0.28, 0.0));
-        self.dark = Some(!self.is_dark());
+        let dark = !self.is_dark();
+        if self.theme == DirectionTheme::Specimen {
+            tx.instant();
+        } else {
+            tx.color_motion(Spring::new(0.15, 0.0));
+        }
+        self.dark = Some(dark);
     }
 
     /// Explicit mode (light by default). With `dark = None`, use `paint(cx).dark()` for the system value.
@@ -104,7 +129,7 @@ impl WorkspaceState {
     }
 
     pub fn paint<S>(&self, cx: &Cx<S>) -> Paint {
-        Paint::from_cx_themed(cx, self.theme, self.dark, self.density)
+        Paint::from_cx_with_palette(cx, self.theme, self.dark, self.density, self.specimen_palette)
     }
 
     /// Use `layers.hit(key)` as the visibility predicate when mounting the panel.
@@ -257,6 +282,9 @@ impl WorkspaceState {
                 .aliases(&["theme", "style"])
                 .subtitle(self.theme.label())
                 .submenu(),
+            PaletteItem::new("specimen-palette", "Specimen palette", "Appearance")
+                .subtitle(self.specimen_palette.for_dark(self.is_dark()).label())
+                .submenu(),
             PaletteItem::new("appearance", "Change appearance", "Appearance")
                 .icon(if self.is_dark() {
                     &icons::MOON
@@ -293,6 +321,17 @@ impl WorkspaceState {
                         )
                     })
                     .collect(),
+            ),
+            "specimen-palette" => PaletteStep::new(
+                "specimen-palette",
+                "Specimen palette",
+                SpecimenPalette::ALL.iter().map(|&palette| {
+                    mark(
+                        PaletteItem::new(format!("specimen:{}", palette.id()), palette.label(), "Specimen")
+                            .subtitle(if palette.dark() { "Dark" } else { "Light" }),
+                        self.theme == DirectionTheme::Specimen && self.specimen_palette.for_dark(self.is_dark()) == palette,
+                    )
+                }).collect(),
             ),
             "density" => PaletteStep::new(
                 "density",
@@ -335,6 +374,9 @@ impl WorkspaceState {
             self.palette.push_step(step);
         } else if let Some(theme) = id.strip_prefix("theme:").and_then(DirectionTheme::from_id) {
             self.set_theme(theme);
+        } else if let Some(palette) = id.strip_prefix("specimen:").and_then(SpecimenPalette::parse) {
+            self.set_specimen_palette(palette);
+            tx.instant();
         } else if let Some(d) = id
             .strip_prefix("density:")
             .and_then(|s| s.parse::<usize>().ok())
@@ -723,6 +765,33 @@ mod tests {
             ))
             .unwrap();
         ws
+    }
+
+    #[test]
+    fn specimen_commands_select_complete_appearances() {
+        let mut ws = workspace();
+        let mut tx = Tx::default();
+        assert!(ws.run_builtin("specimen-palette", &mut tx));
+        let choices = ws.palette.active_items(&[]).to_vec();
+        assert_eq!(choices.len(), 20);
+        ws.palette.close();
+        for (choice, &palette) in choices.iter().zip(SpecimenPalette::ALL.iter()) {
+            assert!(ws.run_builtin(&choice.id, &mut tx));
+            assert_eq!(ws.theme, DirectionTheme::Specimen);
+            assert_eq!(ws.specimen_palette, palette);
+            assert_eq!(ws.is_dark(), palette.dark());
+            let paint = Paint::themed_with_palette(ws.theme, ws.is_dark(), ws.density, 1.25, palette);
+            assert_eq!(paint.dark(), palette.dark());
+            assert_eq!(paint.k.c.bg_base, paint.spec.bg_panel);
+            assert_eq!(paint.k.c.text_base, paint.spec.ink);
+            ws.toggle_dark(&mut tx);
+            assert_ne!(ws.is_dark(), palette.dark());
+            assert_eq!(ws.dark, Some(ws.is_dark()));
+            let alternate = Paint::themed_with_palette(ws.theme, ws.is_dark(), ws.density, 1.25, ws.specimen_palette);
+            assert_ne!(alternate.dark(), palette.dark());
+            ws.toggle_dark(&mut tx);
+            assert_eq!(ws.specimen_palette.for_dark(ws.is_dark()), palette);
+        }
     }
 
     #[test]

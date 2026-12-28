@@ -281,12 +281,6 @@ impl SplitPane {
         root = root.child(primary);
         if show_detail {
             root = root.child(match seam {
-                Seam::Rule(w) if p.spec.sketch => el()
-                    .key("split-rule")
-                    .w(w)
-                    .h_full()
-                    .a11y_hidden()
-                    .children(crate::sketch::upright(p, "stroke", p.spec.border_strong, w)),
                 Seam::Rule(w) => el()
                     .key("split-rule")
                     .w(w)
@@ -399,9 +393,9 @@ mod tests {
         }
         let s = SplitState::new(380.0, 260.0, 540.0);
         for theme in [
-            DirectionTheme::BraunFunctionalism,
-            DirectionTheme::Neobrutalism,
-            DirectionTheme::RetroWin95,
+            DirectionTheme::Studio,
+            DirectionTheme::Drafting,
+            DirectionTheme::Computah,
         ] {
             let p = Paint::themed(theme, false, Density::Standard, 2.0);
             let _ = SplitPane::new("sp", el(), el(), &s, |h: &mut Host| &mut h.split).build(p);

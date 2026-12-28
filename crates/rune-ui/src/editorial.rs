@@ -1,9 +1,8 @@
 //! Responsive document furniture. Pass the column's measure, not the window width.
-use crate::{
-    DirectionTheme, Headline, Paint, Popover, ornament, surface,
-    theme::{ChartStyle, HeaderStyle},
-};
-use rune::{Color, El, col, el, row, text};
+use crate::{Paint, Popover, ornament};
+use rune::{Color, El, col, row, text};
+#[cfg(test)]
+use rune::el;
 
 pub struct TitlePlate {
     key: String,
@@ -43,10 +42,7 @@ impl TitlePlate {
         self
     }
     pub fn build(self, p: Paint) -> El {
-        let idiom = p.spec.idiom;
         let mut plate = col().key(self.key).w_full().gap(10.);
-        let overline =
-            idiom.header == HeaderStyle::Overline || p.theme == DirectionTheme::SwissTypographic;
         if self.kicker.is_some() || self.meta.is_some() {
             let header = if self.width < 360. {
                 col().gap(4.)
@@ -71,65 +67,26 @@ impl TitlePlate {
                             .shrink()
                     })),
             );
-            if !overline && idiom.header != HeaderStyle::Masthead {
-                plate = plate.child(ornament::divider(p, "rule"))
-            }
+            plate = plate.child(ornament::divider(p, "rule"));
         }
-        if overline {
-            plate = plate.child(el().w_full().h(5.).fill(p.text()).a11y_hidden())
-        }
-        let title = if idiom.stacked_titles || idiom.band_titles || idiom.slanted_titles {
-            Headline::new("headline", self.title)
-                .measure(self.width)
-                .build(p)
-        } else {
-            let copy = p.format_title(&self.title);
-            let mut face = p.headline();
-            let room = if idiom.header == HeaderStyle::Cartouche {
-                self.width - 24.
-            } else {
-                self.width
-            };
-            let natural = rune::text::measure(&copy, &[], face, None).0.max(1.);
-            face.size = (face.size * room / natural)
-                .min(self.width * 0.115)
-                .clamp(22., 82.)
-                .floor();
-            face.line_height = (face.size * 1.12).ceil();
-            let heading = text(copy)
-                .key("headline")
-                .font(face)
-                .role("heading")
-                .level(1)
-                .w_full()
-                .wrap()
-                .color(p.text())
-                .selectable(true);
-            match idiom.header {
-                HeaderStyle::Masthead => col()
-                    .w_full()
-                    .gap(8.)
-                    .child(heading.align(rune::Align::Center))
-                    .child(ornament::divider_in(
-                        p,
-                        "masthead-rule",
-                        p.spec.border_strong,
-                    )),
-                HeaderStyle::Cartouche => row()
-                    .key("cartouche")
-                    .px(12.)
-                    .py(6.)
-                    .fill(p.spec.header_fill)
-                    .child(heading.color(p.spec.header_ink)),
-                _ if p.theme == DirectionTheme::EvangelionNerv => col()
-                    .w_full()
-                    .gap(3.)
-                    .child(heading)
-                    .child(el().h(3.).w_full().fill(p.accent()).a11y_hidden()),
-                _ => heading,
-            }
-        };
-        plate.child(title).children(self.subtitle.map(|s| {
+        let copy = p.format_title(&self.title);
+        let mut face = p.headline();
+        let natural = rune::text::measure(&copy, &[], face, None).0.max(1.);
+        face.size = (face.size * self.width / natural)
+            .min(self.width * 0.115)
+            .clamp(22., 82.)
+            .floor();
+        face.line_height = (face.size * 1.12).ceil();
+        let heading = text(copy)
+            .key("headline")
+            .font(face)
+            .role("heading")
+            .level(1)
+            .w_full()
+            .wrap()
+            .color(p.text())
+            .selectable(true);
+        plate.child(heading).children(self.subtitle.map(|s| {
             text(s)
                 .key("subtitle")
                 .font(p.reading())
@@ -196,6 +153,8 @@ impl Metric {
             )
     }
 }
+/// Figures side by side between two rules. No cell is boxed: the leading figure is set larger,
+/// and that is the whole of its emphasis.
 pub struct BentoGrid {
     key: String,
     lead: Option<Metric>,
@@ -219,60 +178,12 @@ impl BentoGrid {
         self
     }
     pub fn build(self, p: Paint) -> El {
-        let mut cells = self
-            .lead
-            .into_iter()
-            .chain(self.items)
-            .enumerate()
-            .map(|(i, m)| m.cell(p, i == 0));
-        let strip = row().key(self.key).items_stretch().w_full();
-        if p.spec.idiom.chart == ChartStyle::Cells || p.theme == DirectionTheme::EvangelionNerv {
-            return strip
-                .border(1., p.spec.border_strong)
-                .children(cells.enumerate().map(|(i, c)| {
-                    c.w(0.)
-                        .grow(1.)
-                        .px(10.)
-                        .py(12.)
-                        .fill(p.spec.bg_card)
-                        .border_sides(
-                            [0., 0., 0., if i == 0 { 0. } else { 1. }],
-                            p.spec.border_strong,
-                        )
-                }));
-        }
-        if (surface::blocks(p) || p.spec.tiled_panes)
-            && let Some(first) = cells.next()
-        {
-            let tile = |cell: El, seed| {
-                if surface::blocks(p) {
-                    surface::block(cell, p, seed)
-                } else {
-                    surface::apply(
-                        cell.padding(14.),
-                        p,
-                        crate::SurfaceLevel::Card,
-                        p.m.radii.lg,
-                    )
-                }
-            };
-            let lead = tile(first, 0);
-            if cells.size_hint().0 == 0 {
-                return strip.child(lead.w_full());
-            }
-            let mut tiles = strip
-                .grid_columns(&[rune::GridTrack::new(0., 1.7), rune::GridTrack::new(0., 1.)])
-                .gap(10.)
-                .child(lead);
-            tiles = tiles.child(
-                col()
-                    .min_w(0.)
-                    .gap(10.)
-                    .children(cells.enumerate().map(|(i, c)| tile(c, i + 1))),
-            );
-            return tiles;
-        }
-        strip
+        let cells = self.lead.map(|m| m.cell(p, true)).into_iter()
+            .chain(self.items.into_iter().map(|m| m.cell(p, false)));
+        row()
+            .key(self.key)
+            .items_stretch()
+            .w_full()
             .gap(16.)
             .py(14.)
             .border_sides([p.hair, 0., p.hair, 0.], p.spec.border)
@@ -456,15 +367,7 @@ mod tests {
     }
     #[test]
     fn mastheads_and_strips() {
-        for theme in [
-            DirectionTheme::SwissTypographic,
-            DirectionTheme::RawText,
-            DirectionTheme::RetroWin95,
-            DirectionTheme::EvangelionNerv,
-            DirectionTheme::LiveDither,
-            DirectionTheme::HardwareSpecimen,
-            DirectionTheme::TufteDataInk,
-        ] {
+        for theme in crate::DirectionTheme::ALL {
             let mut rt = rune::Runtime::new(
                 theme,
                 |t, _| {
@@ -496,9 +399,6 @@ mod tests {
             let lead = rt.presented("lead").unwrap().0;
             let second = rt.presented("second").unwrap().0;
             assert!(second[0] > lead[0]);
-            if theme == DirectionTheme::LiveDither {
-                assert!(lead[2] > second[2] * 1.5, "{lead:?} {second:?}")
-            }
         }
     }
 }

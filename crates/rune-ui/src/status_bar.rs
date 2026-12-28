@@ -6,12 +6,11 @@ use crate::surface;
 use crate::theme::{Paint, Tone};
 
 /// A compact status strip showing live freshness ("Live · 12s", "Offline", "2 syncing") with
-/// a semantic indicator dot and optional trailing action controls.
+/// optional trailing action controls.
 pub struct StatusBar {
     key: String,
     status: String,
     tone: Tone,
-    live: bool,
     on_status_press: Option<TxHandler>,
     trailing: Vec<El>,
 }
@@ -21,8 +20,7 @@ impl StatusBar {
         Self {
             key: key.into(),
             status: status.into(),
-            tone: Tone::Success,
-            live: false,
+            tone: Tone::Muted,
             on_status_press: None,
             trailing: Vec::new(),
         }
@@ -33,11 +31,6 @@ impl StatusBar {
         self
     }
 
-    /// Pulses the indicator dot while active/syncing (honors Reduce Motion).
-    pub fn live(mut self, live: bool) -> Self {
-        self.live = live;
-        self
-    }
 
     pub fn on_status_press<M>(mut self, handler: impl IntoPressHandler<M>) -> Self {
         self.on_status_press = Some(handler.into_tx_handler());
@@ -50,15 +43,13 @@ impl StatusBar {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let dot = if self.live && !p.reduced_motion { p.pulsing_dot(self.tone) } else { p.dot(self.tone) };
         let mut lead = row()
             .key("status-lead")
             .gap(6.0)
             .center_y()
             .grow(1.0)
             .min_w(0.0)
-            .child(dot)
-            .child(text(self.status).font(p.tabular(p.meta())).color(p.muted()).truncate());
+            .child(text(self.status).font(p.tabular(p.meta())).color(p.tone(self.tone)).truncate());
         if let Some(press) = self.on_status_press {
             lead = lead.on_press(press);
         }
@@ -73,7 +64,7 @@ impl StatusBar {
             p.m.radii.sm,
         )
         .fill(surface::tint(p, 0.06, 0.045))
-        .border(p.spec.border_width.max(0.5), p.spec.border)
+        .border(p.hair, p.line)
         .child(lead)
         .children(self.trailing)
     }
@@ -126,7 +117,7 @@ impl KeyHintBar {
                 .key(format!("{prefix}-{idx}"))
                 .gap(5.0)
                 .center_y()
-                .child(surface::mini_caps(p, &format!("{prefix}-cap-{idx}"), &h.keys, 17.0))
+                .child(surface::mini_caps(p, &format!("{prefix}-cap-{idx}"), &h.keys, 18.0))
                 .child(text(h.label).key("hint").font(p.meta()).color(p.muted()).nowrap())
         };
         let mut bar = row()
@@ -153,8 +144,8 @@ mod tests {
 
     #[test]
     fn status_and_key_hint_bars_build() {
-        let p = Paint::themed(DirectionTheme::BraunFunctionalism, true, Density::Standard, 2.0);
-        let _ = StatusBar::new("sb", "Live · 4s").live(true).build(p);
+        let p = Paint::themed(DirectionTheme::Studio, true, Density::Standard, 2.0);
+        let _ = StatusBar::new("sb", "Live · 4s").build(p);
         let _ = KeyHintBar::new("kh")
             .hint(&["↵"], "open")
             .hint(&["E"], "archive")

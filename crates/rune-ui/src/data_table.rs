@@ -174,23 +174,15 @@ impl<S: 'static> DataTable<S> {
             Density::Standard => (34., 36., 13.),
             Density::Roomy => (42., 44., 16.),
         };
-        let raw = p.theme == crate::DirectionTheme::RawText;
-        let (selected, ink) = if raw {
-            (p.text(), p.spec.bg_panel)
-        } else {
-            crate::tree::selection(p)
-        };
-        self.cursor_fill.set(raw.then_some(selected));
-        let font = if raw {
-            p.tabular(p.row_title())
-        } else {
-            p.row_title()
-        };
+        let (selected, ink) = crate::tree::selection(p);
+        // Where a chosen row is an inverted line, the cursor row is one too.
+        let inverted = crate::ornament::selection_is_solid(p);
+        self.cursor_fill.set(inverted.then_some(selected));
         let style = TableStyle {
             row_height,
             header_height,
             cell_pad,
-            font,
+            font: p.row_title(),
             mono: p.tabular(p.row_title()),
             header_font: p.label(),
             text: p.text(),
@@ -204,7 +196,7 @@ impl<S: 'static> DataTable<S> {
             .table
             .cell(move |s, i, key| {
                 let c = cell(s, i, key);
-                if (self.selected)(s, i) || (raw && (self.cursor)(s, i)) {
+                if (self.selected)(s, i) || (inverted && (self.cursor)(s, i)) {
                     c.color(ink)
                 } else {
                     c
@@ -228,9 +220,9 @@ fn style_header(node: &mut El, p: Paint) {
         }
         return;
     }
-    use crate::DirectionTheme::*;
-    let horizontal_only = p.theme == TufteDataInk;
-    if !p.dark() && matches!(p.theme, LiveDither | Lens | Painterly | FrutigerAero) {
+    // A printed table is ruled across, never down.
+    let horizontal_only = p.theme == crate::DirectionTheme::Editorial;
+    if !p.dark() && p.theme == crate::DirectionTheme::Dither {
         let stock = crate::color::mix_srgb(p.spec.bg_panel, p.spec.bg_sidebar, 0.5);
         *node = std::mem::replace(node, rune::el()).fill(stock.alpha(0.76));
     }
@@ -318,10 +310,10 @@ mod tests {
         )
     }
     #[test]
-    fn editorial_rules_and_terminal_cursor() {
+    fn editorial_rules_and_inverted_cursor() {
         for theme in [
-            crate::DirectionTheme::RawText,
-            crate::DirectionTheme::TufteDataInk,
+            crate::DirectionTheme::Computah,
+            crate::DirectionTheme::Editorial,
         ] {
             let p = Paint::themed(theme, false, Density::Compact, 1.25);
             let mut state = DataTable::<TableState>::state("grid");
@@ -348,13 +340,14 @@ mod tests {
             rt.frame(0.);
             rt.frame(0.1);
             let els = rt.elements();
-            if theme == crate::DirectionTheme::RawText {
+            if theme == crate::DirectionTheme::Computah {
+                let (fill, ink) = crate::tree::selection(p);
                 assert!(
                     els.iter()
-                        .any(|e| e.key.as_deref() == Some("current") && e.fill == p.text())
+                        .any(|e| e.key.as_deref() == Some("current") && e.fill == fill)
                 );
                 assert!(els.iter().any(
-                    |e| e.text.as_deref() == Some("7") && e.text_color == Some(p.spec.bg_panel)
+                    |e| e.text.as_deref() == Some("7") && e.text_color == Some(ink)
                 ));
             } else {
                 assert!(els.iter().any(|e| e.key.as_deref() == Some("rule")));
@@ -363,16 +356,12 @@ mod tests {
         }
     }
     #[test]
-    fn light_atmospheric_headers_let_the_ground_show_through() {
-        use crate::DirectionTheme::*;
-        for theme in [LiveDither, Lens, Painterly, FrutigerAero] {
-            let p = Paint::themed(theme, false, Density::Standard, 1.);
-            let mut header = rune::row().key("header").fill(rune::Color::WHITE);
-            style_header(&mut header, p);
-            assert_ne!(header.vis.fill, rune::Color::WHITE);
-            assert!((0.72..=0.82).contains(&header.vis.fill.a));
-            assert!(crate::color::wcag(p.label_ink(), rune_kit::over(header.vis.fill, p.spec.bg_panel)) >= 4.5);
-        }
+    fn light_dither_header_lets_the_ground_show_through() {
+        let p = Paint::themed(crate::DirectionTheme::Dither, false, Density::Standard, 1.);
+        let mut header = rune::row().key("header").fill(rune::Color::WHITE);
+        style_header(&mut header, p);
+        assert!((0.72..=0.82).contains(&header.vis.fill.a));
+        assert!(crate::color::wcag(p.label_ink(), rune_kit::over(header.vis.fill, p.spec.bg_panel)) >= 4.5);
     }
     #[test]
     fn cached_headers_and_empty_slots() {

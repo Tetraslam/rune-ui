@@ -28,32 +28,15 @@ impl Node {
 /// Returns the `(fill, ink)` colors used for the selected row of a [`TreeView`] in the active
 /// direction, so custom trailing row icons or badges can match the exact selection contrast.
 pub fn selection(p: Paint) -> (rune::Color, rune::Color) {
-    use crate::color::{mix_srgb, srgb, wcag};
+    use crate::color::{mix_srgb, wcag};
     let s = p.spec;
-    // NERV reserves the outlined idiom for lists. The native tree and its
-    // synchronized waterfall columns share the console's inverted cursor.
-    if p.theme == crate::DirectionTheme::EvangelionNerv {
-        return (s.primary_fill, s.primary_ink);
-    }
     let paper = s.bg_sidebar;
     let mut fill = mix_srgb(paper, s.select_fill, s.select_fill.a);
-    match s.idiom.selection {
-        Selection::Gloss => return (crate::surface::sapphire(p), Color::WHITE),
-        Selection::Invert if p.theme == crate::DirectionTheme::RetroWin95 && wcag(Color::WHITE, fill) >= 4.5 => {
-            return (fill, Color::WHITE);
-        }
-        Selection::Rules => return (paper, if wcag(p.accent(), paper) >= 4.5 { p.accent() } else { p.text() }),
-        Selection::Invert | Selection::Slab => (),
-        _ => {
-            if p.theme == crate::DirectionTheme::WarmPaper {
-                fill = mix_srgb(paper, srgb(if p.dark() { 0xd3ac74 } else { 0xb27936 }), 0.24);
-            } else if wcag(fill, paper) < 1.25 {
-                fill = mix_srgb(paper, s.accent, 0.12);
-            }
-            for i in 1..=8 {
-                if wcag(fill, paper) >= 1.25 { break; }
-                fill = mix_srgb(fill, p.text(), i as f32 * 0.025);
-            }
+    if s.idiom.selection != Selection::Invert {
+        // A wash has to be seen against the rail it lies on.
+        for i in 1..=8 {
+            if wcag(fill, paper) >= 1.25 { break; }
+            fill = mix_srgb(fill, p.text(), i as f32 * 0.025);
         }
     }
     let ink = [s.select_ink, p.text(), p.accent_on(), Color::BLACK].into_iter()
@@ -72,34 +55,15 @@ fn decorate(mut row: El, p: Paint, state: &TreeRow, ink: Color) -> El {
         _ => true,
     });
     for child in &mut row.children {
-        match child.key_ref() {
-            Some("chevron") if p.theme == crate::DirectionTheme::RetroWin95 && state.expanded.is_some() => {
-                let line = if selected { ink } else { p.text() };
-                let glyph = rune::el().key("glyph").size(9., 9.).border(1., line).inert()
-                    .child(rune::el().absolute(2., 4.).size(5., 1.).fill(line))
-                    .child(rune::el().absolute(4., 2.).size(1., 5.).fill(line).opacity(f32::from(state.expanded == Some(false))));
-                child.children.clear();
-                child.children.push(glyph);
-            }
-            Some("icon") if idiom.nav == NavMark::Dash => {
-                *child = rune::text("-").key("icon").font(p.row_title()).color(if selected { ink } else { p.muted() }).a11y_hidden();
-            }
-            Some("icon" | "badge") if selected => *child = std::mem::replace(child, rune::el()).color(ink),
-            Some("label") if selected && idiom.selection == Selection::Rules => {
-                *child = std::mem::replace(child, rune::el()).font(p.strong());
-            }
-            _ => ()
+        if selected && matches!(child.key_ref(), Some("icon" | "badge")) {
+            *child = std::mem::replace(child, rune::el()).color(ink);
         }
     }
     if !selected { return row; }
-    let bar = |w| rune::el().key("bookmark").absolute(0., 0.).w(w).h_full().fill(p.spec.accent).inert().a11y_hidden();
-    match idiom.selection {
-        Selection::Rules => row.radius(0.).border_sides([p.hair, 0., p.hair, 0.], p.spec.border_strong),
-        Selection::Bar => row.radius(0.).child(bar(3.)),
-        Selection::Gloss => crate::surface::aqua_gel(row, p, p.m.radii.md),
-        _ if p.theme == crate::DirectionTheme::WarmPaper => row.radius(p.m.radii.md).child(bar(2.)),
-        _ => row,
+    if idiom.selection == Selection::Bar {
+        return row.radius(0.).child(rune::el().key("bookmark").absolute(0., 0.).w(2.).h_full().fill(p.spec.accent).inert().a11y_hidden());
     }
+    row
 }
 
 type ModelRef<S, T> = Rc<dyn Fn(&S) -> &TreeModel<T>>;
@@ -192,26 +156,25 @@ mod tests {
     use rune::{Key, KeyEvent, Tx};
 
     #[test]
-    fn custom_native_rows_keep_classic_disclosures() {
+    fn custom_native_rows_keep_their_trailing_cells() {
         let mut model = TreeModel::new();
         assert!(model.insert_branch(None, "src", Node::new("src")));
         assert!(model.insert(Some("src"), "lib", Node::new("lib.rs")));
         model.select("src");
         let mut rt = rune::Runtime::new(model, |s, _| {
-            let p = Paint::themed(crate::DirectionTheme::RetroWin95, false, Density::Standard, 1.);
+            let p = Paint::themed(crate::DirectionTheme::Computah, false, Density::Standard, 1.);
             TreeView::new(|s: &TreeModel<Node>| s, |s| s)
                 .configure(|tree| tree.row_el(|_, _, _, base| base.child(rune::text("+12").key("stat"))))
                 .build(p, s)
         }, (320., 160.), rune::Env::new(false, 1.));
         rt.frame(0.);
         assert!(rt.presented("stat").is_some());
-        assert_eq!(rt.presented("glyph").unwrap().0[2], 9.);
     }
 
     #[test]
-    fn classic_well_gives_virtual_rows_the_bounded_column() {
+    fn the_well_gives_virtual_rows_the_bounded_column() {
         for dark in [false, true] {
-            let p = Paint::themed(crate::DirectionTheme::RetroWin95, dark, Density::Compact, 1.25);
+            let p = Paint::themed(crate::DirectionTheme::Computah, dark, Density::Compact, 1.25);
             let mut model = TreeModel::new();
             for name in ["first", "second", "third"] {
                 assert!(model.insert(None, name, Node::new(name)));

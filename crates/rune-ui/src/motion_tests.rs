@@ -5,7 +5,7 @@ use crate::theme::{Density, Paint};
 
 fn paint(reduced: bool) -> Paint {
     // A studio direction: the tokens below are the studio's own.
-    Paint::themed(crate::theme::DirectionTheme::BentoGrid, true, Density::Standard, 2.0).with_reduced_motion(reduced)
+    Paint::themed(crate::theme::DirectionTheme::Studio, true, Density::Standard, 2.0).with_reduced_motion(reduced)
 }
 
 const SIDES: [Side; 4] = [Side::Top, Side::Bottom, Side::Left, Side::Right];
@@ -22,19 +22,22 @@ fn every_named_pair_is_critically_damped_and_exits_faster() {
     // Menus open instantly and close on a fade.
     const { assert!(MENU.exit.duration > MENU.enter.duration * 1000.0) };
     assert_eq!(MENU.enter, Spring::NONE);
-    assert_eq!(REDUCED.enter.duration, 0.15);
-    assert_eq!(REDUCED.exit.duration, 0.15);
+    assert_eq!((REDUCED.enter.duration, REDUCED.exit.duration), (0.12, 0.12));
 }
 
 #[test]
 fn the_tokens_hold_their_documented_durations() {
     let d = |pair: SpringPair| (pair.enter.duration, pair.exit.duration);
-    assert_eq!(d(SWIFT), (0.22, 0.15));
-    assert_eq!(d(SNAP), (0.22, 0.16));
-    assert_eq!(d(SETTLE), (0.30, 0.24));
-    assert_eq!(d(DISCLOSURE), (0.20, 0.15));
-    assert_eq!(MENU.exit.duration, 0.18);
-    assert_eq!((FOLD.duration, FOLD.bounce), (0.24, 0.0));
+    assert_eq!(d(SWIFT), (0.16, 0.11));
+    assert_eq!(d(SNAP), (0.14, 0.11));
+    assert_eq!(d(SETTLE), (0.16, 0.12));
+    assert_eq!(d(DISCLOSURE), (0.15, 0.11));
+    assert_eq!(MENU.exit.duration, 0.11);
+    assert_eq!((FOLD.duration, FOLD.bounce), (0.16, 0.0));
+    // Nothing a hand waits on takes longer than 160 ms.
+    for spring in [SWIFT.enter, SNAP.enter, MENU.exit, SETTLE.enter, DISCLOSURE.enter, FOLD, LEAD, TRAIL, POP_PRESS.enter, POP_PRESS.exit] {
+        assert!((0.11..=0.16).contains(&spring.duration), "{spring:?}");
+    }
 }
 
 #[test]
@@ -93,8 +96,7 @@ fn modal_scrim_and_panel_share_one_spring() {
     assert_eq!(panel.insertion.opacity, 1.0, "a studio sheet is a thing that moves, not light that fades");
     assert_eq!(panel.removal, panel.insertion, "and sinks back the way it came");
     assert!(scrim.insertion.is_opacity_only());
-    // The sheet leaves about a third quicker than it arrives.
-    const { assert!(SWIFT.exit.duration < SWIFT.enter.duration * 0.70) };
+    const { assert!(SWIFT.exit.duration < SWIFT.enter.duration) };
 }
 
 #[test]
@@ -139,9 +141,7 @@ fn the_shortcut_overlay_has_no_motion() {
 #[test]
 fn a_sliding_selection_leads_with_its_front_edge() {
     const { assert!(LEAD.duration < TRAIL.duration) };
-    assert_eq!((LEAD.duration, TRAIL.duration), (0.11, 0.28));
-    let ratio = TRAIL.duration / LEAD.duration;
-    assert!(ratio >= 2.5, "the stretch reads at a glance: the trail takes {ratio:.2}× the lead");
+    assert_eq!((LEAD.duration, TRAIL.duration), (0.11, 0.16));
     assert_eq!(LEAD.bounce, 0.0, "the front edge never overshoots its target");
     assert_eq!(TRAIL.bounce, 0.0, "the back edge gathers in without a wobble");
 }
@@ -149,7 +149,7 @@ fn a_sliding_selection_leads_with_its_front_edge() {
 #[test]
 fn a_press_sinks_three_percent_and_springs_back_without_overshoot() {
     assert_eq!(PRESS_SCALE, 0.97);
-    assert_eq!((POP_PRESS.enter.duration, POP_PRESS.exit.duration), (0.14, 0.22));
+    assert_eq!((POP_PRESS.enter.duration, POP_PRESS.exit.duration), (0.11, 0.16));
     assert_eq!((POP_PRESS.enter.bounce, POP_PRESS.exit.bounce), (0.0, 0.0));
     // The press answers before the release settles.
     const { assert!(POP_PRESS.enter.duration < POP_PRESS.exit.duration) };
@@ -166,35 +166,29 @@ fn tactile_press_sets_the_pop_curves_and_stays_off_under_reduce_motion() {
 }
 
 #[test]
-fn each_direction_arrives_in_its_own_way() {
-    use crate::theme::{DirectionTheme, MotionProfile, SurfaceStyle};
-    let mut kinds = std::collections::HashSet::new();
+fn a_computah_press_moves_one_point_at_once() {
+    for reduced in [false, true] {
+        let p = Paint::themed(DirectionTheme::Computah, true, Density::Standard, 2.0).with_reduced_motion(reduced);
+        assert_eq!(hard_sink(p), 1.0);
+        let pressed = tactile_press(el().key("tile"), p);
+        assert_eq!(pressed.press_motion_curves(), Some((rune::Anim::INSTANT, rune::Anim::INSTANT)));
+    }
+}
+
+#[test]
+fn modal_sheets_occlude_text_and_ruled_popovers_keep_their_scale() {
     for theme in DirectionTheme::ALL {
         let p = Paint::themed(theme, false, Density::Standard, 2.0);
         let (sheet, scrim, pop) = (modal_panel(p), modal_scrim(p), popover(p, Side::Bottom, Align::Start));
-        match arrival(p) {
-            Arrival::Cut => {
-                assert_eq!(p.spec.motion, MotionProfile::Instant, "{}", theme.id());
-                assert_eq!((sheet, scrim, pop), (Transition::none(), Transition::none(), Transition::none()), "{}", theme.id());
-                assert_eq!(menu(p, Side::Bottom, Align::Start), Transition::none());
-            }
-            Arrival::Travel { scale, rise, springs } => {
-                assert_eq!(sheet.insertion.scale, scale, "{}", theme.id());
-                assert_eq!(sheet.insertion.opacity, if opaque_sheets(p) { 1.0 } else { 0.0 }, "{}", theme.id());
-                assert_eq!(sheet.insertion.offset, Vec2::new(0.0, MODAL_RISE * rise));
-                assert_eq!(sheet.springs, springs);
-                assert_eq!(scrim.springs, springs, "{}: sheet and scrim move together", theme.id());
-                assert!(springs.exit.duration < springs.enter.duration, "{}: leaves quicker than it comes", theme.id());
-                // Paper and instruments do not zoom.
-                if matches!(p.spec.surface_style, SurfaceStyle::PrintOutline) && p.spec.motion == MotionProfile::Studio {
-                    assert_eq!(scale, 1.0, "{}", theme.id());
-                }
-                kinds.insert((scale.to_bits(), rise.to_bits(), springs.enter.duration.to_bits()));
-            }
-        }
+        let Arrival { scale, rise } = arrival(p);
+        assert_eq!(sheet.insertion.scale, scale.min(0.98), "{}", theme.id());
+        assert_eq!(sheet.insertion.opacity, 1., "{}", theme.id());
+        assert_eq!(sheet.insertion.offset, Vec2::new(0.0, MODAL_RISE * rise), "{}", theme.id());
+        assert_eq!((sheet.springs, scrim.springs, pop.springs), (SWIFT, SWIFT, SNAP), "{}", theme.id());
+        let grows = matches!(theme, DirectionTheme::Studio | DirectionTheme::Dither);
+        assert_eq!(scale < 1.0, grows, "{}: ruled popovers never scale", theme.id());
         // Reduce Motion is the same plain fade everywhere.
         let r = p.with_reduced_motion(true);
         assert!(modal_panel(r).insertion.is_opacity_only() && popover(r, Side::Top, Align::End).insertion.is_opacity_only());
     }
-    assert!(kinds.len() >= 5, "only {} distinct arrivals", kinds.len());
 }

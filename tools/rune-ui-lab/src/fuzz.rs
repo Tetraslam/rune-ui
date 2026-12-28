@@ -345,63 +345,6 @@ fn audit<S: 'static>(rt: &mut Runtime<S>, wait: bool) -> Vec<(&'static str, Stri
 // accidentally turn an early release into a completed hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Input {
-    MoveBack,
-    MoveAhead,
-    Urgent,
-    Low,
-    Summary,
-    Archive,
-    ConfirmArchive,
-    Llama,
-    Moe,
-    Vit,
-    Flash,
-    Checkpoint,
-    Device,
-    Memory,
-    ConfirmReset,
-    Fp8,
-    Fp32,
-    Fleet,
-    Training,
-    Econ,
-    Assumption,
-    EditCell,
-    Formula,
-    Cycle,
-    SaveCell,
-    Range,
-    Currency,
-    Report,
-    Reset,
-    Pad,
-    Accent,
-    Paint,
-    Sweep,
-    DropDial,
-    BankA,
-    BankB,
-    Play,
-    Pause,
-    Patch,
-    Guard,
-    FileNext,
-    FilePrev,
-    Split,
-    Unified,
-    HunkNext,
-    HunkPrev,
-    Draft,
-    Write,
-    Post,
-    Resolve,
-    Labels,
-    Tag,
-    Add,
-    Remove,
-    Merge,
-    EarlyRelease,
-    AbortRewind,
     Select,
     Sketch,
     Fillet,
@@ -447,124 +390,7 @@ impl Walk {
     fn episode(&mut self, id: &str, c: Case) -> Vec<Step> {
         use Input::*;
         let mut steps = Vec::new();
-        if id == "deck" {
-            for _ in 0..10 {
-                let event = self.pick(&[
-                    MoveBack, MoveAhead, Urgent, Low, Undo, Redo, Summary, Archive,
-                ]);
-                let delay = if matches!(event, Summary | Archive) {
-                    42 + self.draw(18)
-                } else {
-                    3 + self.draw(24)
-                };
-                steps.push(Step(event, delay));
-                match event {
-                    Summary => steps.push(Step(Escape, 48 + self.draw(12))),
-                    Archive => {
-                        if self.draw(2) == 0 {
-                            steps.push(Step(EarlyRelease, 24 + self.draw(18)));
-                        }
-                        let close = self.pick(&[Escape, ConfirmArchive]);
-                        steps.push(Step(close, 48 + self.draw(12)));
-                        if close == ConfirmArchive {
-                            steps.push(Step(Undo, 16 + self.draw(20)));
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        } else if id == "loom" {
-            let mut preset = 0;
-            for _ in 0..10 {
-                let event = match self.draw(10) {
-                    0 | 1 => {
-                        preset = (preset + 1 + self.draw(2)) % 3;
-                        [Llama, Moe, Vit][preset]
-                    }
-                    2 => Memory,
-                    3 => Reset,
-                    // Tab and Space belong to the focused button after closing Reset.
-                    _ => self.pick(&[Left, Right, Flash, Checkpoint, Device, Fp8, Fp32]),
-                };
-                let modal = matches!(event, Memory | Reset);
-                steps.push(Step(event, if modal { 40 } else { 4 } + self.draw(22)));
-                if event == Reset && self.draw(2) == 0 {
-                    steps.push(Step(ConfirmReset, 48 + self.draw(20)));
-                } else if modal {
-                    if event == Reset && self.draw(2) == 0 {
-                        steps.push(Step(EarlyRelease, 24 + self.draw(20)));
-                    }
-                    steps.push(Step(Escape, 48 + self.draw(20)));
-                }
-            }
-        } else if id == "ledger" {
-            let mut tab = 0;
-            let mut on_assumption = false;
-            for _ in 0..6 {
-                // Choose a complete transaction so the next gesture starts on the grid.
-                match self.draw(5) {
-                    0 => {
-                        on_assumption = false;
-                        tab = (tab + 1 + self.draw(2)) % 3;
-                        steps.push(Step([Fleet, Training, Econ][tab], 12 + self.draw(20)));
-                    }
-                    1 => {
-                        on_assumption = false;
-                        steps.push(Step(Range, 4 + self.draw(12)));
-                        steps.push(Step(Currency, 8 + self.draw(20)));
-                    }
-                    2 => {
-                        steps.push(Step(Report, 18 + self.draw(32)));
-                        steps.push(Step(Escape, 50 + self.draw(20)));
-                    }
-                    3 => {
-                        steps.push(Step(Reset, 40 + self.draw(20)));
-                        if self.draw(2) == 0 {
-                            steps.push(Step(EarlyRelease, 22 + self.draw(12)));
-                        }
-                        steps.push(Step(Escape, 50 + self.draw(20)));
-                    }
-                    _ => {
-                        // A second quick tap is a double-click, which already starts editing.
-                        if !on_assumption {
-                            steps.push(Step(Assumption, 4 + self.draw(16)));
-                            on_assumption = true;
-                        }
-                        steps.push(Step(EditCell, 2 + self.draw(10)));
-                        steps.push(Step(self.pick(&[Formula, Cycle]), 1 + self.draw(12)));
-                        steps.push(Step(
-                            self.pick(&[SaveCell, SaveCell, Escape]),
-                            8 + self.draw(16),
-                        ));
-                    }
-                }
-            }
-        } else if id == "synth" {
-            // Complete every gesture and stop the transport before the idle probe.
-            for _ in 0..4 {
-                let event = self.pick(&[
-                    Pad, Paint, Sweep, BankA, BankB, Play, Patch, Guard, Commands,
-                ]);
-                let delay = 16 + self.draw(24);
-                steps.push(Step(event, delay));
-                match event {
-                    Pad if self.draw(2) == 0 => steps.push(Step(Accent, 1 + self.draw(12))),
-                    Sweep => steps.push(Step(self.pick(&[Cancel, DropDial]), 4 + self.draw(16))),
-                    Play => {
-                        steps.push(Step(self.pick(&[BankA, BankB, Pad]), 18 + self.draw(32)));
-                        steps.push(Step(Pause, 1 + self.draw(12)));
-                    }
-                    Guard | Patch | Commands => {
-                        if event == Guard && self.draw(2) == 0 {
-                            steps.push(Step(EarlyRelease, 20 + self.draw(12)));
-                        }
-                        steps.push(Step(Escape, 36 + self.draw(12)));
-                    }
-                    _ => {}
-                }
-            }
-        } else if !matches!(id, "meridian" | "atelier") {
+        if id != "atelier" {
             for i in 0..c.tape.len() {
                 steps.push(Step(Tape(i), 1 + self.draw(20)));
                 let interrupt = match self.draw(7) {
@@ -577,39 +403,17 @@ impl Walk {
                 steps.push(Step(interrupt, 1));
             }
         } else {
-            let mut event = if id == "meridian" {
-                self.pick(&[
-                    FileNext, FilePrev, Split, HunkNext, Draft, Labels, Merge, Commands,
-                ])
-            } else {
-                self.pick(&[
-                    Select, Sketch, Fillet, Chamfer, Array, Measure, Iso, Top, Front, RightView,
-                    Blueprint, Visibility, Lock, Commands,
-                ])
-            };
+            let mut event = self.pick(&[
+                Select, Sketch, Fillet, Chamfer, Array, Measure, Iso, Top, Front, RightView,
+                Blueprint, Visibility, Lock, Commands,
+            ]);
             for _ in 0..12 {
                 let delay = match event {
-                    EarlyRelease => 1 + self.draw(12),
-                    Fillet | Scrub | Undo | Merge | Post | Add => 16 + self.draw(24),
+                    Fillet | Scrub | Undo => 16 + self.draw(24),
                     _ => 1 + self.draw(18),
                 };
                 steps.push(Step(event, delay));
                 event = match event {
-                    FileNext | FilePrev | Unified | Split | HunkNext | HunkPrev => self.pick(&[
-                        FilePrev, FileNext, Split, Unified, HunkNext, HunkPrev, Commands, Merge,
-                        Wait,
-                    ]),
-                    Draft => self.pick(&[Write, Write, Escape]),
-                    Write => self.pick(&[Escape, Post, Post]),
-                    Post => Resolve,
-                    Labels => Tag,
-                    Tag => Add,
-                    Add => Remove,
-                    Merge => self.pick(&[Escape, EarlyRelease]),
-                    // During the 140ms unwind Escape belongs to the button,
-                    // then the next Escape belongs to the sheet.
-                    EarlyRelease => AbortRewind,
-                    AbortRewind => Escape,
                     Commands => self.pick(&[Search, Escape]),
                     Search => Escape,
                     Fillet => self.pick(&[Scrub, Scrub, Escape, Blueprint]),
@@ -637,96 +441,12 @@ fn send<S: Demo>(rt: &mut Runtime<S>, c: Case, input: Input) -> Result {
     use Action::{Char, Tap};
     use Input::*;
     let action = match input {
-        MoveBack => Char("["),
-        MoveAhead => Char("]"),
-        Urgent => Tap("priority-0"),
-        Low => Tap("priority-3"),
-        Summary => Tap("summary"),
-        Archive => Tap("archive"),
-        Llama => Tap("tab-llama"),
-        Moe => Tap("tab-moe"),
-        Vit => Tap("tab-vit"),
-        Flash => Tap("flash"),
-        Checkpoint => Tap("checkpoint"),
-        Device => Tap("device"),
-        Fp8 => Tap("FP8"),
-        Fp32 => Tap("FP32"),
-        Memory => Tap("memory"),
-        ConfirmReset | ConfirmArchive => {
-            dispatch(rt, Action::Down("confirm"))?;
-            for _ in 0..72 {
-                rt.frame(1. / 120.);
-            }
-            // Confirmation can remove the target before the physical release.
-            Action::DragBy(0., 0., true)
-        }
-        Fleet => Tap("tab-fleet"),
-        Training => Tap("tab-training"),
-        Econ => Tap("tab-econ"),
-        Assumption => Tap("B12"),
-        EditCell | SaveCell => Action::Enter,
-        Formula => Char("=B2+22"),
-        Cycle => Char("=B12"),
-        Range => {
-            dispatch(rt, Action::Down("B2"))?;
-            Action::Up("B3")
-        }
-        Currency => Tap("currency"),
-        Report => Tap("report"),
-        Reset => Tap("reset"),
-        Pad => Tap("seq-1"),
-        Accent => {
-            rt.key(KeyEvent {
-                key: Key::Text(" ".into()),
-                mods: Mods {
-                    shift: true,
-                    ..Default::default()
-                },
-            });
-            return Ok(());
-        }
-        Paint => {
-            dispatch(rt, Action::Down("seq-5"))?;
-            Action::Up("seq-7")
-        }
-        Sweep => {
-            dispatch(rt, Action::Down("pan"))?;
-            Action::DragBy(0., 43., false)
-        }
-        DropDial => Action::DragBy(0., 0., true),
-        BankA => Tap("pattern-0"),
-        BankB => Tap("pattern-1"),
-        Play | Pause => Tap("play"),
-        Patch => Char("p"),
-        Guard => Tap("clear"),
-        FileNext => Char("j"),
-        FilePrev => Char("k"),
-        Split => Char("s"),
-        Unified => Char("u"),
-        HunkNext => Char("n"),
-        HunkPrev => Char("p"),
-        Draft => Char("c"),
-        Write => Char("Check origin"),
-        Post | Add => Action::Enter,
-        Resolve => Tap("resolve-0"),
-        Labels => Tap("labels"),
-        Tag => Char("qa"),
-        Remove => Tap("remove-qa"),
-        Merge => Tap("merge"),
-        EarlyRelease | Scrub => {
-            let hold = input == EarlyRelease;
-            dispatch(
-                rt,
-                Action::Down(if hold { "confirm" } else { "cmd-radius-value" }),
-            )?;
+        Scrub => {
+            dispatch(rt, Action::Down("cmd-radius-value"))?;
             for _ in 0..8 {
                 rt.frame(1. / 120.);
             }
-            if hold {
-                Action::Up("confirm")
-            } else {
-                Action::DragBy(24., 0., true)
-            }
+            Action::DragBy(24., 0., true)
         }
         Select => Char("v"),
         Sketch => Char("s"),
@@ -750,7 +470,7 @@ fn send<S: Demo>(rt: &mut Runtime<S>, c: Case, input: Input) -> Result {
             return Ok(());
         }
         Search => Char("fil"),
-        Escape | AbortRewind => Action::Escape,
+        Escape => Action::Escape,
         Leave => Action::Leave,
         Tab => {
             key(rt, Key::Tab);
@@ -818,289 +538,14 @@ impl Cad {
     }
 }
 
-#[derive(Debug, PartialEq)]
-struct Studio {
-    bank: usize,
-    pads: [[u8; 64]; 4],
-    playing: [bool; 4],
-    pan: f32,
-    dragging: bool,
-}
-impl Studio {
-    fn read<S: Demo>(state: &S) -> Option<Self> {
-        let s = (state as &dyn std::any::Any).downcast_ref::<synth::Synth>()?;
-        Some(Self {
-            bank: s.bank,
-            pads: s
-                .patterns
-                .each_ref()
-                .map(|p| std::array::from_fn(|i| p.velocity(i / 16, i % 16).unwrap_or(u8::MAX))),
-            playing: s.patterns.each_ref().map(|p| p.playhead.is_some()),
-            pan: s.knobs[4].value(),
-            dragging: s.knobs[4].is_dragging(),
-        })
-    }
-    fn advance(&mut self, input: Input, origin: &mut f32) {
-        use Input::*;
-        let pads = &mut self.pads[self.bank];
-        match input {
-            Pad => pads[1] = u8::from(pads[1] == 0),
-            Accent => pads[1] = if pads[1] == 2 { 1 } else { 2 },
-            Paint => {
-                let velocity = u8::from(pads[5] == 0);
-                pads[5..8].fill(velocity);
-            }
-            Play | Pause => self.playing[self.bank] = input == Play,
-            BankA | BankB => {
-                let bank = usize::from(input == BankB);
-                self.playing.swap(self.bank, bank);
-                self.bank = bank;
-            }
-            Sweep => {
-                *origin = self.pan;
-                self.pan = (self.pan - 50.).max(-100.);
-                self.dragging = true;
-            }
-            Cancel if self.dragging => {
-                self.pan = *origin;
-                self.dragging = false;
-            }
-            DropDial => self.dragging = false,
-            _ => {}
-        }
-    }
-}
-struct Workbook {
-    sheets: [ledger::model::Sheet; 3],
-    tab: usize,
-    active: usize,
-    draft: Option<String>,
-    overlay: Option<&'static str>,
-}
-impl Workbook {
-    fn new() -> Self {
-        Self {
-            sheets: std::array::from_fn(ledger::model::Sheet::new),
-            tab: 0,
-            active: 23,
-            draft: None,
-            overlay: None,
-        }
-    }
-    fn advance(&mut self, input: Input) {
-        use Input::*;
-        match input {
-            Fleet | Training | Econ => {
-                self.tab = match input {
-                    Fleet => 0,
-                    Training => 1,
-                    _ => 2,
-                };
-                self.active = 23;
-            }
-            Assumption => self.active = 67,
-            EditCell => self.draft = Some(self.sheets[self.tab].raw[self.active].clone()),
-            Formula => self.draft = Some("=B2+22".into()),
-            Cycle => self.draft = Some("=B12".into()),
-            SaveCell => {
-                if let Some(raw) = self.draft.take() {
-                    let sheet = &mut self.sheets[self.tab];
-                    sheet.raw[self.active] = raw;
-                    sheet.refresh();
-                }
-            }
-            Range => self.active = 13,
-            Currency => {
-                for i in [7, 13] {
-                    self.sheets[self.tab].formats[i] = ledger::formula::Format::Currency;
-                }
-            }
-            Report => self.overlay = Some("summary-panel"),
-            Reset => self.overlay = Some("confirm"),
-            Escape => {
-                self.overlay = None;
-                self.draft = None;
-            }
-            _ => {}
-        }
-    }
-    fn matches<S: Demo>(&self, rt: &Runtime<S>, live: impl Fn(&str) -> bool) -> bool {
-        let Some(s) = (&rt.state as &dyn std::any::Any).downcast_ref::<ledger::Ledger>() else {
-            return false;
-        };
-        s.tab == self.tab
-            && s.active == self.active
-            && s.sheet() == &self.sheets[self.tab]
-            && live("editor") == self.draft.is_some()
-            && (self.draft.is_none() || rt.presented_focus_key() == Some("editor"))
-            && ["summary-panel", "confirm"]
-                .into_iter()
-                .all(|k| live(k) == (self.overlay == Some(k)))
-    }
-}
-
-#[derive(Debug, PartialEq)]
-struct Graph {
-    cfg: loom::graph::Config,
-    node: usize,
-    sheet: Option<Input>,
-}
-impl Graph {
-    fn read<S: Demo>(rt: &Runtime<S>, live: impl Fn(&str) -> bool) -> Option<Self> {
-        let s = (&rt.state as &dyn std::any::Any).downcast_ref::<loom::Loom>()?;
-        let sheet = match (live("memory-panel"), live("confirm")) {
-            (true, true) => return None,
-            (true, false) => Some(Input::Memory),
-            (false, true) => Some(Input::Reset),
-            _ => None,
-        };
-        Some(Self {
-            cfg: s.model().cfg,
-            node: s.selected,
-            sheet,
-        })
-    }
-    fn advance(&mut self, input: Input) {
-        use Input::*;
-        use loom::graph::{Config, N};
-        match input {
-            Left => self.node = (self.node + N - 1) % N,
-            Right => self.node = (self.node + 1) % N,
-            Flash => self.cfg.flash ^= true,
-            Checkpoint => self.cfg.checkpoint ^= true,
-            Device => self.cfg.h200 ^= true,
-            Fp8 => self.cfg.dtype = 2,
-            Fp32 => self.cfg.dtype = 0,
-            Llama | Moe | Vit | ConfirmReset => {
-                let preset = match input {
-                    Moe => 1,
-                    Vit => 2,
-                    ConfirmReset => self.cfg.preset,
-                    _ => 0,
-                };
-                self.cfg = Config::preset(preset);
-                self.node = if preset == 1 { 6 } else { 3 };
-                self.sheet = None;
-            }
-            Memory | Reset => self.sheet = Some(input),
-            Escape => self.sheet = None,
-            _ => {}
-        }
-    }
-}
-
-// A walk edits RUN-418. The only operation that can replace the selection
-// is archiving Done, which ends the walk with a restoration check.
-struct Board {
-    history: Vec<Vec<deck::model::Issue>>,
-    cursor: usize,
-    overlay: Option<Input>,
-}
-impl Board {
-    fn new() -> Self {
-        Self {
-            history: vec![deck::Deck::default().issues().to_vec()],
-            cursor: 0,
-            overlay: None,
-        }
-    }
-    fn advance(&mut self, input: Input) {
-        use Input::*;
-        let mut next = self.history[self.cursor].clone();
-        match input {
-            Summary | Archive => self.overlay = Some(input),
-            Escape => self.overlay = None,
-            Undo => self.cursor = self.cursor.saturating_sub(1),
-            Redo => self.cursor = (self.cursor + 1).min(self.history.len() - 1),
-            ConfirmArchive if self.overlay == Some(Archive) => {
-                self.overlay = None;
-                next.retain(|i| i.lane != 3);
-            }
-            MoveBack | MoveAhead | Urgent | Low => {
-                let Some(at) = next.iter().position(|i| i.id == 418) else {
-                    return;
-                };
-                match input {
-                    Urgent => next[at].priority = 0,
-                    Low => next[at].priority = 3,
-                    _ => {
-                        let lane = next[at].lane;
-                        let to = if input == MoveBack {
-                            lane.saturating_sub(1)
-                        } else {
-                            (lane + 1).min(3)
-                        };
-                        if lane != to {
-                            let mut issue = next.remove(at);
-                            issue.lane = to;
-                            next.push(issue);
-                        }
-                    }
-                }
-            }
-            _ => return,
-        }
-        if !matches!(input, Undo | Redo) && next != self.history[self.cursor] {
-            self.cursor += 1;
-            self.history.truncate(self.cursor);
-            self.history.push(next);
-        }
-    }
-    fn matches<S: Demo>(&self, rt: &Runtime<S>, live: impl Fn(&str) -> bool) -> bool {
-        let Some(s) = (&rt.state as &dyn std::any::Any).downcast_ref::<deck::Deck>() else {
-            return false;
-        };
-        let issues = &self.history[self.cursor];
-        let selected = issues
-            .iter()
-            .find(|i| i.id == 418)
-            .or_else(|| issues.iter().min_by_key(|i| i.lane));
-        s.issues() == issues
-            && s.selected() == selected
-            && s.visible().eq(issues)
-            && live("cycle-panel") == (self.overlay == Some(Input::Summary))
-            && live("confirm") == (self.overlay == Some(Input::Archive))
-    }
-}
-
 fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
     use Input::*;
     let mut faults = Vec::new();
     let mut rt = a.mount::<S>(c, false);
     rt.frame(0.);
     let mut interrupted = false;
-    let mut board =
-        (S::ID == "deck" && !steps.iter().any(|s| matches!(s.0, Tape(_)))).then(Board::new);
-    let mut graph =
-        (S::ID == "loom" && !steps.iter().any(|s| matches!(s.0, Tape(_)))).then(|| Graph {
-            cfg: loom::graph::Config::preset(0),
-            node: 3,
-            sheet: None,
-        });
-    let mut workbook =
-        (S::ID == "ledger" && !steps.iter().any(|s| matches!(s.0, Tape(_)))).then(Workbook::new);
-    let mut studio = (!steps.iter().any(|s| matches!(s.0, Tape(_))))
-        .then(|| Studio::read(&rt.state))
-        .flatten();
-    let mut origin = 0.;
     for (index, &Step(input, ticks)) in steps.iter().enumerate() {
         let before = Cad::read(&rt.state);
-        let heading = |r: &Runtime<S>| {
-            r.elements()
-                .into_iter()
-                .filter(|e| !e.exiting)
-                .find_map(|e| {
-                    let text = e.text?;
-                    match input {
-                        FileNext | FilePrev if e.key.as_deref()?.starts_with("path-") => Some(text),
-                        HunkNext | HunkPrev if text.starts_with("Hunk ") => Some(text),
-                        _ => None,
-                    }
-                })
-        };
-        let old_heading = matches!(input, FileNext | FilePrev | HunkNext | HunkPrev)
-            .then(|| heading(&rt))
-            .flatten();
         if let Err(detail) = send(&mut rt, c, input) {
             // A prior interruption can remove the remainder of a recorded tape.
             if !interrupted || !matches!(input, Tape(_)) {
@@ -1137,66 +582,9 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
                 .iter()
                 .any(|e| !e.exiting && e.key.as_deref() == Some(k))
         };
-        if let Some(model) = &mut board {
-            model.advance(input);
-            if !model.matches(&rt, live) {
-                faults.push(Fault {
-                    index,
-                    rule: "deck transition",
-                    detail: format!("{input:?}: issue history, selection or overlay diverged"),
-                });
-                break;
-            }
-        }
-        if let Some(model) = &mut graph {
-            model.advance(input);
-            let actual = Graph::read(&rt, live);
-            if actual.as_ref() != Some(model) {
-                faults.push(Fault {
-                    index,
-                    rule: "loom transition",
-                    detail: format!("{input:?}: expected {model:?}, got {actual:?}"),
-                });
-                break;
-            }
-        }
-        if let Some(model) = &mut workbook {
-            model.advance(input);
-            if !model.matches(&rt, live) {
-                faults.push(Fault {
-                    index,
-                    rule: "ledger transition",
-                    detail: format!("{input:?}: sheet, selection, editor or overlay diverged"),
-                });
-                break;
-            }
-        }
         let ok = match input {
-            Patch => live("routing-panel"),
-            Guard => live("confirm"),
-            Escape if S::ID == "synth" && studio.is_some() => {
-                !live("routing-panel") && !live("confirm") && !live("palette-search")
-            }
             Commands => live("palette-search"),
             Search => rt.presented_focus_key() == Some("palette-search"),
-            FileNext | FilePrev => heading(&rt).is_some_and(|h| Some(h) != old_heading),
-            HunkNext | HunkPrev => {
-                heading(&rt).is_some_and(|h| h.ends_with(" / 1") || Some(h) != old_heading)
-            }
-            Escape if S::ID == "meridian" => {
-                !live("palette-search") && !live("confirm") && !live("reply-0")
-            }
-            Draft => rt.presented_focus_key() == Some("reply-0"),
-            Post => live("message-0-0"),
-            Resolve => rt
-                .elements()
-                .iter()
-                .any(|e| !e.exiting && e.label.as_deref() == Some("Reopen thread")),
-            Add => live("remove-qa"),
-            Remove => !live("remove-qa"),
-            Merge | EarlyRelease | AbortRewind => live("confirm") && !live("merged"),
-            Split => live("split"),
-            Unified => live("unified"),
             _ => true,
         };
         if !ok {
@@ -1205,17 +593,6 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
                 rule: "transition",
                 detail: format!("{input:?}"),
             });
-        }
-        if let Some(model) = &mut studio {
-            model.advance(input, &mut origin);
-            if Studio::read(&rt.state).as_ref() != Some(model) {
-                faults.push(Fault {
-                    index,
-                    rule: "synth transition",
-                    detail: format!("{input:?}: bank, pattern, playhead or pan diverged"),
-                });
-                break;
-            }
         }
         if let Some(before) = before
             && let Some(after) = Cad::read(&rt.state)
@@ -1234,88 +611,9 @@ fn episode<S: Demo>(a: Appearance, c: Case, steps: &[Step]) -> Vec<Fault> {
 fn parse(c: Case, raw: &str) -> Result<Vec<Step>> {
     use Input::*;
     const NAMES: &[Input] = &[
-        MoveBack,
-        MoveAhead,
-        Urgent,
-        Low,
-        Summary,
-        Archive,
-        ConfirmArchive,
-        Llama,
-        Moe,
-        Vit,
-        Flash,
-        Checkpoint,
-        Device,
-        Memory,
-        ConfirmReset,
-        Fp8,
-        Fp32,
-        Fleet,
-        Training,
-        Econ,
-        Assumption,
-        EditCell,
-        Formula,
-        Cycle,
-        SaveCell,
-        Range,
-        Currency,
-        Report,
-        Reset,
-        Pad,
-        Accent,
-        Paint,
-        Sweep,
-        DropDial,
-        BankA,
-        BankB,
-        Play,
-        Pause,
-        Patch,
-        Guard,
-        FileNext,
-        FilePrev,
-        Split,
-        Unified,
-        HunkNext,
-        HunkPrev,
-        Draft,
-        Write,
-        Post,
-        Resolve,
-        Labels,
-        Tag,
-        Add,
-        Remove,
-        Merge,
-        EarlyRelease,
-        AbortRewind,
-        Select,
-        Sketch,
-        Fillet,
-        Chamfer,
-        Array,
-        Measure,
-        Iso,
-        Top,
-        Front,
-        RightView,
-        Scrub,
-        Undo,
-        Redo,
-        Blueprint,
-        Left,
-        Right,
-        Visibility,
-        Lock,
-        Commands,
-        Search,
-        Escape,
-        Cancel,
-        Leave,
-        Tab,
-        Wait,
+        Select, Sketch, Fillet, Chamfer, Array, Measure, Iso, Top, Front, RightView, Scrub, Undo,
+        Redo, Blueprint, Left, Right, Visibility, Lock, Commands, Search, Escape, Cancel, Leave,
+        Tab, Wait,
     ];
     raw.split(',')
         .map(|part| {
@@ -1348,10 +646,7 @@ pub fn check<S: Demo>(o: &crate::Options, cases: &[Case]) -> Result {
     let mut count = 0;
     let mut total = 0;
     while count < o.steps {
-        let domain = matches!(
-            S::ID,
-            "meridian" | "atelier" | "synth" | "ledger" | "loom" | "deck"
-        ) && o.name.is_none();
+        let domain = S::ID == "atelier" && o.name.is_none();
         let c = if domain {
             cases[0]
         } else {
@@ -1435,31 +730,6 @@ mod tests {
                 panic!("{raw} @{} {} {}", f.index, f.rule, f.detail);
             }
         }
-        exercise::<deck::Deck>(
-            "MoveBack@8,Low@12,Undo@10,Redo@10,Summary@50,Escape@50,Archive@48,EarlyRelease@32,Escape@48,Wait@240",
-        );
-        exercise::<deck::Deck>(
-            "MoveAhead@8,MoveAhead@8,Archive@48,ConfirmArchive@50,Undo@32,Wait@240",
-        );
-        exercise::<loom::Loom>(
-            "Moe@12,Right@8,Flash@6,Memory@50,Escape@54,Reset@44,EarlyRelease@30,ConfirmReset@54,Wait@240",
-        );
-        exercise::<loom::Loom>("Vit@14,Right@8,Checkpoint@6,Reset@42,ConfirmReset@49,Wait@240");
-        exercise::<ledger::Ledger>(
-            "Assumption@8,EditCell@4,Cycle@6,SaveCell@8,Training@16,Range@6,Currency@12,Fleet@16,Report@48,Escape@60,Wait@240",
-        );
-        exercise::<ledger::Ledger>(
-            "Assumption@8,EditCell@4,Formula@6,Escape@8,Reset@48,EarlyRelease@30,Escape@60,Wait@240",
-        );
-        exercise::<ledger::Ledger>(
-            "Assumption@6,EditCell@4,Formula@5,SaveCell@8,EditCell@3,Cycle@7,Escape@5,Wait@240",
-        );
-        exercise::<synth::Synth>("Pad@6,Accent@8,Paint@4,Play@24,BankB@22,Pause@4,Wait@240");
-        exercise::<synth::Synth>(
-            "Sweep@8,Cancel@4,Patch@36,Escape@36,Guard@24,EarlyRelease@24,Escape@36,Wait@240",
-        );
-        exercise::<meridian::Meridian>("Merge@33,EarlyRelease@8,AbortRewind@4,Escape@18,Wait@240");
-        exercise::<meridian::Meridian>("Draft@6,Write@8,Post@22,Resolve@6,Wait@240");
         exercise::<atelier::Atelier>("Chamfer@12,Commands@16,Escape@17,Escape@2,Wait@240");
         exercise::<atelier::Atelier>("Fillet@24,Scrub@18,Undo@22,Redo@6,Escape@5,Wait@240");
     }

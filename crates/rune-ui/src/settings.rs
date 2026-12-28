@@ -45,37 +45,23 @@ enum RowKind {
     Press { role: &'static str, chevron: bool, handler: TxHandler },
 }
 
-/// How a direction says on and off. A pill switch is a studio idiom; the other traditions have
-/// their own control for it.
+/// How a direction says on and off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SwitchLook {
-    /// The kit's pill switch: studio, bloom and gel directions.
+    /// The kit's pill switch: Studio, Editorial and Dither.
     Pill,
-    /// A square check box, standing before what it checks: the bevelled and pixel operating
-    /// systems, and a direction that is drawn by hand.
-    Check,
-    /// A square slide in a ruled track, ink when on: print, instruments, hard shadows.
+    /// A square slide in a ruled track, ink when on: Specimen and Drafting.
     Slide,
-    /// `[x]` and `[ ]`, typed: directions that write their controls.
-    Written,
+    /// A square check box, standing before what it checks: Computah.
+    Check,
 }
 
 fn switch_look(p: Paint) -> SwitchLook {
-    if matches!(p.theme, crate::DirectionTheme::BraunFunctionalism | crate::DirectionTheme::FrutigerAero
-        | crate::DirectionTheme::SwissTypographic | crate::DirectionTheme::TufteDataInk) {
-        return SwitchLook::Slide;
-    }
-    use crate::theme::SurfaceStyle;
-    if surface::KeyLook::of(p) == surface::KeyLook::Written {
-        return SwitchLook::Written;
-    }
-    if p.spec.sketch {
-        return SwitchLook::Check;
-    }
-    match p.spec.surface_style {
-        SurfaceStyle::BevelClassic | SurfaceStyle::PixelStep => SwitchLook::Check,
-        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline | SurfaceStyle::HardOffset => SwitchLook::Slide,
-        SurfaceStyle::StudioLit | SurfaceStyle::SoftBloom | SurfaceStyle::AquaGloss => SwitchLook::Pill,
+    use crate::DirectionTheme::*;
+    match p.theme {
+        Studio | Editorial | Dither => SwitchLook::Pill,
+        Specimen | Drafting => SwitchLook::Slide,
+        Computah => SwitchLook::Check,
     }
 }
 
@@ -85,64 +71,30 @@ fn switch_root(p: Paint, face: El) -> El {
     row().key("check-root").focus_ring(width, crate::interact::ring_offset(p, 1.0), color).child(face.a11y_hidden())
 }
 
-/// A square check box in the direction's own field: sunk into a bevel, ruled in pixels, or
-/// drawn by hand.
+/// A square check box in one solid line.
 fn check_box(p: Paint, on: bool) -> El {
     const SIDE: f32 = 15.0;
-    let s = p.spec;
-    let field = el().key("check-box").size(SIDE, SIDE).center().fill(s.bg_well.unwrap_or(s.bg_control));
-    let field = if s.sketch {
-        field.children(crate::sketch::frame(p, s.border_strong))
-    } else if s.surface_style == crate::theme::SurfaceStyle::BevelClassic {
-        surface::bevel(field, p, false)
-    } else {
-        field.border(s.border_width.max(1.0), s.border_strong)
-    };
-    switch_root(p, field.children(on.then(|| icon(&crate::icons::CHECK, 11.0).key("check").color(s.ink).a11y_hidden())))
+    let mark = on.then(|| icon(&crate::icons::CHECK, 11.0).key("check").color(p.text()).a11y_hidden());
+    let field = el().key("check-box").size(SIDE, SIDE).center().fill(p.spec.bg_control).border(p.hair, p.edge);
+    switch_root(p, field.children(mark))
 }
 
-/// A slide: a ruled track with a square knob, paper when off and ink when on.
+/// A slide: a ruled track with a square knob, paper when off and the accent when on.
 fn slide(p: Paint, on: bool) -> El {
     const W: f32 = 34.0;
     const H: f32 = 18.0;
+    const KNOB: f32 = 12.0;
     let s = p.spec;
-    let bw = s.border_width.clamp(1.0, 2.0);
-    let gel = s.surface_style == crate::theme::SurfaceStyle::AquaGloss;
-    let r = if gel { H / 2.0 } else { p.m.radii.sm.min(3.0) };
-    if p.theme == crate::DirectionTheme::TufteDataInk {
-        let rule = row().key("rule-check").size(20., H).center().border_sides([0., 0., p.hair, 0.], s.border_strong);
-        return switch_root(p, rule.children(on.then(|| icon(&crate::icons::CHECK, 13.).color(p.accent()))));
-    }
-    let swiss = p.theme == crate::DirectionTheme::SwissTypographic;
-    let signal = if !on { s.border_strong } else if swiss { s.ink } else { s.accent };
-    let knob = H - 2.0 * bw - 4.0;
+    let r = p.m.radii.sm.min(3.0);
     // The knob is laid out, not placed: centred in the track's height, at one end or the other.
-    let mut track = p.corner(row().key("slide-track").size(W, H).px(bw + 2.0).center_y(), r).fill(if on { signal } else { s.bg_control }).border(bw, signal);
-    if gel {
-        let base = if on { signal } else { s.bg_control };
-        track = track.gradient(crate::color::mix_srgb(base, rune::Color::WHITE, 0.45), base);
-    }
-    if s.surface_style == crate::theme::SurfaceStyle::HardOffset {
-        track = track.box_shadow(rune::Shadow { x: 2.0, y: 2.0, blur: 0.0, color: s.shadow_color, ..rune::Shadow::default() });
-    }
+    let track = p
+        .corner(row().key("slide-track").size(W, H).px((H - KNOB) / 2.0).center_y(), r)
+        .fill(if on { s.accent } else { s.bg_control })
+        .border(p.hair, if on { s.accent } else { p.edge });
     let track = if on { track.justify_end() } else { track };
-    let thumb = p.corner(el().key("slide-knob").size(knob, knob), (r - 1.0).max(0.0)).fill(if on { s.bg_control } else { s.ink });
-    let thumb = if gel {
-        thumb.radius(knob / 2.0)
-            .gradient(rune::Color::WHITE, crate::color::srgb(0xbadcf4))
-            .border(0.5, crate::color::srgb(0x24577c).alpha(0.65))
-            .box_shadow(rune::Shadow { y: 1.0, blur: 2.0, color: rune::Color::BLACK.alpha(0.48), ..rune::Shadow::default() })
-    } else { thumb };
-    let tick = on.then(|| icon(&crate::icons::CHECK, 11.0).absolute(4.0, 3.5).color(if swiss { s.bg_control } else { s.accent_on }).a11y_hidden());
+    let thumb = p.corner(el().key("slide-knob").size(KNOB, KNOB), (r - 1.0).max(0.0)).fill(if on { s.accent_on } else { s.ink });
+    let tick = on.then(|| icon(&crate::icons::CHECK, 11.0).absolute(4.0, 3.5).color(s.accent_on).a11y_hidden());
     switch_root(p, track.children(tick).child(thumb))
-}
-
-/// `[x]` or `[ ]`, as a plain-text document writes a choice.
-fn written_box(p: Paint, on: bool) -> El {
-    let font = rune::TextStyle { family: p.spec.type_voice.mono_family, ..p.row_title() };
-    let mark = text(if on { "[x]" } else { "[ ]" }).key("written-box").font(font)
-        .color(if on { p.accent() } else { p.muted() }).group_color(p.spec.bg_panel).nowrap();
-    switch_root(p, mark).center().px(2.).h(24.).hover_group().hover_fill(p.text())
 }
 
 /// One setting row inside a [`SettingsCard`].
@@ -341,10 +293,8 @@ impl SettingsRow {
             RowKind::Switch { on, attach, acts } => {
                 let look = switch_look(p);
                 let mut switch = if look != SwitchLook::Pill {
-                    // Not every tradition has a pill switch: each says on and off its own way.
                     let face = match look {
                         SwitchLook::Slide => slide(p, on),
-                        SwitchLook::Written => written_box(p, on),
                         _ => check_box(p, on),
                     };
                     rune_headless::Switch::new(on, face)
@@ -402,9 +352,8 @@ impl SettingsRow {
                 .px(m.row_px)
                 .py(m.row_py)
                 .center_y();
-            if is_switch && matches!(switch_look(p), SwitchLook::Check | SwitchLook::Written) {
-                // A check box stands immediately before what it checks, as in every dialog of
-                // the systems that have one.
+            if is_switch && switch_look(p) == SwitchLook::Check {
+                // A check box stands immediately before what it checks.
                 // On the label's own line: the box belongs to the title, not to the middle of
                 // the title and its explanation.
                 shell.gap(10.0).items_start().children(trailing.map(|check| check.mt(if described { 1.0 } else { 0.0 }))).child(lead)
@@ -445,10 +394,10 @@ impl SettingsRow {
     }
 }
 
-/// A hairline between a card's rows, running edge to edge across the card to meet its rim.
+/// The direction's rule between a card's rows, running edge to edge across the card to meet its rim.
 /// [`SettingsCard`] and [`SettingsDisclosure`] share it, so every divider in a card matches.
 pub(crate) fn card_divider(p: Paint, key: String) -> El {
-    el().key(key).h(p.hair.max(0.5)).mx(0.0).fill(p.spec.border).a11y_hidden()
+    crate::ornament::divider(p, &key)
 }
 
 /// A lifted capsule of rows with edge-to-edge hairlines between them. The card has no padding:
@@ -477,10 +426,9 @@ impl SettingsCard {
         let radius = p.m.radii.lg;
         let last = self.rows.len().saturating_sub(1);
         if p.spec.open_forms {
-            // Ruled off on the open page: a firm rule above the group, hairlines between its
+            // Ruled off on the open page: a firm rule above and below the group, quiet ones between its
             // rows, and the paper itself for a ground.
-            let hair = p.hair.max(0.5);
-            let mut group = col().key(self.key).border_sides([p.spec.border_width.max(1.0), 0.0, hair, 0.0], p.spec.border_strong);
+            let mut group = col().key(self.key).border_sides([p.hair, 0.0, p.hair, 0.0], p.edge);
             for (index, row) in self.rows.into_iter().enumerate() {
                 if index > 0 {
                     group = group.child(card_divider(p, format!("sep{index}")));
@@ -488,18 +436,6 @@ impl SettingsCard {
                 group = group.child(row);
             }
             return group;
-        }
-        if p.spec.idiom.block == crate::theme::Block::Clipping {
-            // A slip of paper taped to the page, like everything else that is mounted here.
-            let seed = self.key.len();
-            let mut slip = col().key(self.key);
-            for (index, row) in self.rows.into_iter().enumerate() {
-                if index > 0 {
-                    slip = slip.child(card_divider(p, format!("sep{index}")));
-                }
-                slip = slip.child(row);
-            }
-            return surface::block(slip, p, seed);
         }
         let mut card = surface::apply(col().key(self.key), p, SurfaceLevel::Card, radius);
         for (index, row) in self.rows.into_iter().enumerate() {

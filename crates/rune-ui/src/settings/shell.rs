@@ -16,12 +16,11 @@ use rune::{El, Live, ScrollFade, ScrollPos, ScrollSpec, Transition, col, el, row
 use super::nav::TAB_GAP;
 use super::shell_style::{self, ISLAND_CLEAR, ISLAND_INSET, ShellStyle};
 use super::sidebar::{self, Access, FADE_FLOOR, SidebarState, TRAFFIC_LIGHTS_END};
-use crate::color::mix_srgb;
-use crate::material::{self, Print, Texture};
+use crate::material;
 use crate::ornament;
 use crate::DirectionTheme;
 use crate::surface::{self, SurfaceLevel};
-use crate::theme::{HEADER_H, HeaderStyle, PANEL_INSET, PANEL_RADIUS, Paint, SurfaceStyle};
+use crate::theme::{HEADER_H, PANEL_INSET, PANEL_RADIUS, Paint};
 
 /// How far a pane body's content dissolves under the header (top) and at the panel's foot, each
 /// only while content is hidden past that edge.
@@ -34,6 +33,8 @@ const TOOLS_START: f32 = TRAFFIC_LIGHTS_END + 12.0;
 /// centre line in the full layout).
 const TOOLS_H: f32 = 32.0;
 const TOOLS_TOP: f32 = PANEL_INSET + (HEADER_H - TOOLS_H) / 2.0;
+/// The status line's height under its rule.
+const STATUS_H: f32 = 24.0;
 /// How far the compact nav strip fades an edge with tabs scrolled under it.
 const NAV_FADE: f32 = 24.0;
 
@@ -62,7 +63,7 @@ pub struct SettingsShell {
     controls: Option<Controls>,
     style: ShellStyle,
     fill_body: bool,
-    header: Option<bool>,
+    header: bool,
     toggle: bool,
     status: Option<String>,
 }
@@ -85,7 +86,7 @@ impl SettingsShell {
             controls: None,
             style: ShellStyle::default(),
             fill_body: false,
-            header: Some(true),
+            header: true,
             toggle: true,
             status: None,
         }
@@ -108,21 +109,18 @@ impl SettingsShell {
     /// Whether the pane carries a header with its title. A workspace whose sidebar already says
     /// where you are does not need one: the content's own toolbar leads.
     pub fn header(mut self, show: bool) -> Self {
-        self.header = Some(show);
+        self.header = show;
         self
     }
 
-    /// Leaves the header to the direction: drawn where it is part of the idiom (a 1995 caption
-    /// bar, a System 7 pinstripe, a sign band, a masthead), absent where it would only repeat
-    /// the sidebar.
-    pub fn header_idiomatic(mut self) -> Self {
-        self.header = None;
-        self
+    /// Leaves the header out: the sidebar already says where you are, and no direction has a
+    /// caption bar of its own to keep.
+    pub fn header_idiomatic(self) -> Self {
+        self.header(false)
     }
 
-    /// What the window holds, in a line ("23 messages, 3 unread"). It is drawn only where the
-    /// direction's windows have a place for it: the sunken status bar at the foot of a 1995
-    /// window, the info line under a System 7 title. Everywhere else the content says it.
+    /// What the window holds, in a line ("23 messages, 3 unread"), on a ruled foot under the
+    /// pane's content.
     pub fn status(mut self, line: impl Into<String>) -> Self {
         self.status = Some(line.into());
         self
@@ -275,7 +273,6 @@ impl SettingsShell {
             .children(self.nav);
         topbar = topbar.child(nav_strip);
         let bar = match style {
-            ShellStyle::FloatingPanel if p.theme == DirectionTheme::RetroClassicMac => topbar.fill(p.spec.bg_sidebar),
             ShellStyle::FloatingPanel => topbar,
             ShellStyle::FlushHairline => {
                 col().w_full().fill(style.sidebar_ground(p)).child(topbar).child(shell_style::bar_rule(p))
@@ -297,16 +294,18 @@ impl SettingsShell {
         } else {
             pane_body(p, "body", self.body, Some(rule.clone()))
         };
-        let (caption, heading) = split_header(p, self.header, &self.title, self.actions, 0., &rule, self.fill_body);
-        let pane = pane.children(surface::sheet_print(p)).children(heading)
-            .child(body_el);
-        cut(col(), p)
+        let heading = self.header.then(|| header(p, &self.title, self.actions, 0., &rule, self.fill_body));
+        let pane = pane
+            .children(surface::sheet_print(p))
+            .children(heading)
+            .child(body_el)
+            .children(self.status.map(|line| status_line(p, line)));
+        col()
             .key("window")
             .role("window")
             .fill(style.ground(p))
             .hover_motion_within(crate::interact::hover_curves(p).0, crate::interact::hover_curves(p).1)
             .children(ornament::backdrop(p))
-            .children(caption)
             .child(bar)
             .child(pane)
             .children(self.bottom_dock)
@@ -348,12 +347,7 @@ impl SettingsShell {
         let inner = inner
             // The traffic lights and the toggle's slot, on the pane header's centre line.
             .child(el().key("sidebar-header").w_full().h(top).window_drag())
-            .children(self.head.into_iter().enumerate().map(|(i, head)| {
-                if i == 0 && p.theme == DirectionTheme::UkiyoeWoodblock && !p.dark() {
-                    head.fill(p.spec.bg_card).border(1., p.text())
-                        .box_shadow(rune::Shadow { spread: 2., inset: true, color: p.spec.bg_window, ..Default::default() })
-                } else { head }
-            }))
+            .children(self.head)
             .child(col().key("nav").role("list").focus_group().focus_follows().children(self.nav))
             .child(el().key("spacer").grow(1.0))
             .children(self.foot);
@@ -391,20 +385,7 @@ impl SettingsShell {
         let sidebar = sidebar.child(inner);
         let clearance = if self.controls.is_some() { sidebar::title_clearance(p, open, style) } else { 0.0 };
         let rule = Live::new(if self.fill_body { 1.0 } else { surface::scroll_rule_opacity(self.scroll_y) });
-        // Tiles float on the window ground itself: the pane is an unpainted frame one gutter in
-        // on every side, whatever the shell, so every gap round a tile is the same.
-        let tiles = self.fill_body && p.spec.tiled_panes;
         let pane = match style {
-            _ if tiles => col()
-                .key("panel")
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .min_h(0.0)
-                .pl(if style == ShellStyle::FloatingPanel { PANEL_INSET } else { style.tile_pl() })
-                .pt(PANEL_INSET)
-                .pr(PANEL_INSET)
-                .pb(PANEL_INSET),
             ShellStyle::FloatingPanel => panel(p).ml(PANEL_INSET).mt(PANEL_INSET).mr(PANEL_INSET).mb(PANEL_INSET),
             _ => bleed(p, style, self.bottom_dock.is_some()).pt(PANEL_INSET).pl(style.content_pl()),
         };
@@ -414,22 +395,17 @@ impl SettingsShell {
             pane_body(p, "body", self.body, Some(rule.clone()))
         };
         let clearance = if self.toggle { clearance } else { 0.0 };
-        let status = self.status.filter(|_| is_caption(p) && shows_header(p, self.header));
-        let striped = p.spec.idiom.header == HeaderStyle::Striped;
-        let (caption, heading) = split_header(p, self.header, &self.title, self.actions, clearance, &rule, self.fill_body);
-        // A floating panel's frame continues behind the caption. Its contents
-        // start below it, on the same rail as the sidebar.
-        let pane = if caption.is_some() && style == ShellStyle::FloatingPanel {
-            pane.mt(PANEL_INSET - CAPTION_H).pt(CAPTION_H)
-        } else { pane };
-        let pane = pane.motion(sidebar::spring(p)).children(surface::sheet_print(p)).children(heading)
-            .children(status.clone().filter(|_| striped).map(|line| info_line(p, &line)))
+        let heading = self.header.then(|| header(p, &self.title, self.actions, clearance, &rule, self.fill_body));
+        let pane = pane
+            .motion(sidebar::spring(p))
+            .children(surface::sheet_print(p))
+            .children(heading)
             .child(body_el)
-            .children(status.filter(|_| !striped).map(|line| status_bar(p, &line)));
+            .children(self.status.map(|line| status_line(p, line)));
         let toggle = self.toggle;
         let controls = self.controls.map(|controls| controls(p, style, toggle)).unwrap_or_default();
-        let stacked = caption.is_some() || self.bottom_dock.is_some();
-        let window = cut(if stacked { col() } else { row() }, p)
+        let stacked = self.bottom_dock.is_some();
+        let window = if stacked { col() } else { row() }
             .key("window")
             .role("window")
             .fill(style.ground(p))
@@ -439,9 +415,6 @@ impl SettingsShell {
             .children(ornament::backdrop(p));
         let window = if stacked {
             let workspace = row().key("workspace").w_full().grow(1.).shrink().min_h(0.).child(sidebar).child(pane);
-            if let Some(bar) = caption {
-                return window.child(bar.paint_order(1)).child(workspace.children(controls)).children(self.bottom_dock);
-            }
             window.child(workspace).children(self.bottom_dock)
         } else {
             window.child(sidebar).child(pane)
@@ -453,65 +426,21 @@ impl SettingsShell {
     }
 }
 
-/// A window in a direction that cuts lands every change inside it in the frame it happens:
-/// nothing fades in, nothing slides. (Rune's default for a mounted element is a 0.3 s fade,
-/// which is exactly the later decade these directions are not from.)
-fn cut(window: El, p: Paint) -> El {
-    if p.spec.motion == crate::theme::MotionProfile::Instant { window.instant_changes() } else { window }
-}
-
-/// The info line under a System 7 title: what the window holds, centred, over a rule.
-fn info_line(p: Paint, line: &str) -> El {
-    row()
-        .key("info-line")
+/// The line at the pane's foot, on the title's rail, in figures that never shift.
+fn status_line(p: Paint, line: String) -> El {
+    col()
+        .key("status-line")
         .w_full()
-        .h(20.0)
-        .center()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.spec.border_strong)
-        .child(text(line.to_owned()).key("info").w_full().align(rune::Align::Center).font(p.meta()).color(p.text()).truncate())
-}
-
-/// The status bar at the foot of a 1995 window: one sunken cell that runs the window's width.
-fn status_bar(p: Paint, line: &str) -> El {
-    let cell = row().key("status-cell").grow(1.0).h(20.0).px(6.0).center_y();
-    let cell = if p.spec.surface_style == SurfaceStyle::BevelClassic {
-        let edge = |d: f32, color| rune::Shadow { x: d, y: d, blur: 0.0, color, inset: true, ..rune::Shadow::default() };
-        cell.box_shadow(edge(1.0, p.spec.bevel_dark)).box_shadow(edge(-1.0, p.spec.bevel_light))
-    } else {
-        cell.border_sides([1.0, 0.0, 0.0, 0.0], p.spec.border_strong)
-    };
-    row()
-        .key("status-bar")
-        .w_full()
-        // On the wells' own rails: a gutter in from each side and up from the window's foot.
-        .px(PANEL_INSET)
-        .pb(PANEL_INSET)
-        .child(cell.child(text(line.to_owned()).key("status").w_full().font(p.meta()).color(p.text()).truncate()))
-}
-
-/// Whether the pane header is drawn: as asked, or (left to the direction) only where the
-/// header is one of the direction's own structures.
-fn shows_header(p: Paint, asked: Option<bool>) -> bool {
-    asked.unwrap_or(is_caption(p))
-}
-
-/// Whether the direction's header is an operating system's caption bar: the one header that
-/// belongs on every window, and that stands a caption's height, not a toolbar's.
-fn is_caption(p: Paint) -> bool {
-    matches!(p.spec.idiom.header, HeaderStyle::TitleBar | HeaderStyle::Striped)
-}
-
-/// A caption bar's height.
-const CAPTION_H: f32 = 28.0;
-
-/// How tall the pane header stands in this direction.
-pub fn header_height(p: Paint) -> f32 {
-    if is_caption(p) { CAPTION_H } else { p.m.header_h }
+        .child(ornament::divider(p, "status-rule"))
+        .child(
+            row().w_full().h(STATUS_H).px(p.m.row_px).center_y().child(
+                text(line).key("status").font(p.tabular(p.meta())).color(p.faint()).truncate().shrink().min_w(0.0),
+            ),
+        )
 }
 
 fn printed_window(p: Paint) -> bool {
-    let m = p.spec.material;
-    p.spec.atmosphere != crate::theme::Atmosphere::None || m.backdrop.is_some() || m.glow.is_some() || !m.ground.is_none()
+    p.spec.atmosphere != crate::theme::Atmosphere::None || !p.spec.material.ground.is_none()
 }
 
 #[cfg(test)]
@@ -521,48 +450,27 @@ mod dock_tests {
     use rune::{App, AppSpec, Cx, Env};
 
     #[test]
-    fn mac_caption_centres_the_title_between_live_window_boxes() {
+    fn a_status_line_stands_at_the_panes_foot_in_both_layouts() {
         for compact in [false, true] {
-            let mut p = Paint::themed(DirectionTheme::RetroClassicMac, false, Density::Standard, 2.);
+            let mut p = Paint::themed(DirectionTheme::Studio, false, Density::Standard, 2.0);
             p.layout.compact_nav = compact;
-            let mut rt = rune::Runtime::new(p, |p, _| {
-                SettingsShell::new("Inbox", col().w_full()).header_idiomatic().fill_body(true)
-                    .action(el().size(48., 24.)).build(*p)
-            }, (960., 640.), Env::new(false, 2.));
+            let view = |p: &Paint, _: &mut Cx<Paint>| {
+                SettingsShell::new("Inbox", col().w_full()).header_idiomatic().fill_body(true).status("23 messages, 3 unread").build(*p)
+            };
+            let mut rt = rune::Runtime::new(p, view, (960., 640.), Env::new(false, 2.));
             rt.frame(0.);
-            assert_eq!(rt.presented("pane-header").unwrap().0, [0., 0., 960., CAPTION_H]);
-            let [x, _, w, _] = rt.presented("title-knockout").unwrap().0;
-            assert!((x + w * 0.5 - 480.).abs() < 1.);
-            for (label, left) in [("Close", 6.), ("Maximize or restore", 930.)] {
-                assert_eq!(rt.presented(label).unwrap().0, [left, 2., 24., 24.]);
-                assert!(rt.find(label).is_some());
-            }
-        }
-    }
-
-    #[test]
-    fn classic_caption_spans_navigation_and_content() {
-        for compact in [false, true] {
-            let mut p = Paint::themed(DirectionTheme::RetroWin95, false, Density::Standard, 2.);
-            p.layout.compact_nav = compact;
-            let mut rt = rune::Runtime::new(p, |p, _| {
-                SettingsShell::new("Inbox", col().w_full()).header_idiomatic().fill_body(true).build(*p)
-            }, (960., 640.), Env::new(false, 2.));
-            rt.frame(0.);
-            assert_eq!(rt.presented("pane-header").unwrap().0, [0., 0., 960., CAPTION_H]);
-            let nav = rt.presented(if compact { "topbar" } else { "sidebar" }).unwrap().0;
-            assert!(nav[1] >= CAPTION_H);
-            for button in ["Minimize", "Maximize or restore", "Close"] {
-                let (x, y) = rt.find(button).unwrap();
-                assert!(x > 880. && y < CAPTION_H);
-            }
+            let rect = |key: &str| rt.presented(key).map(|(rect, _)| rect).unwrap_or_else(|| panic!("{key} is drawn"));
+            let (line, panel) = (rect("status-line"), rect("panel"));
+            assert!((line[1] + line[3] - (panel[1] + panel[3])).abs() < 1.0, "{line:?} at the foot of {panel:?}");
+            assert!(rect("status")[2] > 40.0, "the line is set");
+            assert!(rt.find("pane-title").is_none(), "no title is drawn beside it");
         }
     }
 
     #[test]
     fn flush_backdrop_spans_both_layouts_with_or_without_a_dock() {
         let view = |&(compact, docked): &(bool, bool), _: &mut Cx<(bool, bool)>| {
-            let mut p = Paint::themed(DirectionTheme::Lens, false, Density::Standard, 1.0);
+            let mut p = Paint::themed(DirectionTheme::Dither, false, Density::Standard, 1.0);
             p.layout.compact_nav = compact;
             let shell = SettingsShell::new("Cinema", el().grow(1.0)).style(ShellStyle::FlushHairline)
                 .fill_body(true).header(false);
@@ -576,7 +484,7 @@ mod dock_tests {
                 rt.state = (compact, docked);
                 rt.frame(0.);
                 assert_eq!(rt.find("transport"), docked.then_some((480., 610.)));
-                assert_eq!(rt.find("backdrop"), Some((480., 320.)));
+                assert_eq!(rt.find("atmosphere"), Some((480., 320.)));
             }
         }
     }
@@ -591,227 +499,60 @@ fn bleed(p: Paint, style: ShellStyle, docked: bool) -> El {
 
 fn panel(p: Paint) -> El {
     let panel = col().key("panel").grow(1.0).shrink().min_w(0.0).min_h(0.0);
-    let r = if p.m.radii.xl == 0.0 { 0.0 } else { PANEL_RADIUS.min(p.m.radii.xl) };
+    let r = p.round(PANEL_RADIUS);
     let panel = surface::apply(panel, p, SurfaceLevel::Panel, r).clip_soft(0.0);
     material::printed(panel, p.spec.material.panel, p.hair, r)
 }
 
-/// How tall a striped title's band of pinstripes is: six lines.
-const STRIPES_H: f32 = 12.0;
-/// A caption bar's inset inside a bevelled window frame.
-const CAPTION_INSET: f32 = 3.0;
-
-/// The pane header's ornament under its title, and whether the scroll-linked hairline still
-/// belongs under it.
-fn header_dressing(p: Paint) -> (Vec<El>, bool) {
-    let s = p.spec;
-    let h = header_height(p);
-    let layer = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
-    match s.idiom.header {
-        HeaderStyle::Plain | HeaderStyle::Markdown | HeaderStyle::Cartouche | HeaderStyle::Slab | HeaderStyle::TitleBlock => {
-            (Vec::new(), true)
-        }
-        HeaderStyle::TitleBar => {
-            let fill = s.header_fill;
-            let band = if s.surface_style == SurfaceStyle::BevelClassic {
-                layer("caption").px(CAPTION_INSET).py(CAPTION_INSET).child(el().w_full().h_full().fill(fill))
-            } else if s.surface_style == SurfaceStyle::AquaGloss {
-                layer("caption")
-                    .fill(fill)
-                    .gradient(mix_srgb(fill, rune::Color::WHITE, 0.30), mix_srgb(fill, rune::Color::BLACK, 0.14))
-                    .border_sides([0.0, 0.0, 1.0, 0.0], mix_srgb(fill, rune::Color::BLACK, 0.45))
-                    .box_shadow(rune::Shadow { y: 1.0, color: rune::Color::WHITE.alpha(0.40), inset: true, ..rune::Shadow::default() })
-            } else {
-                layer("caption").fill(fill)
-            };
-            (vec![band], false)
-        }
-        HeaderStyle::Band => (vec![layer("band").fill(s.header_fill)], false),
-        HeaderStyle::Striped => {
-            let stripes = material::overlay(Print::new(Texture::Pinstripe, s.ink, 1.0), p.hair, 0.0);
-            let band = layer("stripes")
-                .px(8.0)
-                .center_y()
-                .child(el().w_full().h(STRIPES_H).children(stripes));
-            (vec![band.border_sides([0., 0., 1., 0.], s.border_strong)], false)
-        }
-        HeaderStyle::Masthead => {
-            let dh = ornament::divider_height(p);
-            (vec![ornament::divider_in(p, "header-foot", s.border_strong).absolute(0.0, h - dh)], false)
-        }
-        HeaderStyle::Overline => {
-            let top = el().key("header-overline").absolute(0.0, 0.0).w_full().h(if p.theme == crate::DirectionTheme::SwissTypographic { 2.0 } else { 3.0 }).fill(s.border_strong).a11y_hidden();
-            (vec![top], true)
-        }
-    }
-}
-
-/// The title itself in the header's form: plain, knocked out of a cartouche or slab, boxed.
+/// The title at the header's leading edge; in Drafting, the ruled cell of a title block.
 fn header_title(p: Paint, title: &str) -> El {
-    let s = p.spec;
-    let copy = match s.idiom.header {
-        HeaderStyle::Markdown => title.to_lowercase(),
-        _ => p.format_title(title),
-    };
-    let filled = matches!(s.idiom.header, HeaderStyle::TitleBar | HeaderStyle::Band | HeaderStyle::Cartouche | HeaderStyle::Slab);
-    let label = text(copy)
+    let label = text(p.format_title(title))
         .key("pane-title")
         .role("heading")
         .level(1)
-        .font(if is_caption(p) { p.strong() } else { p.title() })
-        .color(if filled { s.header_ink } else { p.text() })
+        .font(p.title())
+        .color(p.text())
         .truncate();
-    let label = if s.idiom.header == HeaderStyle::TitleBar && s.surface_style == SurfaceStyle::BevelClassic {
-        label.fill(s.header_fill)
-    } else { label };
-    match s.idiom.header {
-        HeaderStyle::Cartouche => row()
-            .key("title-cartouche")
-            .border(1.5, s.border_strong)
-            .fill(s.bg_panel)
-            .padding(3.5)
-            .shrink()
-            .min_w(0.0)
-            .child(row().h(28.0).px(10.0).center_y().shrink().min_w(0.0).fill(s.header_fill).child(label)),
-        HeaderStyle::Slab => {
-            let under = |key: &str| el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
-            row()
-                .key("title-slab")
-                .h(30.0)
-                .px(18.0)
-                .center_y()
-                .shrink()
-                .min_w(0.0)
-                .child(under("slab-backing").fill(s.shadow_color).slant(ornament::LEAN).offset(3.0, 3.0))
-                .child(under("slab").fill(s.header_fill).slant(ornament::LEAN))
-                .child(label)
-        }
-        HeaderStyle::TitleBlock => row()
-            .key("title-block")
-            .h(28.0)
-            .px(12.0)
-            .center_y()
-            .shrink()
-            .min_w(0.0)
-            .border(1.0, s.border_strong)
-            .child(label),
-        HeaderStyle::Striped => row()
-            .key("title-knockout")
-            .h(STRIPES_H + 6.0)
-            .px(8.0)
-            .center_y()
-            .shrink()
-            .min_w(0.0)
-            .fill(s.bg_panel)
-            .child(label),
-        _ => label.shrink().min_w(0.0),
+    if p.theme != DirectionTheme::Drafting {
+        return label.shrink().min_w(0.0);
     }
-}
-
-fn mac_caption(p: Paint, title: &str, actions: Vec<El>) -> El {
-    let paper = p.spec.bg_panel;
-    let ink = p.text();
-    let control = |label: &'static str, zoom: bool, action: fn(&mut rune::Tx)| {
-        let face = el().size(13., 13.).border(1., ink).inert().a11y_hidden()
-            .children(zoom.then(|| el().absolute(0., 0.).size(8., 8.).border(1., ink)));
-        row().key(label).role("button").label(label).focusable(true).size(24., 24.)
-            .center().fill(paper).press(ink).on_press(rune::TxHandler::any(action)).child(face)
-    };
-    let rail = || row().grow(1.).w(0.).min_w(24.).center_y();
-    row().key("pane-header").window_drag().w_full().h(CAPTION_H).px(6.).center_y()
-        .fill(paper).children(header_dressing(p).0)
-        .child(rail().child(control("Close", false, rune::Tx::request_user_close)))
-        .child(header_title(p, title))
-        .child(rail().justify_end()
-            .children(actions.into_iter().map(|action| row().fill(paper).child(action)))
-            .child(control("Maximize or restore", true, rune::Tx::toggle_maximized)))
-}
-
-// Keep the caption outside the resizable workspace. Route close through the app’s veto.
-fn split_header(p: Paint, show: Option<bool>, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f32>, full: bool) -> (Option<El>, Option<El>) {
-    if !shows_header(p, show) { return (None, None); }
-    if p.theme == DirectionTheme::RetroClassicMac { return (Some(mac_caption(p, title, actions)), None); }
-    if p.theme != DirectionTheme::RetroWin95 { return (None, Some(header(p, title, actions, clearance, rule, full))); }
-    let ink = p.text();
-    let button = |label: &'static str, glyph: El, action: fn(&mut rune::Tx)| {
-        let face = surface::bevel(
-            row().size(20., 18.).center().fill(p.spec.bg_panel).inert().a11y_hidden(),
-            p,
-            true,
-        )
-        .child(glyph.inert().a11y_hidden());
-        row().key(label).role("button").label(label).focusable(true).size(24., 24.).center()
-            .press(p.spec.bevel_dark.alpha(0.35)).on_press(rune::TxHandler::any(action))
-            .child(face)
-    };
-    let icon = el().key("app-mark").size(16., 16.).a11y_hidden()
-        .child(el().absolute(0., 0.).size(13., 12.).border(1., rune::Color::BLACK).fill(crate::color::srgb(0x00baba)))
-        .child(el().absolute(3., 4.).size(13., 12.).fill(rune::Color::WHITE).border(1., rune::Color::BLACK))
-        .child(el().absolute(4., 5.).size(11., 3.).fill(p.spec.header_fill));
-    let cross = el().size(10., 10.).children([-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4].map(|a| el().absolute(-1., 4.).size(12., 2.).fill(ink).rotate(a)));
-    let controls = row().gap(1.).center_y()
-        .child(button("Minimize", el().size(8., 2.).offset(-1., 3.).fill(ink), rune::Tx::minimize))
-        .child(button("Maximize or restore", el().size(10., 9.).border_sides([2., 1., 1., 1.], ink), rune::Tx::toggle_maximized))
-        .child(button("Close", cross, rune::Tx::request_user_close));
-    let bar = row().key("pane-header").window_drag().w_full().h(CAPTION_H).px(5.).gap(4.).center_y()
-        .fill(p.spec.bg_panel).children(header_dressing(p).0).child(icon).child(header_title(p, title).shrink().min_w(0.))
-        .child(el().grow(1.)).children(actions).child(controls);
-    (Some(bar), None)
+    row()
+        .key("title-block")
+        .h(28.0)
+        .px(12.0)
+        .center_y()
+        .shrink()
+        .min_w(0.0)
+        .fill(p.spec.bg_panel)
+        .border(p.hair, p.edge)
+        .child(label)
 }
 
 fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f32>, full_width: bool) -> El {
-    let hair = p.hair.max(0.5);
-    let centred = matches!(p.spec.idiom.header, HeaderStyle::Striped | HeaderStyle::Masthead);
-    let (dressing, scroll_rule) = header_dressing(p);
-    let spacer = |key: &str| el().key(key.to_owned()).grow(1.0).min_w(0.0).a11y_hidden();
-    // The title, then air to the actions; a centred title takes air on both sides.
-    let line = |slot: El| {
-        let slot = if centred { slot.child(spacer("title-lead")) } else { slot };
-        slot.child(header_title(p, title)).child(spacer("title-air")).children(actions)
-    };
-    let header_bar = row().window_drag().key("pane-header").w_full().h(header_height(p)).children(dressing);
-    // A caption bar titles the window, so its title stands at the window's edge whatever the
-    // page under it does.
-    let header_bar = if full_width || is_caption(p) {
-        header_bar.child(line(
-            row()
-                .key("title-row")
-                .w_full()
-                .h_full()
-                .pl(p.m.row_px + clearance)
-                .pr(p.m.row_px)
-                .gap(8.0)
-                .center_y(),
-        ))
+    let title_row = row()
+        .key("title-row")
+        .h_full()
+        .gap(8.0)
+        .center_y()
+        .child(header_title(p, title))
+        .child(el().key("title-air").grow(1.0).min_w(0.0).a11y_hidden())
+        .children(actions);
+    let bar = row().window_drag().key("pane-header").w_full().h(p.m.header_h);
+    let bar = if full_width {
+        bar.child(title_row.w_full().pl(p.m.row_px + clearance).pr(p.m.row_px))
     } else {
         let rail = p.m.content_max + 2.0 * p.m.card_edge();
-        header_bar
-            .child(el().key("toggle-space").grow(1.0).w(0.0).min_w(clearance).h_full())
-            .child(line(
-                row()
-                    .key("title-row")
-                    .w(rail)
-                    .shrink()
-                    .min_w(0.0)
-                    .h_full()
-                    .pl(p.m.gutter)
-                    .pr(p.m.card_edge())
-                    .gap(8.0)
-                    .center_y(),
-            ))
+        bar.child(el().key("toggle-space").grow(1.0).w(0.0).min_w(clearance).h_full())
+            .child(title_row.w(rail).shrink().min_w(0.0).pl(p.m.gutter).pr(p.m.card_edge()))
             .child(el().key("rail-end").grow(1.0).w(0.0).h_full())
     };
-    if !scroll_rule {
-        return header_bar;
-    }
-    header_bar.child(
+    bar.child(
         el().key("header-rule")
-            .absolute(0.0, header_height(p) - hair)
+            .absolute(0.0, p.m.header_h - p.hair)
             .w_full()
-            .h(hair)
-            .fill(p.spec.border)
             .live_opacity(rule)
-            .a11y_hidden(),
+            .a11y_hidden()
+            .child(ornament::divider(p, "header-rule-line")),
     )
 }
 

@@ -333,7 +333,6 @@ fn line(p: Paint, i: usize, incident: Incident, wide: bool) -> El {
     let ink = match e.level {
         5 => p.danger(),
         4 => p.warning(),
-        3 => p.success(),
         _ => p.muted(),
     };
     let font = rune::TextStyle {
@@ -350,7 +349,7 @@ fn line(p: Paint, i: usize, incident: Incident, wide: bool) -> El {
         .px(20.)
         .hover(p.k.c.hover)
         .child(cell(time(i), 112., p.muted()))
-        .child(cell(LEVELS[e.level].to_uppercase(), 64., ink))
+        .child(cell(LEVELS[e.level].into(), 64., ink))
         .child(cell(e.service.into(), 116., p.text()))
         .child(
             row()
@@ -428,14 +427,14 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
         .h(38.)
         .center_y()
         .w_full()
-        .child(tag(p, "TIME UTC").w(112.))
-        .child(tag(p, "LEVEL").w(64.))
-        .child(tag(p, "SERVICE").w(116.))
-        .child(tag(p, "TRACE ID").w(116.))
-        .child(tag(p, "MESSAGE").grow(1.))
-        .children((w > 1080.).then(|| tag(p, "NODE").w(94.)))
-        .child(row().w(68.).justify_end().child(tag(p, "SHARD")))
-        .child(row().w(88.).justify_end().child(tag(p, "LATENCY")));
+        .child(tag(p, "Time UTC").w(112.))
+        .child(tag(p, "Level").w(64.))
+        .child(tag(p, "Service").w(116.))
+        .child(tag(p, "Trace ID").w(116.))
+        .child(tag(p, "Message").grow(1.))
+        .children((w > 1080.).then(|| tag(p, "Node").w(94.)))
+        .child(row().w(68.).justify_end().child(tag(p, "Shard")))
+        .child(row().w(88.).justify_end().child(tag(p, "Latency")));
     let rows = col()
         .key("events")
         .w_full()
@@ -444,7 +443,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
             stream.revision,
             stream.visible().front().copied(),
             p.theme.id(),
-            p.dark(),
+            stock(p),
             p.density,
             w > 1080.,
         ))
@@ -464,32 +463,27 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
         .on_at_bottom(|s: &mut App, at| s.stream.follow(at))
         .child(rows);
     let retained = stream.next - stream.first;
-    let capacity = WINDOW + PAGE;
-    let usage = format!("BUFFER · {} / {}", grouped(retained), grouped(capacity));
-    let ring = rune_ui::ProgressRing::new("retention", retained as f32 / capacity as f32)
-        .label("Log buffer utilization")
-        .build(p);
+    let shown = stream.visible().len();
+    let count = if stream.level == 0 && stream.search.query().is_empty() {
+        format!("{} events", grouped(shown))
+    } else {
+        format!("{} of {} events", grouped(shown), grouped(retained))
+    };
     let footer = row()
         .w_full()
         .px(20.)
         .h(44.)
         .center_y()
         .gap(18.)
-        .child(tag(
-            p,
-            format!("{} EVENTS", grouped(stream.visible().len())),
-        ))
-        .child(row().center_y().gap(8.).child(ring).child(tag(p, usage)))
+        .child(
+            text(count)
+                .font(p.tabular(p.meta()))
+                .color(p.muted())
+                .nowrap(),
+        )
         .child(space())
-        .child(if sticky.at_bottom {
-            text(if s.playing.is_some() {
-                "Replaying · 30/s"
-            } else {
-                "Paused"
-            })
-            .font(p.strong())
-            .color(p.success())
-        } else {
+        // Play already says whether the stream is running. This corner only offers the way back.
+        .children((!sticky.at_bottom).then(|| {
             Button::new(if sticky.unseen_count == 0 {
                 "Jump to latest".into()
             } else {
@@ -502,7 +496,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32) -> El {
                 tx.scroll_to_bottom_instant(format!("tail-{}", s.stream.revision));
             })
             .build(p)
-        });
+        }));
     col()
         .w_full()
         .h_full()

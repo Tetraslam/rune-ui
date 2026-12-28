@@ -1,20 +1,24 @@
 use super::*;
-use crate::{Options, VANGUARD};
-use serde_json::json;
+use crate::Options;
+use rune_ui::{DirectionTheme, SpecimenPalette};
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
 };
 
 // Box-filter full-resolution pixels, preserving the aspect ratio even at fractional DPI.
-fn tile_size(a: Appearance) -> (usize, usize) {
+fn tile_size(a: Appearance, long: f32) -> (usize, usize) {
     let (w, h) = a.size;
-    let scale = 480. / w.max(h);
+    let scale = long / w.max(h);
     (
         (w * scale).round().max(1.) as usize,
         (h * scale).round().max(1.) as usize,
     )
 }
+// Both sheets come out near 2,450px wide: 3 directions or 5 palettes across.
+const GALLERY_TILE: f32 = 800.;
+const PALETTE_TILE: f32 = 480.;
 fn thumbnail(frame: &RgbaFrame, (w, h): (usize, usize)) -> Vec<u8> {
     let (fw, fh) = (frame.width as usize, frame.height as usize);
     let mut bytes = Vec::with_capacity(w * h * 4);
@@ -78,12 +82,19 @@ pub fn plate<S: Demo>(o: &Options) -> Result {
 fn render<S: Demo>(base: &Path, a: Appearance, sheet: bool, scene: &str) -> Result {
     let mut s = S::app(S::spec()).headless_stepper(scene_config(a, scene, 120))?;
     s.step_frames(4)?;
+    // Repaint static shader layers after the renderer has compiled their pipelines.
+    s.runtime_mut().invalidate();
+    s.step_frame()?;
     let frame = s.read_rgba_buffer()?;
     s.finish()?;
+    write_plate(base, frame, sheet.then(|| tile_size(a, GALLERY_TILE)))
+}
+/// The full plate, plus the reduced copies [`assemble`] consumes and removes.
+fn write_plate(base: &Path, frame: RgbaFrame, tile: Option<(usize, usize)>) -> Result {
     fs::write(base.with_extension("swatch"), thumbnail(&frame, SWATCH))
         .map_err(|e| e.to_string())?;
-    if sheet {
-        fs::write(base.with_extension("rgba"), thumbnail(&frame, tile_size(a)))
+    if let Some(tile) = tile {
+        fs::write(base.with_extension("rgba"), thumbnail(&frame, tile))
             .map_err(|e| e.to_string())?;
     }
     save(
@@ -93,19 +104,103 @@ fn render<S: Demo>(base: &Path, a: Appearance, sheet: bool, scene: &str) -> Resu
     )
 }
 
+/// One contact sheet. Its plates must all be distinguishable from each other.
+struct Sheet {
+    file: String,
+    plates: Vec<(String, Value)>,
+}
+fn directions(app: &str, themes: &[DirectionTheme]) -> Vec<Sheet> {
+    ["light", "dark"]
+        .into_iter()
+        .map(|mode| Sheet {
+            file: format!("{app}-{mode}-contact.png"),
+            plates: themes
+                .iter()
+                .map(|t| {
+                    (
+                        format!("{app}-{}-{mode}", t.id()),
+                        json!({"theme": t.id(), "appearance": mode}),
+                    )
+                })
+                .collect(),
+        })
+        .collect()
+}
 pub fn manifest(o: &Options, app: &str) -> Result {
+    let out = o.out.as_deref().ok_or("missing output")?;
+    let scene = o.scene.as_deref().ok_or("missing scene")?;
     assemble(
-        o.out.as_deref().ok_or("missing output")?,
-        o.a,
-        o.sheet,
-        app,
-        o.scene.as_deref().ok_or("missing scene")?,
-        VANGUARD,
+        out,
+        json!({"app": app, "scene": scene, "scale": o.a.scale, "logical_size": o.a.size}),
+        &directions(app, &DirectionTheme::ALL),
+        o.sheet.then(|| tile_size(o.a, GALLERY_TILE)),
         o.min_delta_e,
     )
 }
+
+/// Showcase in Specimen, once per palette on that palette's own ground.
+pub fn specimen_palettes(o: &Options) -> Result {
+    use rune_ui_showcase::App;
+    let out = o
+        .out
+        .as_deref()
+        .ok_or("specimen-palettes requires --out DIR")?;
+    let scenes: Vec<_> = App::spec().scenes.iter().map(|s| s.0).collect();
+    let scene = o.scene.as_deref().unwrap_or("view");
+    if !scenes.contains(&scene) {
+        return Err(format!(
+            "unknown showcase scene {scene}; choose from {scenes:?}"
+        ));
+    }
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let tile = tile_size(o.a, PALETTE_TILE);
+    let mut plates = vec![];
+    let mut gpu = None;
+    for palette in SpecimenPalette::ALL.iter().copied() {
+        let dark = palette.dark();
+        let cfg = scene_config(Appearance { dark, ..o.a }, scene, 120);
+        let app = App::app(App::spec());
+        let mut s = match gpu.take() {
+            Some(g) => app.headless_stepper_with_gpu(g, cfg)?,
+            None => app.headless_stepper(cfg)?,
+        };
+        gpu = Some(s.gpu().clone());
+        s.step_frame()?;
+        s.runtime_mut().update(|state, tx| {
+            state.set_specimen_palette(palette);
+            tx.instant();
+        });
+        // Half a second lets any colour spring from the first frame settle.
+        s.step_frames(60)?;
+        let frame = s.read_rgba_buffer()?;
+        s.finish()?;
+        let name = format!("specimen-{}", palette.id());
+        println!(
+            "{name} {} {}",
+            if dark { "dark" } else { "light" },
+            palette.label()
+        );
+        write_plate(&out.join(&name), frame, Some(tile))?;
+        plates.push((
+            name,
+            json!({"palette": palette.id(), "label": palette.label(), "dark": dark}),
+        ));
+    }
+    assemble(
+        out,
+        json!({"app": "showcase", "theme": DirectionTheme::Specimen.id(), "scene": scene,
+            "scale": o.a.scale, "logical_size": o.a.size}),
+        &[Sheet {
+            file: "specimen-palettes-contact.png".into(),
+            plates,
+        }],
+        Some(tile),
+        o.min_delta_e,
+    )
+}
+
 fn grid(count: usize) -> (usize, usize) {
-    // Widen by one tile when that eliminates a ragged last row (24 → 6×4).
+    // Widen by one tile when that eliminates a ragged last row.
     let mut cols = count.saturating_sub(1).isqrt() + 1;
     if !count.is_multiple_of(cols) && count.is_multiple_of(cols + 1) {
         cols += 1;
@@ -114,37 +209,31 @@ fn grid(count: usize) -> (usize, usize) {
 }
 fn assemble(
     out: &Path,
-    a: Appearance,
-    sheet: bool,
-    app: &str,
-    scene: &str,
-    themes: &[rune_ui::DirectionTheme],
+    mut manifest: Value,
+    sheets: &[Sheet],
+    tile: Option<(usize, usize)>,
     min_delta_e: f64,
 ) -> Result {
     let mut errors = vec![];
     let mut distances = vec![];
-    let (w, h) = tile_size(a);
-    let (cols, rows) = grid(themes.len());
-    let width = cols * (w + 8) + 8;
-    let height = rows * (h + 8) + 8;
-
     let mut fingerprints = HashMap::new();
     let mut plates = vec![];
-    let mut sheets = vec![];
-    for mode in ["light", "dark"] {
-        let mut pixels = if sheet {
-            [30, 30, 31, 255].repeat(width * height)
+    let mut files = vec![];
+    for sheet in sheets {
+        let (w, h) = tile.unwrap_or_default();
+        let (cols, rows) = grid(sheet.plates.len());
+        let width = cols * (w + 8) + 8;
+        let mut pixels = if tile.is_some() {
+            [30, 30, 31, 255].repeat(width * (rows * (h + 8) + 8))
         } else {
             vec![]
         };
-        let mut palette: Vec<(String, Vec<[f64; 3]>)> = vec![];
-        for (i, theme) in themes.iter().enumerate() {
-            let id = theme.id();
-            let name = format!("{app}-{id}-{mode}");
+        let mut palette: Vec<(&str, Vec<[f64; 3]>)> = vec![];
+        for (i, (name, info)) in sheet.plates.iter().enumerate() {
             // All cells use the same PNG encoder. Catch accidental theme fallback
             // before publishing a plausible-looking but duplicated gallery.
             let path = out.join(format!("{name}.png"));
-            let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+            let bytes = fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
             let mut hash = DefaultHasher::new();
             bytes.hash(&mut hash);
             if let Some(previous) = fingerprints.insert(hash.finish(), path)
@@ -167,14 +256,16 @@ fn assemble(
                     errors.push(format!("[PALETTE_COLLISION] {pair} < {min_delta_e}"));
                 }
             }
-            palette.push((name.clone(), colors));
+            palette.push((name.as_str(), colors));
             fs::remove_file(swatch).map_err(|e| e.to_string())?;
-            plates.push(json!({"theme":id,"appearance":mode,"file":format!("{name}.png")}));
-            if !sheet {
+            let mut plate = info.clone();
+            plate["file"] = format!("{name}.png").into();
+            plates.push(plate);
+            if tile.is_none() {
                 continue;
             }
-            let tile = out.join(format!("{name}.rgba"));
-            let data = fs::read(&tile).map_err(|e| e.to_string())?;
+            let reduced = out.join(format!("{name}.rgba"));
+            let data = fs::read(&reduced).map_err(|e| e.to_string())?;
             if data.len() != w * h * 4 {
                 return Err(format!("invalid tile {name}"));
             }
@@ -182,19 +273,18 @@ fn assemble(
                 let dst = 4 * ((8 + i / cols * (h + 8) + y) * width + 8 + i % cols * (w + 8));
                 pixels[dst..dst + row.len()].copy_from_slice(row);
             }
-            fs::remove_file(tile).map_err(|e| e.to_string())?;
+            fs::remove_file(reduced).map_err(|e| e.to_string())?;
         }
-        if sheet {
-            let name = format!("{app}-{mode}-contact.png");
-            save(&out.join(&name), width, pixels)?;
-            sheets.push(name);
+        if tile.is_some() {
+            save(&out.join(&sheet.file), width, pixels)?;
+            files.push(json!({"file": sheet.file, "cols": cols, "rows": rows}));
         }
     }
-    let manifest = json!({
-        "app": app, "scene": scene, "scale": a.scale, "logical_size": a.size,
-        "contact_sheets": sheets, "plates": plates,
-        "swatch_size": SWATCH, "min_delta_e": min_delta_e, "distances": distances,
-    });
+    manifest["contact_sheets"] = files.into();
+    manifest["plates"] = plates.into();
+    manifest["swatch_size"] = json!(SWATCH);
+    manifest["min_delta_e"] = min_delta_e.into();
+    manifest["distances"] = distances.into();
     fs::write(out.join("manifest.json"), manifest.to_string()).map_err(|e| e.to_string())?;
     if errors.is_empty() {
         Ok(())
@@ -206,15 +296,15 @@ fn assemble(
 mod tests {
     use super::*;
     #[test]
-    fn vanguard_fills_both_sheets() {
-        let (cols, rows) = grid(VANGUARD.len());
-        assert_eq!((cols, rows), (6, 4));
-        assert_eq!(cols * rows, VANGUARD.len());
-        assert_eq!(crate::APPS.len() * VANGUARD.len() * 2, 480);
-        assert_eq!(
-            crate::APPS.len() * crate::DirectionTheme::ALL.len() * 2,
-            540
-        );
+    fn directions_and_palettes_fill_their_sheets() {
+        let sheets = directions("showcase", &DirectionTheme::ALL);
+        assert_eq!(sheets.len(), 2);
+        assert!(sheets.iter().all(|s| grid(s.plates.len()) == (3, 2)));
+        assert_eq!(grid(SpecimenPalette::ALL.len()), (5, 4));
+        let ids: std::collections::HashSet<_> =
+            SpecimenPalette::ALL.iter().map(|p| p.id()).collect();
+        assert_eq!(ids.len(), SpecimenPalette::ALL.len());
+        assert_eq!(crate::APPS.len() * DirectionTheme::ALL.len() * 2, 36);
     }
     #[test]
     fn swatch_preserves_adjacent_bands_with_the_same_mean() {
@@ -231,7 +321,7 @@ mod tests {
     fn partial_last_row_fits() {
         assert_eq!(grid(16), (4, 4));
         assert_eq!(grid(17), (5, 4));
-        for count in 1..=rune_ui::DirectionTheme::ALL.len() {
+        for count in 1..=SpecimenPalette::ALL.len() {
             let (cols, rows) = grid(count);
             assert!((rows - 1) * cols < count && count <= rows * cols);
         }
@@ -252,7 +342,7 @@ mod tests {
     // Exercise the library's entire registry, even if the CLI registry drifts.
     #[test]
     #[ignore = "requires Vulkan and RUNE_GALLERY_OUT"]
-    fn vanguard_gpu() -> Result {
+    fn directions_gpu() -> Result {
         let dir =
             std::path::PathBuf::from(std::env::var("RUNE_GALLERY_OUT").map_err(|e| e.to_string())?);
         let a = Appearance::default();
@@ -268,13 +358,16 @@ mod tests {
             );
         }
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let themes = rune_ui::DirectionTheme::VANGUARD;
-        for theme in themes {
+        for theme in &DirectionTheme::ALL {
             for mode in ["light", "dark"] {
                 let name = format!("showcase-{}-{mode}", theme.id());
                 let status =
                     std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-                        .args(["--ignored", "--exact", "gpu::gallery::tests::vanguard_gpu"])
+                        .args([
+                            "--ignored",
+                            "--exact",
+                            "gpu::gallery::tests::directions_gpu",
+                        ])
                         .env_remove("DISPLAY")
                         .env_remove("WAYLAND_DISPLAY")
                         .env_remove("WAYLAND_SOCKET")
@@ -289,6 +382,12 @@ mod tests {
                 }
             }
         }
-        assemble(&dir, a, true, "showcase", "view", themes, 1.5)
+        assemble(
+            &dir,
+            json!({"app": "showcase", "scene": "view"}),
+            &directions("showcase", &DirectionTheme::ALL),
+            Some(tile_size(a, GALLERY_TILE)),
+            1.5,
+        )
     }
 }

@@ -25,7 +25,7 @@ fn every_tone_reads_on_its_own_wash() {
 }
 
 #[test]
-fn washes_tint_rather_than_paint_and_rims_take_the_light() {
+fn washes_tint_rather_than_paint_and_rims_are_never_lit_from_below() {
     for p in paints() {
         let card = p.k.c.bg_base;
         for tone in TONES {
@@ -34,18 +34,18 @@ fn washes_tint_rather_than_paint_and_rims_take_the_light() {
             assert!(wcag(rune_kit::over(colors.fill, card), card) <= 1.2, "{tone:?}");
             let (top, bottom) = colors.rim;
             let seen = |c: Color| crate::color::lightness(rune_kit::over(c, card));
-            assert!(seen(top) > seen(bottom), "dark {} {tone:?}: lit from above", p.dark());
+            assert!(seen(top) >= seen(bottom), "dark {} {tone:?}: never lit from below", p.dark());
         }
     }
 }
 
 #[test]
-fn semantic_tones_keep_their_roles_and_dots_stay_crisp() {
+fn semantic_tones_keep_their_roles_and_signals_stay_crisp() {
     for p in paints() {
         for tone in [Tone::Accent, Tone::Success, Tone::Warning, Tone::Danger] {
             let (colors, state) = (PillColors::of(p, tone), p.state(tone).map(|s| (s.fg, s.icon)));
-            assert_eq!(Some((colors.ink, colors.dot)), state, "{tone:?}");
-            assert!(wcag(colors.dot, p.k.c.bg_base) >= 3.0, "{tone:?}: a dot is a graphic");
+            assert_eq!(Some((colors.ink, colors.signal)), state, "{tone:?}");
+            assert!(wcag(colors.signal, p.k.c.bg_base) >= 3.0, "{tone:?}: a signal is a graphic");
         }
         assert_eq!(PillColors::of(p, Tone::Neutral).ink, p.text());
         assert_eq!(PillColors::of(p, Tone::Muted).ink, p.muted());
@@ -56,8 +56,8 @@ fn semantic_tones_keep_their_roles_and_dots_stay_crisp() {
 fn builds_every_tone_in_every_mode() {
     for p in paints() {
         for tone in TONES {
-            for (dot, tabular, compact) in [(false, false, false), (true, false, false), (false, true, true), (true, true, true)] {
-                let _ = StatusPill::new("3").key("count").tone(tone).dot(dot).tabular(tabular).compact(compact).build(p);
+            for (tabular, compact) in [(false, false), (true, false), (false, true), (true, true)] {
+                let _ = StatusPill::new("3").key("count").tone(tone).tabular(tabular).compact(compact).build(p);
             }
         }
     }

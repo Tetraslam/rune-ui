@@ -2,7 +2,7 @@
 
 use rune::El;
 use rune_ui::{
-    Button, ButtonSize, ButtonTone, Density, FactRow, Paint, Picker, PickerOption, PickerStyle, RecorderLayout, Reserved,
+    Button, ButtonSize, ButtonTone, Density, DirectionTheme, FactRow, Paint, Picker, PickerOption, PickerStyle, RecorderLayout, Reserved,
     SecretRow, Segmented, SettingsRow, SettingsSection, ShellStyle, ShortcutRecorder, icons, page,
 };
 
@@ -18,12 +18,13 @@ const SEGMENT_W: f32 = 92.0;
 fn appearance(s: &App, p: Paint) -> El {
     let mut segment = p;
     segment.m.row_h_compact = segment.m.row_h_compact.max(24.0 + 2.0 * rune_ui::segmented::INSET);
+    let specimen = s.theme == DirectionTheme::Specimen;
     let appearance = match s.dark {
         Some(false) => 0,
         Some(true) => 1,
         None => 2,
     };
-    SettingsSection::new("appearance", "Appearance")
+    let mut section = SettingsSection::new("appearance", "Appearance")
         .row(
             SettingsRow::new("direction", s.theme.label())
                 .icon(&icons::PALETTE)
@@ -36,16 +37,36 @@ fn appearance(s: &App, p: Paint) -> El {
                         .build(p),
                 )
                 .build(p),
-        )
+        );
+    if specimen {
+        section = section.row(
+            SettingsRow::new("specimen-palette", "Palette")
+                .description(s.specimen_palette.for_dark(p.dark()).label())
+                .control(
+                    Button::new("Change")
+                        .key("change-palette")
+                        .label("Change palette")
+                        .size(ButtonSize::Small)
+                        .on_press_tx(App::palettes)
+                        .build(p),
+                )
+                .build(p),
+        );
+    }
+    section
         .row(
             SettingsRow::new("appearance-mode", "Appearance")
                 .control(
                     Segmented::new("appearance-seg", &APPEARANCES, Some(appearance))
                         .fit()
                         .columns(SEGMENT_W)
-                        .on_pick(|s: &mut App, i, tx| {
-                            s.dark = [Some(false), Some(true), None][i.min(2)];
-                            tx.color_motion(rune::Spring::new(0.28, 0.0));
+                        .on_pick(|s: &mut App, i, tx| match i {
+                            0 => { s.run_builtin("mode:light", tx); }
+                            1 => { s.run_builtin("mode:dark", tx); }
+                            _ => {
+                                s.dark = None;
+                                tx.color_motion(rune::Spring::new(0.15, 0.0));
+                            }
                         })
                         .build(segment),
                 )
@@ -53,7 +74,6 @@ fn appearance(s: &App, p: Paint) -> El {
         )
         .row(
             SettingsRow::new("density", "Density")
-                .description("Rows stand 34, 38 or 42 points tall.")
                 .control(
                     Segmented::new("density-seg", &Density::ALL.map(Density::label), Some(s.density.index()))
                         .fit()
@@ -68,7 +88,6 @@ fn appearance(s: &App, p: Paint) -> El {
         )
         .row(
             SettingsRow::new("frame", "Window frame")
-                .description("How the sidebar meets the page.")
                 .control(
                     Segmented::new("frame-seg", &ShellStyle::ALL.map(ShellStyle::label), Some(s.shell.index()))
                         .fit()
@@ -109,7 +128,6 @@ fn reading(s: &App, p: Paint, layer: &mut Vec<El>) -> El {
     SettingsSection::new("reading", "Reading")
         .row(
             switch_row(SettingsRow::new("snippets", "Show how each message begins")
-                .description("After the subject, when the list has the room.")
                 .switch(g.snippets, |s: &mut App, on| s.settings.snippets = on), p),
         )
         .row(switch_row(SettingsRow::new("group-by-day", "Group mail by day").switch(g.group_by_day, |s: &mut App, on| s.settings.group_by_day = on), p))

@@ -1,10 +1,10 @@
 //! Correspondence: a list of threads beside the one being read, with the reply at its foot.
 
 use std::rc::Rc;
-use rune::{Cx, El, ScrollSpec, Tx, col, el, icon, row, text};
+use rune::{Cx, El, ScrollSpec, Tx, col, el, row, text};
 use rune_ui::{
     AttachmentChip, Button, ButtonSize, ButtonTone, Composer, Headline, KeyHintBar, ListRow, ListSectionHeader, Paint, Prose, SearchBar,
-    SelectionBar, SplitPane, TabBar, TabItem, Toast, icons, list, motion, ornament, surface, tabs,
+    SelectionBar, SplitPane, TabBar, TabItem, Toast, list, motion, ornament, surface, tabs,
 };
 
 use crate::data::{Mailbox, Message, Thread};
@@ -49,29 +49,12 @@ fn toolbar(s: &App, p: Paint) -> El {
                 if split == Split::Everything { item } else { item.count(count(split)) }
             })
             .collect();
-        let mut strip = TabBar::new("splits", items, s.split.key())
+        TabBar::new("splits", items, s.split.key())
             .on_pick(|s: &mut App, id: &str| {
                 s.split = Split::from_key(id);
                 s.list = rune_ui::ListState::new();
             })
-            .build(p);
-        // In a written strip the brackets are selection marks, not part of the
-        // tab name. Keep the label stable when the marks change hands.
-        if p.spec.idiom.tab == rune_ui::theme::TabStyle::Bracket {
-            for split in Split::ALL {
-                let key = format!("tab-{}", split.key());
-                let Some(tab) = strip.children.iter_mut().find(|t| t.key_ref() == Some(&key)) else { continue };
-                let Some(label) = tab.children.iter_mut().find(|t| t.key_ref() == Some("label")) else { continue };
-                let on = s.split == split;
-                let font = if on { p.strong() } else { p.row_title() };
-                let bracket = |mark| text(mark).font(font).color(if on { p.text() } else { rune::Color::TRANSPARENT }).a11y_hidden();
-                *label = row().center_y().child(bracket("["))
-                    .child(text(p.format_label(split.label())).key("label").font(font)
-                        .color(if on { p.text() } else { p.muted() }).group_color(p.text()).nowrap())
-                    .child(bracket("]"));
-            }
-        }
-        strip
+            .build(p)
     } else {
         // Outside the inbox there is nothing to split: the mailbox names itself.
         row()
@@ -129,10 +112,8 @@ fn list_pane(s: &App, p: Paint, cx: &Cx<App>) -> El {
         rows = rows.push(nothing(s, p));
     }
     // Count headers as tracks, but never spend the final visible track on a header.
-    let well = p.spec.bg_well.is_some();
     let stride = list::row_height(p);
-    let chrome = TOOLBAR_H + ornament::divider_height(p) + 4.0
-        + if well { 2.0 * surface::WELL_INSET + 4.0 } else { 20.0 };
+    let chrome = TOOLBAR_H + ornament::divider_height(p) + 24.0;
     let available = cx.layout_with("mail-list", move |r| (r[3] - chrome).max(0.0)).unwrap_or_default();
     let trim = available % stride;
     let capacity = (available / stride).floor() as usize;
@@ -186,9 +167,6 @@ fn list_pane(s: &App, p: Paint, cx: &Cx<App>) -> El {
             })
             .on_double_press(|s: &mut App, _: &mut Tx| s.reader.open = true);
         // Beside the reader the subject needs the room; alone, the row can say how it begins.
-        if peek && p.theme == rune_ui::DirectionTheme::SwissTypographic {
-            item = item.lead_width(116.0).trailing_width(44.0);
-        }
         if s.settings.snippets && !peek {
             item = item.snippet(t.snippet);
         }
@@ -198,38 +176,31 @@ fn list_pane(s: &App, p: Paint, cx: &Cx<App>) -> El {
         rows = item.append(rows, p);
     }
 
-    let scroll = rows.build().key("mail-scroll").grow(1.0).min_h(0.0)
+    let viewport = rows.build().key("mail-scroll").grow(1.0).min_h(0.0)
         .scroll(ScrollSpec::default()).scroll_fade(surface::edge_fade(p));
-    let viewport = if well { col().w_full().h_full().min_h(0.0).pb(trim).child(scroll) } else { scroll };
     col()
         .key("mail-list")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .pb(if well { 0.0 } else { 20.0 + trim })
+        .pb(20.0 + trim)
         .child(toolbar(s, p))
         .child(p.divider())
-        .child(surface::well(viewport, p).grow(1.0).min_h(0.0))
+        .child(viewport)
 }
 
-/// The list's empty state: what is not here, and the one thing to do about it.
+/// The list's empty state: what is not here.
 fn nothing(s: &App, p: Paint) -> El {
     let query = s.search.query().trim();
-    let (title, hint) = if query.is_empty() {
-        ("Nothing here.".to_owned(), "New mail lands in the inbox.".to_owned())
-    } else {
-        (format!("Nothing matches \u{201c}{query}\u{201d}."), "Esc clears the search.".to_owned())
-    };
+    let title = if query.is_empty() { "Nothing here.".to_owned() } else { format!("Nothing matches \u{201c}{query}\u{201d}.") };
     col()
         .key("mail-empty")
         .w_full()
         .pt(96.0)
         .px(32.0)
-        .gap(6.0)
         .items_center()
         .child(text(title).font(p.display()).color(p.muted()).wrap())
-        .child(text(hint).font(p.description()).color(p.faint()))
 }
 
 /// The prose measure: as wide as the pane allows, never wider than reads well.
@@ -238,7 +209,8 @@ const READER_PX: f32 = 24.0;
 
 fn reading_font(p: Paint) -> rune::TextStyle {
     let mut font = p.reading();
-    if p.spec.idiom.lead == rune_ui::Lead::Plain && font.line_height > 21.0 {
+    // Editorial reads at its own tuned size. Everything else is set as mail, not as an essay.
+    if p.theme != rune_ui::DirectionTheme::Editorial && font.line_height > 21.0 {
         font.size = font.size.min(15.0);
         font.line_height = 21.0;
     }
@@ -250,9 +222,8 @@ fn reading_font(p: Paint) -> rune::TextStyle {
 fn reply_height(cx: &Cx<App>, t: &Thread, p: Paint, open: bool) -> f32 {
     let base = if open { 84.0 } else { 36.0 };
     let field = if open { "reply-body" } else { "reply-bar" };
-    let gap = if p.spec.bg_well.is_some() { 2.0 * surface::WELL_INSET + 2.0 } else { 8.0 };
     let edge = cx.layout("reader-foot").zip(cx.layout_size(field))
-        .map(|(foot, field)| foot[1] - gap + field[1] - base);
+        .map(|(foot, field)| foot[1] - 8.0 + field[1] - base);
     // Register each dependency on first mount, before any bounds exist.
     for (i, m) in t.messages.iter().enumerate() {
         let key = format!("msg-{i}");
@@ -263,7 +234,7 @@ fn reply_height(cx: &Cx<App>, t: &Thread, p: Paint, open: bool) -> f32 {
             && y < edge && edge < body.map_or(y + h, |r| r[1] + reading_font(p).line_height) {
             return base + edge - y;
         }
-        for n in 1..=m.body.split("\n\n").count() {
+        for n in 0..m.body.split("\n\n").count() {
             let paragraph = cx.layout(&format!("{key}/body/p-{n}"));
             if let (Some(edge), Some([_, y, _, h])) = (edge, paragraph) && y < edge && edge < y + h {
                 return base + (edge - y) % reading_font(p).line_height;
@@ -296,15 +267,15 @@ fn reader(s: &App, p: Paint, cx: &Cx<App>) -> El {
         .min_w(0.0)
         .min_h(0.0)
         .motion(motion::fold(p))
-        .child(surface::well(
+        .child(
             col().key("reader-scroll").w_full().max_w(MEASURE + 2.0 * READER_PX).px(READER_PX).pt(20.0).pb(p.reading().line_height)
-                .child(page).motion(motion::fold(p)).mb(if p.spec.bg_well.is_some() { 0.0 } else { 8.0 })
+                .child(page).motion(motion::fold(p)).mb(8.0)
                 .scroll(ScrollSpec::default())
                 // The footer already snaps to a line boundary. Feather just the
                 // raster edge so the last complete line retains its full ink.
-                .scroll_fade(surface::edge_fade(p).with_end(rune::ScrollFade::strength(3.0).linear())),
-            p,
-        ).grow(1.0).min_h(0.0).motion(motion::fold(p)))
+                .scroll_fade(surface::edge_fade(p).with_end(rune::ScrollFade::strength(3.0).linear()))
+                .grow(1.0).min_h(0.0),
+        )
         .child(reply(s, t, &people, p, reply_height(cx, t, p, s.reply_open)))
 }
 
@@ -317,34 +288,35 @@ fn head(t: &Thread, people: &[&str], p: Paint, measure: f32) -> El {
     if t.mailbox == Mailbox::Drafts {
         meta = format!("Draft to {}", t.sender);
     }
+    let mut summary = row().w_full().gap(6.).center_y().child(
+        text(meta).key("thread-meta").font(p.description()).color(p.muted()).truncate().grow(1.).shrink().min_w(0.),
+    );
+    if n > 1 {
+        summary = summary.child(
+            Button::new(format!("Latest {} ↓", t.time)).key("latest-message")
+                .size(ButtonSize::Small).tone(ButtonTone::GhostMuted)
+                .on_press(|_: &mut App, tx: &mut Tx| tx.scroll_to_bottom("reader-scroll"))
+                .build(p),
+        );
+    }
     col()
         .key("reader-head")
         .w_full()
         .gap(8.0)
-        .pb(18.0)
-        .child(Headline::new("subject", t.subject).line(t.mailbox.title()).kicker(format!("Thread \u{b7} {}", t.time)).measure(measure).build(p))
-        .child(text(meta).key("thread-meta").font(p.description()).color(p.muted()).truncate())
+        .pb(if n > 1 { 8. } else { 18. })
+        .child(Headline::new("subject", t.subject).measure(measure).build(p))
+        .child(summary)
 }
 
 fn message(index: usize, m: &Message, p: Paint) -> El {
     let mut who = row().key("who").w_full().gap(8.0).center_y();
     if m.unread {
-        who = who.child(ornament::marker(p, if p.spec.idiom.quiet_marks { p.spec.ink } else { p.spec.accent }, true).w(12.0));
+        who = who.child(ornament::marker(p, p.spec.accent, true).w(12.0));
     }
     who = who
         .child(text(m.from).key("sender").font(p.strong()).color(p.text()).truncate().grow(1.0).shrink().min_w(0.0))
         .child(text(m.when).key("received").font(p.tabular(p.meta())).color(p.faint()).nowrap());
-    if p.spec.idiom.catalogue {
-        // A catalogue records a letter as it records an object: numbered, attributed, dated.
-        let files = match m.files.len() {
-            0 => "none".to_owned(),
-            1 => m.files[0].name.to_owned(),
-            n => format!("{n} files"),
-        };
-        who = ornament::register(p, "who", &[("No.", format!("{:02}", index + 1)), ("From", m.from.to_owned()), ("Received", m.when.to_owned()), ("Enclosed", files)]);
-    }
-    // The thread opens the way the direction opens a text; later messages begin plainly.
-    let mut body = Prose::new("body", m.body).lead(index == 0).build(p);
+    let mut body = Prose::new("body", m.body).build(p);
     // A split reader is narrower than an essay. Keep its face and tighten
     // long-form leading without displacing illuminated or raised initials.
     let font = reading_font(p);
@@ -392,7 +364,6 @@ fn reply(s: &App, t: &Thread, people: &[&str], p: Paint, height: f32) -> El {
             .role("button")
             .label(format!("Reply to {to}"))
             .on_press(|s: &mut App, tx: &mut Tx| s.open_reply(tx))
-            .children((p.theme != rune_ui::DirectionTheme::RawText).then(|| icon(&icons::REPLY, 15.0).color(p.muted()).a11y_hidden()))
             .child(text(format!("Reply to {to}")).key("reply-label").font(p.row_title()).color(p.muted()).truncate().grow(1.0).shrink().min_w(0.0))
             .child(surface::mini_caps(p, "reply-key", &["R"], 17.0))
     };
@@ -408,7 +379,6 @@ fn reply(s: &App, t: &Thread, people: &[&str], p: Paint, height: f32) -> El {
     // occupies the slot, and the editor never scales while its clip opens.
     let slot = el().key("reply-slot").w_full().motion(motion::fold(p)).clip_rounded(p.m.radii.md);
     let slot = surface::control_field(slot, p, p.m.radii.md, false);
-    let slot = if p.spec.one_live_field { surface::field_print(slot, p, p.m.radii.md) } else { slot };
     let archived = t.mailbox == Mailbox::Archive;
     let hints = KeyHintBar::new("reader-hints")
         .hint(&["E"], if archived { "archived" } else { "archive" })
@@ -440,8 +410,10 @@ fn join(names: &[&str]) -> String {
 
 #[test]
 fn reading_clearance() {
-    use rune_ui::DirectionTheme::{SwissTypographic, TufteDataInk, WarmPaper};
-    for theme in [WarmPaper, TufteDataInk, SwissTypographic] {
+    use rune_ui::DirectionTheme::{Computah, Dither, Drafting, Specimen, Studio};
+    // Editorial keeps its essay leading, so there this message runs past the fold and scrolls.
+    // Computah's mono measure is the longest of the rest: the message still ends in view, with less under it.
+    for (theme, clear) in [(Studio, 24.0), (Specimen, 24.0), (Drafting, 24.0), (Computah, 0.0), (Dither, 24.0)] {
         for scale in [1.25, 1.5] {
             let mut rt = rune::Runtime::new(App::default(), crate::frame::view, crate::state::WINDOW, rune::Env::new(false, scale));
             rt.state.set_theme(theme);
@@ -450,22 +422,18 @@ fn reading_clearance() {
             rt.frame(1.0);
             let bottom = |r: [f32; 4]| r[1] + r[3];
             let reader = rt.presented("reader-scroll").unwrap().0;
-            let paragraph = rt.presented("msg-1/body/p-2").unwrap().0;
-            assert!(bottom(paragraph) + 24.0 <= bottom(reader), "{theme:?} {scale}: {paragraph:?}");
-            if theme == SwissTypographic {
-                let list = rt.presented("mail-scroll").unwrap().0;
-                let sender = rt.presented("row-expenses/lead/sender").unwrap().0;
-                assert!(sender[1] >= bottom(list) || bottom(sender) <= bottom(list));
-            }
+            let paragraph = rt.presented("msg-1/body/p-1").unwrap().0;
+            assert!(bottom(paragraph) + clear <= bottom(reader) + 0.01, "{theme:?} {scale}: {paragraph:?}");
         }
     }
 }
 
 #[test]
 fn reader_opens_on_a_whole_line_before_any_input() {
-    for &theme in rune_ui::DirectionTheme::VANGUARD {
+    for (theme, reply) in rune_ui::DirectionTheme::ALL.into_iter().flat_map(|t| [(t, false), (t, true)]) {
         let mut rt = crate::app().headless_runtime(crate::state::WINDOW, rune::Env::new(false, 2.));
         rt.state.set_theme(theme);
+        rt.state.reply_open = reply;
         rt.frame(0.0);
         let [_, top, _, height] = rt.presented("mail-scroll").unwrap().0;
         let last = rt.elements().into_iter().filter(|e| {
@@ -475,17 +443,17 @@ fn reader_opens_on_a_whole_line_before_any_input() {
         assert!(last.key.as_deref().unwrap().starts_with("row-"), "{theme:?}: {}", last.path);
         let [_, y, _, h] = rt.presented("reader-scroll").unwrap().0;
         let who = rt.presented("msg-2/who").unwrap().0;
-        let first = rt.presented("msg-2/body/p-1").unwrap().0;
+        let first = rt.presented("msg-2/body/p-0").unwrap().0;
         let edge = y + h;
         // The complete-line check below also applies to this first paragraph.
         assert!(who[1] >= edge - 1.0 || first[1] < edge - 1.0,
-            "{theme:?}: orphaned attribution {who:?}, body {first:?}, edge {edge}");
+            "{theme:?} reply={reply}: orphaned attribution {who:?}, body {first:?}, edge {edge}");
         for e in rt.elements().into_iter().filter(|e| e.path.contains("/reader-scroll/") && e.text.is_some()) {
             let exposed = y + h - e.rect[1];
             if exposed <= 0.0 || exposed >= e.rect[3] - 1.0 { continue; }
             let line = e.text_style.unwrap().line_height;
             let phase = exposed % line;
-            assert!(phase <= 1.0 || phase >= line - 1.0, "{theme:?} {}: {exposed}/{line}", e.path);
+            assert!(phase <= 1.0 || phase >= line - 1.0, "{theme:?} reply={reply} {}: {exposed}/{line}", e.path);
         }
     }
 }
