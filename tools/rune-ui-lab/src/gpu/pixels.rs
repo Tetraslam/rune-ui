@@ -396,7 +396,7 @@ fn split(l: &[u8], a: &[u8], b: &[u8], r: &[u8]) -> bool {
             a[i].abs_diff(l[i]) > 24 && b[i].abs_diff(r[i]) > 24 && a[i].abs_diff(b[i]) > 24
         })
 }
-use rune_ui::{DirectionTheme, Selection, Texture, theme::TabStyle};
+use rune_ui::{DirectionTheme, Selection, theme::TabStyle};
 type Bounds = [usize; 4];
 struct Plates {
     vector: RgbaFrame,
@@ -792,14 +792,6 @@ pub fn audit_selections<S: Demo>(cases: &[Case], a: Appearance, theme: Direction
             let slot = tree
                 .find_present_slot(|n| n.path.as_str() == vp.path)
                 .ok_or("missing scrollport")?;
-            if spec.surface_style == rune_ui::SurfaceStyle::PrintOutline
-                && tree.node(slot).scroll_edges.fade != 0.
-            {
-                errors.push(report(
-                    &vp.path,
-                    "[SPURIOUS_SCROLL_FADE] PrintOutline requires zero fade",
-                ));
-            }
             if rt.core().scroll_overflow(slot) > 1. {
                 continue;
             }
@@ -867,27 +859,10 @@ fn ground_audit(
     theme: DirectionTheme,
     controls: impl Iterator<Item = Rect>,
 ) -> Result {
-    use DirectionTheme::*;
-    let spec = theme.spec(a.dark);
-    let atmospheric = spec.atmosphere != rune_ui::theme::Atmosphere::None
-        || spec.material.backdrop.is_some()
-        || matches!(
-            theme,
-            LiveDither
-                | Lens
-                | Painterly
-                | FrutigerAero
-                | RisographZine
-                | Blueprint
-                | IlluminatedManuscript
-        );
-    let organic = matches!(
-        theme,
-        UkiyoeWoodblock | Painterly | IlluminatedManuscript | WarmPaper | RisographZine
-    ) && !matches!(
-        spec.material.ground.texture,
-        Texture::Dots | Texture::Grid | Texture::Scanline | Texture::Pinstripe
-    );
+    // These two draw a ground, and it must show. Editorial prints on paper
+    // stock, which must not repeat; Drafting's grid is supposed to.
+    let atmospheric = matches!(theme, DirectionTheme::Dither | DirectionTheme::Drafting);
+    let organic = theme == DirectionTheme::Editorial;
     if !atmospheric && !organic {
         return Ok(());
     }
@@ -920,11 +895,25 @@ fn ground_audit(
     };
     let mut failures = vec![];
     if atmospheric {
-        let margin: Vec<_> = coords([0, 0, w, h])
-            .filter(|&(x, y)| (3..=10).contains(&x.min(w - 1 - x).min(y.min(h - 1 - y))))
-            .filter_map(|(x, y)| sample(x, y))
+        // Device pixels: at 2x every one-pixel rule falls between logical points.
+        let (pw, ph) = (p.bg.width as usize, p.bg.height as usize);
+        let margin: Vec<_> = coords([0, 0, pw, ph])
+            .filter_map(|(px, py)| {
+                let x = (((px as f32 + 0.5) / a.scale) as usize).min(w - 1);
+                let y = (((py as f32 + 0.5) / a.scale) as usize).min(h - 1);
+                let ring = (3..=10).contains(&x.min(w - 1 - x).min(y.min(h - 1 - y)));
+                let i = p.index(px, py);
+                (ring && !mask[y * w + x] && p.structural(i))
+                    .then(|| [p.bg.bytes[i], p.bg.bytes[i + 1], p.bg.bytes[i + 2]])
+            })
             .collect();
-        if let Err(e) = atmosphere(&margin) {
+        let shows = if theme == DirectionTheme::Dither {
+            let inks = rune_ui::reactive_field::FieldInks::of(a.dark);
+            dither_field(&margin, srgb8(inks.back), srgb8(inks.dormant))
+        } else {
+            atmosphere(&margin)
+        };
+        if let Err(e) = shows {
             failures.push(e);
         }
     }
@@ -983,6 +972,35 @@ fn dominant(samples: &[[u8; 3]]) -> Option<[u8; 3]> {
 }
 fn near(a: [u8; 3], b: [u8; 3]) -> bool {
     (0..3).all(|i| a[i].abs_diff(b[i]) <= 18)
+}
+fn srgb8(c: Color) -> [u8; 3] {
+    [c.r, c.g, c.b].map(|v| {
+        let v = if v <= 0.0031308 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1. / 2.4) - 0.055
+        };
+        (v * 255.).round() as u8
+    })
+}
+// The warp is two exact inks further apart than `near` allows, so its variance
+// says nothing. Both must be present: about one cell in seven is lit at rest.
+fn dither_field(samples: &[[u8; 3]], back: [u8; 3], dot: [u8; 3]) -> Result {
+    let share = |ink: [u8; 3]| {
+        let n = samples
+            .iter()
+            .filter(|rgb| (0..3).all(|i| rgb[i].abs_diff(ink[i]) <= 2))
+            .count();
+        n as f64 / samples.len().max(1) as f64
+    };
+    let (ground, dots) = (share(back), share(dot));
+    if ground < 0.02 || dots < 0.02 {
+        return Err(format!(
+            "[ATMOSPHERE_BLACKOUT] dither ground={ground:.3} dots={dots:.3}, each needs 0.02 n={}",
+            samples.len()
+        ));
+    }
+    Ok(())
 }
 fn atmosphere(samples: &[[u8; 3]]) -> Result {
     let base = dominant(samples).ok_or("[ATMOSPHERE_BLACKOUT] no visible ground")?;
@@ -1153,18 +1171,10 @@ mod tests {
             dark: true,
             ..Default::default()
         };
-        audit_selections::<atelier::Atelier>(
-            atelier::Atelier::CASES,
-            a,
-            DirectionTheme::BraunFunctionalism,
-        )
-        .unwrap();
-        audit_selections::<telemetry::App>(
-            telemetry::App::CASES,
-            a,
-            DirectionTheme::EvangelionNerv,
-        )
-        .unwrap();
+        audit_selections::<atelier::Atelier>(atelier::Atelier::CASES, a, DirectionTheme::Studio)
+            .unwrap();
+        audit_selections::<telemetry::App>(telemetry::App::CASES, a, DirectionTheme::Studio)
+            .unwrap();
     }
     #[test]
     fn tab_marks_are_not_list_bars() {
@@ -1257,6 +1267,17 @@ mod tests {
         assert!(fade(Some(10.), Some(7.9)).is_err());
     }
     #[test]
+    fn dither_needs_both_inks() {
+        let inks = rune_ui::reactive_field::FieldInks::of(true);
+        let (back, dot) = (srgb8(inks.back), srgb8(inks.dormant));
+        assert_eq!((back, dot), ([0x07, 0x09, 0x0d], [0x0f, 0x1a, 0x24]));
+        let mut field = vec![back; 86];
+        assert!(dither_field(&field, back, dot).is_err());
+        field.extend([dot; 14]);
+        assert!(dither_field(&field, back, dot).is_ok());
+        assert!(dither_field(&[], back, dot).is_err());
+    }
+    #[test]
     fn blackout_ignores_solid_chrome() {
         let mut flat = vec![[32; 3]; 100];
         flat.extend([[255; 3]; 20]);
@@ -1332,7 +1353,7 @@ mod tests {
                 scale: 1.25,
                 dark: false,
             },
-            DirectionTheme::BraunFunctionalism,
+            DirectionTheme::Studio,
         )
         .unwrap_err();
         assert_eq!(error.matches("[SELECTION_INVISIBLE]").count(), 2, "{error}");

@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn empty_tag_draft_shares_the_chip_line() {
         use crate::DirectionTheme::*;
-        for theme in [IlluminatedManuscript, Lens, RisographZine] {
+        for theme in [Editorial, Studio, Dither] {
             for dark in [false, true] {
                 let p = Paint::themed(theme, dark, crate::Density::Standard, 1.25);
                 let mut rt = Runtime::new(

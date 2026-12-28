@@ -366,7 +366,7 @@ impl<S: 'static> SettingsSearch<S> {
                 surface::tint(p, 0.06, 0.04),
                 surface::tint(p, 0.1, 0.07),
             );
-            if p.reduced_motion { pill } else { pill.press_scale(0.97) }
+            motion::tactile_press(pill, p)
         });
         // The field's height leaves the caps' wash the same clearance top, bottom and end.
         let bar_h = p.m.row_h_compact + 2.0;
@@ -377,7 +377,7 @@ impl<S: 'static> SettingsSearch<S> {
         let mut bar = surface::control_field(bar, p, p.m.radii.md, active);
         // Searching, the rim turns to the focus colour all round; at rest it takes the light.
         if active {
-            bar = bar.border(p.hair.max(surface::RIM), c.border_focus);
+            bar = bar.border(p.hair, c.border_focus);
         }
         bar = match self.width {
             Width::Fill => bar.w_full(),

@@ -2,11 +2,10 @@
 use crate::{
     DirectionTheme as Theme, Lens, Paint, Tickable,
     behaviors::{GridFocus2D, Nav, RovingFocus},
-    color::{mix_srgb, srgb, wcag},
+    color::{mix_srgb, wcag},
     interact::focus_ring,
     motion::tactile_press,
     physics::{Detent, DragDeadband, DragOutcome, Hitstop, Input},
-    surface,
 };
 use rune::{Color, Cursor, Drag, El, Key, Phase, Shape, Tx, canvas, col, el, row, text};
 use std::rc::Rc;
@@ -285,16 +284,7 @@ impl<S: 'static> RotaryKnob<S> {
                     .inert()
                     .a11y_hidden(),
             );
-        if p.theme == Theme::RawText {
-            control = control.child(
-                text(format!("[O {display}]"))
-                    .font(p.mono())
-                    .color(ink)
-                    .nowrap()
-                    .inert()
-                    .a11y_hidden(),
-            );
-        } else {
+        {
             let frac = n.fraction(self.taper);
             control = control
                 .child(
@@ -393,82 +383,24 @@ fn arc(r: f32, a: f32, b: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 fn dial_style(p: Paint, ink: Color) -> (Color, Color, Color, usize, f32) {
-    use Theme::*;
-    let paper = p.spec.bg_panel;
-    match p.theme {
-        BraunFunctionalism => (srgb(0x333431), srgb(0xff571d), srgb(0xff752e), 24, 2.5),
-        HardwareSpecimen => (srgb(0x10191a), srgb(0x81ffc2), Color::WHITE, 32, 3.),
-        EvangelionNerv => (srgb(0x23162b), srgb(0xff751d), srgb(0xffbe35), 32, 3.),
-        Blueprint => (srgb(0x184784), p.accent_fill(), Color::WHITE, 32, 2.),
-        FrutigerAero => (surface::sapphire(p), srgb(0x00dffd), Color::WHITE, 8, 3.),
-        RetroWin95 => (srgb(0xdadada), if p.dark() { p.accent_fill() } else { srgb(0x000080) }, Color::BLACK, 12, 2.),
-        RetroClassicMac => (paper, ink, ink, 12, 2.),
-        RisographZine => (srgb(0x3255a4), srgb(0xff48b0), srgb(0xfff6d9), 8, 4.),
-        TufteDataInk => (paper, ink, ink, 4, 1.),
-        SwissTypographic => (ink, p.accent_fill(), paper, 0, 4.),
-        IlluminatedManuscript => (paper, srgb(0xb68626), ink, 24, 3.),
-        UkiyoeWoodblock => (paper, srgb(0xd34628), ink, 12, 3.5),
-        WarmPaper => (mix_srgb(paper, ink, 0.06), p.accent(), ink, 16, 1.5),
-        Painterly => (mix_srgb(paper, p.accent(), 0.18), p.accent(), ink, 8, 4.),
-        LiveDither => (ink, p.accent_fill(), paper, 32, 2.),
-        Lens => (mix_srgb(paper, ink, 0.09), p.accent(), ink, 8, 2.),
-        _ => (paper, p.accent(), ink, 12, 2.),
-    }
+    let (ticks, width) = match p.theme {
+        Theme::Specimen | Theme::Drafting => (32, 2.),
+        Theme::Editorial => (12, 1.5),
+        Theme::Computah => (12, 2.),
+        Theme::Studio | Theme::Dither => (24, 2.5),
+    };
+    (p.spec.bg_control, p.accent(), ink, ticks, width)
 }
 fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
     use Theme::*;
     let ink = legend(p);
-    let tech = matches!(p.theme, HardwareSpecimen | EvangelionNerv | Blueprint);
+    let tech = matches!(p.theme, Specimen | Drafting);
     let (cap, signal, needle, ticks, width) = dial_style(p, ink);
     let mut shape = Shape::new();
     if pulse > 0. {
         shape = shape.stroke(arc(31., 0., 360.), 3., signal.alpha(pulse));
     }
-    if matches!(p.theme, RisographZine | RetroClassicMac) {
-        let shadow = arc(21., 0., 360.)
-            .into_iter()
-            .map(|[x, y]| [x + 1., y + 1.])
-            .collect::<Vec<_>>();
-        shape = shape.fill(shadow, ink);
-    }
-    if p.theme != TufteDataInk {
-        shape = shape.fill(arc(21., 0., 360.), cap).stroke(
-            arc(21., 0., 360.),
-            1.,
-            if p.theme == BraunFunctionalism {
-                Color::BLACK.alpha(0.6)
-            } else {
-                ink
-            },
-        );
-    }
-    match p.theme {
-        BraunFunctionalism => {
-            shape = shape
-                .stroke(arc(20., -125., 35.), 1., Color::WHITE.alpha(0.16))
-                .stroke(arc(21.5, 65., 205.), 1.5, Color::BLACK.alpha(0.4));
-        }
-        RetroWin95 => {
-            let w = 2.;
-            for (r, top, bottom) in [
-                (22., Color::BLACK, Color::WHITE),
-                (19., Color::WHITE, Color::BLACK),
-            ] {
-                shape = shape.stroke(arc(r, -135., 45.), w, top.alpha(0.72)).stroke(
-                    arc(r, 45., 225.),
-                    w,
-                    bottom.alpha(0.72),
-                );
-            }
-        }
-        FrutigerAero | Lens => {
-            let mut gloss = arc(18., -65., 65.);
-            gloss.extend(arc(13., 40., -40.));
-            shape = shape.fill(gloss, Color::WHITE.alpha(0.28));
-        }
-        IlluminatedManuscript => shape = shape.stroke(arc(18., 0., 360.), 1., signal),
-        _ => {}
-    }
+    shape = shape.fill(arc(21., 0., 360.), cap).stroke(arc(21., 0., 360.), p.hair, p.edge);
     if ticks > 0 {
         for i in 0..=ticks {
             let a = -135. + 270. * i as f32 / ticks as f32;
@@ -476,7 +408,7 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
             shape = shape.stroke(
                 vec![point(29., a), point(if major { 33. } else { 30.5 }, a)],
                 if major { 1.5 } else { 1. },
-                ink.alpha(if major || p.theme == FrutigerAero {
+                ink.alpha(if major {
                     1.
                 } else {
                     0.65
@@ -487,7 +419,7 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
     let angle = -135. + 270. * f;
     let start = if bipolar { 0. } else { -135. };
     shape = shape.stroke(arc(25.5, -135., 135.), width, ink.alpha(0.18));
-    if tech || p.theme == LiveDither {
+    if tech || p.theme == Dither {
         let lo = angle.min(start);
         let hi = angle.max(start);
         if tech && hi > lo {
@@ -502,7 +434,7 @@ fn dial(p: Paint, f: f32, bipolar: bool, pulse: f32) -> Shape {
     } else if start != angle {
         shape = shape.stroke(arc(25.5, start, angle), width, signal);
     }
-    let notch = p.theme == BraunFunctionalism;
+    let notch = p.theme == Studio;
     if bipolar {
         shape = shape.stroke(vec![point(23.5, 0.), point(27.5, 0.)], 2., signal);
     }
@@ -747,169 +679,21 @@ impl StepMatrix {
     }
 }
 
-fn pad_led(p: Paint, accented: bool) -> Color {
-    use Theme::*;
-    match p.theme {
-        BraunFunctionalism | EvangelionNerv => srgb(0xff6428),
-        HardwareSpecimen => srgb(0x70ffc0),
-        RisographZine => srgb(0xff48b0),
-        FrutigerAero => surface::sapphire(p),
-        RetroClassicMac => legend(p),
-        // The light LCD's middle green only gives a paper pixel 4.39:1.
-        GameBoyDmg if accented && !p.dark() => p.text(),
-        _ => p.accent_fill(),
-    }
-}
-
-fn dot_ground(p: Paint, led: Color) -> Color {
-    match p.theme {
-        // The dot sits 13pt down the 22pt illuminated cap, not on its bright top edge.
-        Theme::BraunFunctionalism | Theme::HardwareSpecimen | Theme::EvangelionNerv => {
-            mix_srgb(led, Color::BLACK, 0.28 * 13. / 22.)
-        }
-        _ => led,
-    }
-}
-
 fn accent_dot(p: Paint, led: Color) -> Color {
-    if p.theme == Theme::GameBoyDmg {
-        return p.spec.bg_panel;
-    }
-    legible_ink(crate::ornament::ink_on(p, led), dot_ground(p, led))
+    legible_ink(crate::ornament::ink_on(p, led), led)
 }
 
 fn pad_face(p: Paint, v: u8) -> El {
-    use Theme::*;
-    let ink = legend(p);
-    let on = v > 0;
-    let led = pad_led(p, v == 2);
-    let idle = if p.theme == KineticMenu && p.dark() {
-        p.spec.bg_sidebar
-    } else {
-        mix_srgb(p.spec.bg_panel, ink, 0.1)
-    };
-    let fill = if on { led } else { idle };
-    let base = el().center();
-    let base = if p.theme == RawText {
-        base
-    } else {
-        base.hover_fill(mix_srgb(fill, ink, 0.16))
-    };
-    let mut face = match p.theme {
-        RawText => base.child(
-            text(match v {
-                2 => "[!]",
-                1 => "[#]",
-                _ => "[.]",
-            })
-            .font(p.mono())
-            .color(ink)
-            .a11y_hidden()
-            .inert(),
-        ),
-        RetroWin95 => surface::bevel(base.fill(fill), p, !on),
-        FrutigerAero if on => surface::aqua_gel(base, p, surface::AQUA_CIRCLE),
-        FrutigerAero => base
-            .radius(14.)
-            .gradient(
-                if p.dark() {
-                    srgb(0x284664)
-                } else {
-                    Color::WHITE
-                },
-                if p.dark() { srgb(0x091b30) } else { idle },
-            )
-            .border(1., p.spec.border_strong),
-        RisographZine => base
-            .child(el().absolute(2., 2.).size(PAD, PAD).fill(ink).inert())
-            .child(
-                el().absolute(0., 0.)
-                    .size(PAD, PAD)
-                    .fill(fill)
-                    .border(1., ink)
-                    .inert(),
-            ),
-        BraunFunctionalism | HardwareSpecimen | EvangelionNerv => {
-            let stone = p.theme == BraunFunctionalism && !p.dark();
-            let nerv = p.theme == EvangelionNerv;
-            let radius: f32 = if p.theme == BraunFunctionalism {
-                5.
-            } else {
-                1.
-            };
-            let (well, top, bottom) = if stone {
-                (0xb4afa2, 0xeeeae1, 0xd2cdc2)
-            } else if nerv {
-                (0x110f16, 0x211c23, 0x120e18)
-            } else {
-                (0x222326, 0x55575a, 0x393b3e)
-            };
-            base.fill(srgb(well))
-                .radius(radius)
-                .border(
-                    1.,
-                    if nerv {
-                        led.alpha(0.56)
-                    } else {
-                        p.spec.border_strong
-                    },
-                )
-                .child(
-                    el().size(22., 22.)
-                        .radius((radius - 3.).max(0.))
-                        .gradient(
-                            if on { led } else { srgb(top) },
-                            if on {
-                                mix_srgb(led, Color::BLACK, 0.28)
-                            } else {
-                                srgb(bottom)
-                            },
-                        )
-                        .inert()
-                        .child(
-                            el().absolute(6., 4.)
-                                .size(10., 2.)
-                                .fill(if on {
-                                    Color::WHITE
-                                } else if nerv {
-                                    srgb(0x948037)
-                                } else if stone {
-                                    srgb(0x999589)
-                                } else {
-                                    Color::BLACK
-                                })
-                                .inert(),
-                        ),
-                )
-        }
-        _ => base
-            .fill(fill)
-            .radius(p.m.radii.sm)
-            .border(1., p.spec.border_strong),
-    };
-    if v == 2 && p.theme != RawText {
-        face = face.child(
-            el().absolute(
-                10.,
-                if matches!(
-                    p.theme,
-                    BraunFunctionalism | HardwareSpecimen | EvangelionNerv
-                ) {
-                    12.
-                } else {
-                    10.
-                },
-            )
-            .size(8., 8.)
-            .radius(if p.theme == GameBoyDmg { 0. } else { 4. })
-            .fill(accent_dot(p, led))
-            .inert(),
-        );
-    }
-    face
+    let led = p.accent_fill();
+    let fill = if v > 0 { led } else { mix_srgb(p.spec.bg_panel, legend(p), 0.1) };
+    let face = el().center().fill(fill).radius(p.m.radii.sm).border(p.hair, p.edge)
+        .hover_fill(mix_srgb(fill, legend(p), 0.12));
+    if v == 2 {
+        face.child(el().size(8., 8.).radius(4.).fill(accent_dot(p, led)).inert())
+    } else { face }
 }
 
-/// Caller supplies dB values and owns peak decay. No timer while audio is idle.
+/// Host-driven peak and overload display.
 pub struct LevelMeter {
     key: String,
     label: String,
@@ -929,21 +713,7 @@ fn lit(level: f32) -> usize {
 fn segment_color(p: Paint, at: f32) -> Color {
     let status = p.spec.status;
     match p.theme {
-        Theme::RetroClassicMac => legend(p),
-        Theme::RisographZine => {
-            if at >= -6. {
-                srgb(0xff48b0)
-            } else {
-                legend(p)
-            }
-        }
-        Theme::Blueprint if at < 0. => {
-            if at >= -6. {
-                legend(p)
-            } else {
-                p.accent_fill()
-            }
-        }
+        Theme::Computah if at < 0. => legend(p),
         _ if at >= 0. => status.danger.signal,
         _ if at >= -6. => status.warning.signal,
         _ => status.success.signal,
@@ -1065,11 +835,11 @@ mod tests {
     use rune::{Env, KeyEvent, Mods, PhysicalInput, Runtime};
 
     #[test]
-    fn win95_active_arc_reads_on_the_synth_panel() {
+    fn active_arc_reads_on_the_panel() {
         for dark in [false, true] {
-            let p = Paint::themed(Theme::RetroWin95, dark, crate::Density::Standard, 2.);
+            let p = Paint::themed(Theme::Computah, dark, crate::Density::Standard, 2.);
             let (_, signal, ..) = dial_style(p, legend(p));
-            assert_eq!(signal, p.accent_fill());
+            assert_eq!(signal, p.accent());
             assert!(wcag(signal, p.spec.bg_panel) >= 4.5);
         }
     }
@@ -1079,13 +849,9 @@ mod tests {
         for &theme in Theme::VANGUARD {
             for dark in [false, true] {
                 let p = Paint::themed(theme, dark, crate::Density::Standard, 2.);
-                let led = pad_led(p, true);
+                let led = p.accent_fill();
                 let dot = accent_dot(p, led);
                 assert!(wcag(dot, led) >= 4.5, "{theme:?} dark={dark}");
-                assert!(wcag(dot, dot_ground(p, led)) >= 4.5, "{theme:?} dark={dark}");
-                if theme == Theme::GameBoyDmg {
-                    assert_eq!(dot, p.spec.bg_panel);
-                }
             }
         }
     }
@@ -1166,7 +932,7 @@ mod tests {
 
     #[test]
     fn fine_drag_is_incremental_and_escape_rolls_back_preview() {
-        let mut rt = mount(Theme::BraunFunctionalism, false);
+        let mut rt = mount(Theme::Studio, false);
         let (x, y) = center(&rt, "pan");
         rt.pointer_down(x, y);
         rt.pointer_move(x, y - 2.);
@@ -1198,7 +964,7 @@ mod tests {
     #[test]
     fn detent_bypass_and_one_transaction_per_drag() {
         for alt in [false, true] {
-            let mut rt = mount(Theme::HardwareSpecimen, true);
+            let mut rt = mount(Theme::Specimen, true);
             let (x, y) = center(&rt, "pan");
             assert_eq!(rt.state.knob.deadline(), None);
             rt.pointer_down(x, y);
@@ -1232,7 +998,7 @@ mod tests {
     }
     #[test]
     fn double_click_reset_and_keyboard_edits() {
-        let mut rt = mount(Theme::RawText, false);
+        let mut rt = mount(Theme::Drafting, false);
         let (x, y) = center(&rt, "pan");
         for _ in 0..2 {
             rt.pointer_down(x, y);
@@ -1258,7 +1024,7 @@ mod tests {
     #[test]
     fn assistive_actions_edit_the_same_model() {
         use rune::a11y::Action;
-        let mut rt = mount(Theme::TufteDataInk, false);
+        let mut rt = mount(Theme::Editorial, false);
         assert!(rt.accessibility_action("pan", Action::Increment, None));
         rt.frame(0.01);
         near(rt.state.knob.value(), -0.4);
@@ -1269,7 +1035,7 @@ mod tests {
     }
     #[test]
     fn arrows_toggle_and_accent() {
-        let mut rt = mount(Theme::RetroWin95, false);
+        let mut rt = mount(Theme::Computah, false);
         rt.update(|_, tx| tx.focus("seq-0", true));
         rt.frame(0.01);
         for k in [Key::Right, Key::Down, Key::Enter] {
@@ -1290,7 +1056,7 @@ mod tests {
     }
     #[test]
     fn sweep_crosses_beat_gaps_retraces_and_erases() {
-        let mut rt = mount(Theme::BraunFunctionalism, false);
+        let mut rt = mount(Theme::Studio, false);
         let (x, y) = center(&rt, "seq-0");
         let (end, _) = center(&rt, "seq-15");
         for v in [1, 0] {
@@ -1320,7 +1086,7 @@ mod tests {
         let stereo = LevelMeter::stereo("out", -100., 5.).peaks(-9., 1.);
         assert_eq!(stereo.levels, [-60., 0.]);
         assert_eq!(stereo.peaks, [Some(-9.), Some(0.)]);
-        let p = Paint::themed(Theme::HardwareSpecimen, true, crate::Density::Standard, 1.);
+        let p = Paint::themed(Theme::Specimen, true, crate::Density::Standard, 1.);
         assert_eq!(segment_color(p, -8.), p.spec.status.success.signal);
         assert_eq!(segment_color(p, -6.), p.spec.status.warning.signal);
         assert_eq!(segment_color(p, 0.), p.spec.status.danger.signal);

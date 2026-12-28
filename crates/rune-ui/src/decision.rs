@@ -490,13 +490,12 @@ fn emblem(p: Paint, glyph: &'static Icon, tone: Tone) -> El {
 fn footer_band(p: Paint, ground: Color, lead: Option<El>, buttons: Vec<El>) -> El {
     let inset = surface::RIM;
     let r = p.round(MODAL_RADIUS);
-    let foot = |scale: f32| (r * scale - inset).max(0.0);
-    let (right, left) = if p.spec.leaf_corners && r >= 4.0 { (foot(1.7), foot(0.35)) } else { (foot(1.0), foot(1.0)) };
+    let foot = (r - inset).max(0.0);
     let tray = Color::BLACK.alpha(if p.dark() { TRAY.0 } else { TRAY.1 });
     let lead = lead.map_or_else(|| el().key("footer-space").grow(1.0), |lead| lead.grow(1.0).shrink());
     let actions = row().key("footer-actions").w_full().px(p.m.card_edge() + p.m.row_px - inset).py(FOOTER.0);
     let band = p.corner(col().key("footer").mx(inset).mb(inset), MODAL_RADIUS)
-        .corners([0.0, 0.0, right, left]).fill(tray);
+        .corners([0.0, 0.0, foot, foot]).fill(tray);
     let actions = actions.gap(FOOTER.1).center_y().child(lead).children(buttons);
     band.child(hairline(p, ground, "footer-rule".to_owned())).child(actions)
 }

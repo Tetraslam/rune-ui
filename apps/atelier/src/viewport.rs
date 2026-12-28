@@ -2,7 +2,7 @@ use super::*;
 use geometry::*;
 use rune::{Color, Drag, Phase, Shape, canvas};
 use rune_ui::{
-    color::{mix_srgb, srgb},
+    color::mix_srgb,
     physics::{Detent, DragDeadband, DragOutcome, Input},
 };
 #[derive(Default)]
@@ -54,22 +54,8 @@ fn center(cam: Camera, [w, h]: Pt, height: f32) -> Pt {
                 },
     ]
 }
-pub(crate) fn accent(p: Paint) -> Color {
-    match p.theme {
-        DirectionTheme::BraunFunctionalism if p.dark() => srgb(0xf2a41c),
-        DirectionTheme::RisographZine => srgb(0xed397c),
-        DirectionTheme::HardwareSpecimen if p.dark() => srgb(0x48d597),
-        DirectionTheme::SwissTypographic => p.text(),
-        _ => p.accent(),
-    }
-}
 fn ground(p: Paint) -> Color {
-    match (p.theme, p.dark()) {
-        (DirectionTheme::BraunFunctionalism, true) => srgb(0x111110),
-        (DirectionTheme::RetroWin95, true) => srgb(0x1b2028),
-        (DirectionTheme::RetroWin95, false) => Color::WHITE,
-        _ => p.spec.bg_window,
-    }
+    p.spec.bg_window
 }
 struct Draft {
     shape: Shape,
@@ -109,7 +95,8 @@ impl Draft {
         self.notes.push(
             text(label)
                 .font(rune::TextStyle {
-                    size: 11.5,
+                    size: 12.,
+                    weight: 500.,
                     line_height: 16.,
                     ..self.p.mono()
                 })
@@ -122,10 +109,6 @@ impl Draft {
     }
     fn grid(&mut self, [w, h]: Pt) {
         let origin = self.point([0.; 3]);
-        // The cyanotype stock includes its own engraved 8/40/200 point grid.
-        if self.p.theme == DirectionTheme::Blueprint {
-            return;
-        }
         let mut step = self.cam.zoom * 5.;
         if step < 12. {
             step *= 5.
@@ -134,21 +117,24 @@ impl Draft {
             step /= 2.
         }
         let ink = self.p.text();
-        let dots = self.p.theme == DirectionTheme::HardwareSpecimen;
+        let dots = self.p.theme == DirectionTheme::Specimen;
+        // One device pixel, centred on the pixel, so a rule never straddles two.
+        let hair = self.p.hair;
+        let crisp = |v: f32| ((v / hair).floor() + 0.5) * hair;
         for axis in 0..2 {
             let extent = [w, h][axis];
             let x = origin[axis];
             let start = (-x / step).floor() as i32;
             let end = ((extent - x) / step).ceil() as i32;
             for i in start..=end {
-                let q = x + i as f32 * step;
+                let q = crisp(x + i as f32 * step);
                 let strong = i % 5 == 0;
                 let a = if i % 25 == 0 {
-                    0.16
+                    0.18
                 } else if strong {
-                    0.1
+                    0.12
                 } else {
-                    0.045
+                    0.06
                 };
                 if dots && axis == 0 {
                     let mut y = origin[1].rem_euclid(step);
@@ -164,7 +150,7 @@ impl Draft {
                         } else {
                             [[0., q], [w, q]]
                         },
-                        if strong { 0.85 } else { 0.55 },
+                        hair,
                         ink.alpha(a),
                     );
                 }
@@ -173,25 +159,8 @@ impl Draft {
     }
     fn shade(&self, t: f32) -> Color {
         let p = self.p;
-        let ink = match p.theme {
-            DirectionTheme::RisographZine => {
-                if p.dark() {
-                    srgb(0x90aaff)
-                } else {
-                    srgb(0x1245aa)
-                }
-            }
-            DirectionTheme::Blueprint => p.spec.status.info.ink,
-            _ => p.text(),
-        };
-        let t = if self.paper {
-            0.045
-        } else if p.theme == DirectionTheme::RisographZine {
-            t * 1.65
-        } else {
-            t
-        };
-        mix_srgb(p.spec.bg_panel, ink, t)
+        let t = if self.paper { 0.045 } else { t };
+        mix_srgb(p.spec.bg_panel, p.text(), t)
     }
     fn edge(&mut self, v: Vec<Pt>, selected: bool, locked: bool) {
         if locked {
@@ -199,20 +168,9 @@ impl Draft {
             return;
         }
         if selected && !self.paper {
-            let a = accent(self.p);
+            let a = self.p.accent();
             self.stroke(v.clone(), 4.5, a.alpha(0.22));
-            if self.p.theme == DirectionTheme::RisographZine {
-                self.stroke(v.clone(), 1.35, self.p.text());
-                self.stroke(
-                    v.iter()
-                        .map(|[x, y]| [x + 0.85, y + 0.85])
-                        .collect::<Vec<_>>(),
-                    2.25,
-                    a,
-                )
-            } else {
-                self.stroke(v, 2.25, a)
-            }
+            self.stroke(v, 2.25, a)
         } else {
             self.stroke(v, 1.35, self.p.text())
         }
@@ -308,7 +266,7 @@ impl Draft {
                 }
                 if s.tool.command() && !self.paper && !locked {
                     for arc in shoulder.chunks(9) {
-                        self.stroke(arc.to_vec(), 3.5, accent(p));
+                        self.stroke(arc.to_vec(), 3.5, p.accent());
                     }
                 }
             }
@@ -363,7 +321,7 @@ impl Draft {
     fn holes(&mut self, s: &Atelier, a: &Assembly) {
         let p = self.p;
         let emph = s.tool == Tool::Array || s.tree.is_selected("polar-array");
-        let ink = if emph { accent(p) } else { p.text() };
+        let ink = if emph { p.accent() } else { p.text() };
         let h = a.h;
         for boss in &a.holes {
             let [x, y] = boss.center;
@@ -424,7 +382,7 @@ impl Draft {
     }
     fn assembly(&mut self, s: &Atelier, a: &Assembly, covered: bool) {
         let p = self.p;
-        let ink = accent(p);
+        let ink = p.accent();
         let h = a.h;
         if !self.paper && s.visible("datum-xy") {
             let plane = self.path(&[[55., 55.], [-55., 55.], [-55., -55.], [55., -55.]], 0.);
@@ -505,7 +463,8 @@ impl Draft {
     fn arrow(&mut self, [x, y]: Pt, [u, v]: Pt, ink: Color) {
         let l = (u - x).hypot(v - y).max(1.);
         let (a, b) = ((u - x) * 7. / l, (v - y) * 7. / l);
-        if self.p.theme == DirectionTheme::Blueprint {
+        // A drafting sheet ends its dimensions with an oblique tick.
+        if self.p.theme == DirectionTheme::Drafting {
             self.stroke([[x - 4., y + 4.], [x + 4., y - 4.]], 1.5, ink)
         } else {
             self.fill(
@@ -522,11 +481,11 @@ impl Draft {
         let l = dx.hypot(dy).max(1.);
         let ext = |pt: Pt, t: f32| [pt[0] + dx * t, pt[1] + dy * t];
         for pt in [a, b] {
-            self.stroke([ext(pt, 2. / l), ext(pt, 1. + 5. / l)], 0.75, ink)
+            self.stroke([ext(pt, 2. / l), ext(pt, 1. + 5. / l)], 1., ink)
         }
         let a = ext(a, 1.);
         let b = ext(b, 1.);
-        self.stroke([a, b], 0.9, ink);
+        self.stroke([a, b], 1.2, ink);
         self.arrow(a, b, ink);
         self.arrow(b, a, ink);
         self.tag(
@@ -537,13 +496,7 @@ impl Draft {
     }
     fn dimensions(&mut self, s: &Atelier, a: &Assembly, handle: Pt) {
         let p = self.p;
-        let ink = match p.theme {
-            DirectionTheme::HardwareSpecimen => p.spec.status.warning.ink,
-            DirectionTheme::SwissTypographic | DirectionTheme::Blueprint => {
-                srgb(if p.dark() { 0xff7054 } else { 0xc63723 })
-            }
-            _ => accent(p),
-        };
+        let ink = p.accent();
         let h = a.h;
         let m = s.tool == Tool::Measure;
         if m && s.visible("boss-collar") {
@@ -586,7 +539,7 @@ impl Draft {
                     [0., -32.]
                 },
                 "96.0 mm".into(),
-                p.muted(),
+                p.text(),
             );
         }
         let [x, y] = handle;
@@ -868,7 +821,7 @@ pub fn build(s: &Atelier, p: Paint, size: Pt) -> El {
     let pt = d.point([x, y, a.h - a.cut]);
     let [ex, ey] = a.base[31];
     let ext = d.point([ex, ey, a.h - a.cut]);
-    let ink = accent(p);
+    let ink = p.accent();
     if s.visible(BASE)
         && (s.tree.is_selected(BASE)
             || s.tool.command()
@@ -951,7 +904,12 @@ pub fn build(s: &Atelier, p: Paint, size: Pt) -> El {
         .size(w, h)
         .absolute(0., 0.)
         .fill(ground(p))
-        .children(rune_ui::atmosphere::layer(p))
+        // Drafting rules its own grid here, registered to the model. A printed one would beat against it.
+        .children(
+            (p.theme != DirectionTheme::Drafting)
+                .then(|| rune_ui::atmosphere::layer(p))
+                .flatten(),
+        )
         .child(d.finish(size))
         .child(
             canvas(cross.view_box(28., 28.))
@@ -992,11 +950,7 @@ pub fn build(s: &Atelier, p: Paint, size: Pt) -> El {
     el().key("stage")
         .size(w, h)
         .clip_soft(0.)
-        .child(if p.theme == DirectionTheme::RetroWin95 {
-            rune_ui::surface::bevel(plane, p, false)
-        } else {
-            plane
-        })
+        .child(plane)
         .children(ui)
 }
 
@@ -1009,7 +963,7 @@ fn blueprint_occlusion_requires_full_coverage() {
     let mut d = Draft {
         shape: Shape::new(),
         p: Paint::themed(
-            DirectionTheme::BraunFunctionalism,
+            DirectionTheme::Studio,
             true,
             rune_ui::Density::Standard,
             1.5,

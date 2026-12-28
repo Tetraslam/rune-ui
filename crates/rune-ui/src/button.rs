@@ -1,18 +1,22 @@
-//! Push buttons cut from the active theme's surface physics: studio top-lit squircles,
-//! neobrutalist hard-offset blocks, Win95 bevels, Classic Mac default rings, Frutiger Aero glossy pills,
-//! or crisp technical/pixel controls.
+//! Push buttons. Each direction gives them a different answer to the hand: Studio, Editorial and
+//! Specimen wash and give a little, Drafting darkens its rule, Computah reverses ink for paper,
+//! and Dither draws a curtain of its lit ink across from the leading edge.
 
 use rune::{Color, El, Icon, IntoPressHandler, Shadow, Tx, TxHandler, icon, row, text};
 use rune_headless::format_shortcut;
 use rune_kit::{ButtonMetrics, ControlSize, RollingText};
 
+use crate::DirectionTheme::{Computah, Dither, Drafting, Specimen, Studio};
 use crate::color::mix_srgb;
+use crate::interact;
 use crate::motion;
-use crate::surface::RIM;
-use crate::theme::{Paint, SurfaceStyle, ThemeSpec};
+use crate::reactive_field::FieldInks;
+use crate::theme::{Paint, ThemeSpec};
 
 pub const DISABLED_ALPHA: f32 = 0.45;
 const ICON_GAP: f32 = 6.0;
+/// A HyperCard push button is the one rounded thing in a square direction.
+const PUSH_RADIUS: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ButtonTone {
@@ -28,117 +32,53 @@ impl ButtonTone {
     pub const ALL: [ButtonTone; 5] = [Self::Neutral, Self::Primary, Self::Ghost, Self::GhostMuted, Self::Danger];
 
     pub fn material(self, p: Paint) -> ButtonMaterial {
-        let c = &p.k.c;
         let s = p.spec;
         let dark = p.dark();
         let (white, black) = (Color::WHITE, Color::BLACK);
-        if p.theme == crate::DirectionTheme::RetroClassicMac && self == Self::Primary {
-            // The ring, not a reversed face, identifies the default action.
-            return Self::Neutral.material(p);
-        }
-        // External tool legends also read this material, before Button::build.
-        if self == Self::Primary && matches!(p.theme, crate::DirectionTheme::RawText | crate::DirectionTheme::TufteDataInk) {
-            let mut m = Self::Ghost.material(p);
-            m.ink = p.accent();
-            m.icon = m.ink;
-            return m;
-        }
-        if s.surface_style == SurfaceStyle::AquaGloss && self == Self::Primary {
-            let fill = crate::surface::sapphire(p);
-            return ButtonMaterial {
-                fill, hover: mix_srgb(fill, white, 0.06), pressed: mix_srgb(fill, black, 0.12),
-                ink: white, icon: white, rim: None, glint: None, contact: None, lit: None,
-            };
-        }
-        match self {
+        let signal = p.k.c.danger.icon;
+        // Drawn directions rule a button off in one line; lit ones catch light along the top.
+        let ruled = matches!(p.theme, Specimen | Drafting | Computah);
+        let contact = |dark_a: f32, light_a: f32| (!ruled).then(|| s.shadow_color.alpha(if dark { dark_a } else { light_a }));
+        let mut m = match self {
             Self::Primary => {
                 let fill = s.primary_fill;
-                let hover = if fill.luminance() > 0.35 {
-                    mix_srgb(fill, black, 0.08)
-                } else {
-                    mix_srgb(fill, white, 0.12)
-                };
-                let pressed = if fill.luminance() > 0.35 {
-                    mix_srgb(fill, black, 0.16)
-                } else {
-                    mix_srgb(fill, black, 0.14)
-                };
-                let rim = match s.surface_style {
-                    SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline => {
-                        Some((s.border_strong, s.border_strong))
-                    }
-                    SurfaceStyle::BevelClassic => Some((s.bevel_light, s.bevel_dark)),
-                    _ => Some((white.alpha(0.24), black.alpha(0.24))),
-                };
+                let light = fill.luminance() > 0.35;
                 ButtonMaterial {
                     fill,
-                    hover,
-                    pressed,
-                    rim,
-                    glint: match s.surface_style {
-                        SurfaceStyle::AquaGloss => Some(white.alpha(0.45)),
-                        SurfaceStyle::StudioLit if !dark => Some(white.alpha(0.14)),
-                        _ => None,
-                    },
-                    contact: Some(s.shadow_color.alpha(if dark { 0.34 } else { 0.16 })),
+                    hover: if light { mix_srgb(fill, black, 0.08) } else { mix_srgb(fill, white, 0.12) },
+                    pressed: mix_srgb(fill, black, if light { 0.16 } else { 0.14 }),
+                    rim: Some(if ruled { (fill, fill) } else { (white.alpha(0.24), black.alpha(0.24)) }),
+                    glint: (p.theme == Studio && !dark).then_some(white.alpha(0.14)),
+                    contact: contact(0.34, 0.16),
                     ink: s.primary_ink,
                     icon: s.primary_ink,
                     lit: None,
                 }
             }
             Self::Neutral => {
-                // A 1995 push button is cut from the window's own grey, not from a field's white.
-                let fill = match p.theme {
-                    crate::DirectionTheme::FrutigerAero if dark => mix_srgb(s.bg_panel, white, 0.09).alpha(0.76),
-                    crate::DirectionTheme::FrutigerAero => s.bg_panel.alpha(0.68),
-                    crate::DirectionTheme::SwissTypographic if dark => mix_srgb(s.bg_control, s.ink, 0.14),
-                    crate::DirectionTheme::WarmPaper | crate::DirectionTheme::LiveDither if !dark =>
-                        mix_srgb(s.bg_panel, s.bg_sidebar, 0.55),
-                    _ if s.surface_style == SurfaceStyle::BevelClassic => s.bg_panel,
-                    _ => s.bg_control,
-                };
-                let hover = if s.surface_style == SurfaceStyle::BevelClassic {
-                    fill
-                } else if dark {
-                    mix_srgb(fill, white, 0.07)
-                } else {
-                    mix_srgb(fill, black, 0.035)
-                };
-                let pressed = mix_srgb(fill, black, if dark { 0.16 } else { 0.07 });
-                let rim = match s.surface_style {
-                    SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::PrintOutline => {
-                        Some((s.border_strong, s.border_strong))
-                    }
-                    SurfaceStyle::BevelClassic => Some((s.bevel_light, s.bevel_dark)),
-                    SurfaceStyle::TechnicalHairline => Some((s.border_strong, s.border_strong)),
-                    SurfaceStyle::AquaGloss if dark => Some((white.alpha(0.56), s.accent.alpha(0.52))),
-                    SurfaceStyle::AquaGloss => Some((s.accent.alpha(0.42), s.accent.alpha(0.68))),
-                    _ if !dark && matches!(p.theme, crate::DirectionTheme::WarmPaper | crate::DirectionTheme::LiveDither) =>
-                        Some((s.border_strong.alpha(0.6), s.border_strong)),
-                    _ => Some(if dark {
+                let fill = s.bg_control;
+                ButtonMaterial {
+                    fill,
+                    hover: if dark { mix_srgb(fill, white, 0.07) } else { mix_srgb(fill, black, 0.035) },
+                    pressed: mix_srgb(fill, black, if dark { 0.16 } else { 0.07 }),
+                    rim: Some(if ruled {
+                        (s.border_strong, s.border_strong)
+                    } else if dark {
                         (white.alpha(0.14), white.alpha(0.07))
                     } else {
                         (black.alpha(0.09), black.alpha(0.16))
                     }),
-                };
-                ButtonMaterial {
-                    fill,
-                    hover,
-                    pressed,
-                    rim,
-                    glint: (s.surface_style == SurfaceStyle::AquaGloss)
-                        .then_some(white.alpha(if dark { 0.16 } else { 0.55 })),
-                    contact: Some(s.shadow_color.alpha(if dark { 0.30 } else { 0.06 })),
+                    glint: None,
+                    contact: contact(0.35, 0.06),
                     ink: s.ink,
                     icon: s.ink,
                     lit: None,
                 }
             }
             Self::Danger => {
-                let signal = c.danger.icon;
                 let (strong, quiet) = DANGER_RIM;
                 let (top, bottom) = if dark { (strong, quiet) } else { (quiet, strong) };
-                let ink = if dark { mix_srgb(c.danger.fg, white, DANGER_LIFT) } else { c.danger.fg };
+                let ink = if dark { mix_srgb(p.danger(), white, DANGER_LIFT) } else { p.danger() };
                 ButtonMaterial {
                     fill: signal.alpha(DANGER_WASH.0),
                     hover: signal.alpha(wash_step(DANGER_WASH.0, DANGER_WASH.1)),
@@ -153,19 +93,44 @@ impl ButtonTone {
             }
             Self::Ghost | Self::GhostMuted => {
                 let muted = self == Self::GhostMuted;
+                let ink = if muted { s.ink_muted } else { s.ink };
                 ButtonMaterial {
                     fill: Color::TRANSPARENT,
-                    hover: c.hover,
-                    pressed: c.pressed,
+                    hover: p.k.c.hover,
+                    pressed: p.k.c.pressed,
                     rim: None,
                     glint: None,
                     contact: None,
-                    ink: if muted { s.ink_muted } else { s.ink },
-                    icon: if muted { s.ink_muted } else { s.ink },
+                    ink,
+                    icon: ink,
                     lit: muted.then_some(s.ink),
                 }
             }
+        };
+        match (p.theme, self) {
+            // Danger keeps its own signal: the wash deepens under the curtain's edge.
+            (Dither, Self::Danger) => {}
+            (Dither, Self::Primary) => {
+                m.hover = mix_srgb(m.fill, FieldInks::of(dark).rim, 0.5);
+                m.pressed = mix_srgb(m.hover, black, 0.08);
+            }
+            (Dither, _) => {
+                let ground = if m.fill.a > 0.0 { m.fill } else { s.bg_panel };
+                m.hover = interact::curtain(p, ground);
+                m.pressed = mix_srgb(m.hover, black, 0.08);
+            }
+            // The ground takes the ink and the copy takes the paper.
+            (Computah, _) => {
+                let (ground, copy) = match self {
+                    Self::Primary => (s.bg_panel, s.ink),
+                    Self::Danger => (m.ink, s.bg_panel),
+                    _ => (s.ink, s.bg_panel),
+                };
+                (m.hover, m.pressed, m.lit) = (ground, ground, Some(copy));
+            }
+            _ => {}
         }
+        m
     }
 }
 
@@ -228,8 +193,9 @@ impl ButtonSize {
     }
 
     pub fn radius(self, p: Paint) -> f32 {
-        if p.theme == crate::DirectionTheme::HardwareSpecimen { return p.m.radii.xs.min(2.); }
         match self {
+            _ if p.theme == Computah => PUSH_RADIUS,
+            _ if p.theme == Specimen => p.m.radii.xs.min(2.0),
             Self::Regular => p.spec.button_radius.unwrap_or(p.m.radii.md),
             Self::Small => p.spec.button_radius.map_or(p.m.radii.sm, |r| (r - 1.0).max(0.0)),
         }
@@ -243,153 +209,51 @@ impl ButtonSize {
     }
 }
 
+/// Lays a button's face on `el`, whatever its content. Copy the caller set keeps its ink under
+/// the pointer, so the face only reverses while it is held; [`Button`] reverses on hover too.
 pub fn dress(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool) -> El {
-    dress_face(el, p, tone, radius, live, false)
+    let m = tone.material(p);
+    let el = face(el, p, m, radius);
+    match p.theme {
+        _ if !live => el,
+        Dither => ignite(el, p, m, radius),
+        _ => interact::control(el, p, m.hover, m.pressed),
+    }
 }
 
-fn dress_face(el: El, p: Paint, tone: ButtonTone, radius: f32, live: bool, flat: bool) -> El {
-    let m = tone.material(p);
-    let style = p.spec.surface_style;
-    let solid = !matches!(tone, ButtonTone::Ghost | ButtonTone::GhostMuted);
-    let bevelled = style == SurfaceStyle::BevelClassic && solid;
-    let bw = p.spec.border_width.max(RIM);
-    if p.spec.sketch {
-        // A drawn box; the primary action is the one that is filled in.
-        let el = el.fill(m.fill);
-        let el = if solid { el.children(crate::sketch::frame(p, p.spec.border_strong)) } else { el };
-        return if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el };
+/// The resting face: fill, corner, rim and the shadow it stands on.
+fn face(el: El, p: Paint, m: ButtonMaterial, radius: f32) -> El {
+    // Set directly: `Paint::corner` would square a push button off along with Computah's cards.
+    let el = if p.theme == Computah { el.radius(radius) } else { p.corner(el, radius) };
+    let mut el = el.fill(m.fill);
+    let line = if p.theme == Computah { 1.0 } else { p.hair };
+    el = match m.rim {
+        Some((top, bottom)) if top == bottom => el.border(line, top),
+        Some((top, bottom)) => el.border_gradient(line, top, bottom),
+        None => el,
+    };
+    if let Some(color) = m.contact {
+        el = el.box_shadow(Shadow { y: 1.0, blur: 2.0, color, ..Shadow::default() });
     }
-    if p.theme == crate::DirectionTheme::RawText {
-        return if live {
-            el.hover_group().hover_fill(p.text()).press(p.text()).press_color(p.spec.bg_panel)
-        } else { el };
+    if let Some(color) = m.glint {
+        el = el.box_shadow(Shadow { y: p.hair, color, inset: true, ..Shadow::default() });
     }
-    if p.theme == crate::DirectionTheme::TufteDataInk && tone != ButtonTone::Danger {
-        return if live {
-            el.border_sides([0., 0., p.hair, 0.], Color::TRANSPARENT).hover_border(p.text()).press_color(p.accent())
-        } else { el };
-    }
-    if style == SurfaceStyle::AquaGloss && tone == ButtonTone::Primary {
-        let face = crate::surface::aqua_gel(el, p, radius);
-        return if live { crate::interact::control(face, p, m.hover, m.pressed) } else { face };
-    }
-    let mut el = p.corner(el, radius).fill(m.fill);
-    if tone == ButtonTone::Neutral && !p.dark() {
-        match p.theme {
-            crate::DirectionTheme::WarmPaper => el = el.radius(2.),
-            crate::DirectionTheme::LiveDither => {
-                let content = std::mem::take(&mut el.children);
-                el = el.child(crate::surface::bayer(p, 0.085).radius(radius)).children(content);
-            }
-            _ => {}
-        }
-    }
+    el
+}
 
-    if p.theme == crate::DirectionTheme::RetroClassicMac && tone == ButtonTone::Primary {
-        // Keep the halo outside layout, including on small controls. The paper
-        // between contours stays visible when the face reverses on press.
-        let ring = rune::el().absolute(0., 0.).w_full().h_full().radius(6.)
-            .border(1.5, p.spec.bg_panel)
-            .box_shadow(Shadow { spread: 3., color: p.text(), ..Shadow::default() })
-            .padding(1.5)
-            .child(rune::el().w_full().h_full().radius(6.).border(1., p.text()))
-            .inert().a11y_hidden();
-        let face = el.radius(6.).child(ring);
-        return if live { crate::interact::control(face, p, m.hover, m.pressed) } else { face };
-    }
-
-    if solid && p.spec.idiom.header == crate::theme::HeaderStyle::Striped {
-        // Classic Mac controls have their own curved contour on otherwise square windows.
-        el = el.radius(radius).border(1.0, p.spec.ink);
-        return if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el };
-    }
-    if solid && p.theme == crate::DirectionTheme::BraunFunctionalism {
-        let shadow = Shadow { y: 1.5, blur: 2., color: Color::BLACK.alpha(if p.dark() { 0.38 } else { 0.16 }), ..Shadow::default() };
-        el = el.box_shadow(Shadow { y: 1.0, inset: true, color: Color::WHITE.alpha(0.32), ..Shadow::default() });
-        if live {
-            let foot = rune::el().key("contact").absolute(0., 0.).w_full().h_full()
-                .radius(p.round(radius)).box_shadow(shadow).group_press_scale(0.001)
-                .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT).inert().a11y_hidden();
-            el = el.press_group().child(foot);
-            if !p.reduced_motion {
-                el = el.press_offset(0., 2.);
-            }
-        } else {
-            el = el.box_shadow(shadow);
-        }
-    }
-    if p.theme == crate::DirectionTheme::UkiyoeWoodblock && solid && live && !p.reduced_motion {
-        el = el.press_offset(0.75, 0.75);
-    }
-    if bevelled {
-        el = crate::surface::bevel(el, p, true);
-        if live {
-            // Held, the bevel reverses: shadow along the top and left, light along the foot.
-            let edge = |key: &'static str, sides: [f32; 4], lit: Color| {
-                rune::el()
-                    .key(key)
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .border_sides(sides, Color::TRANSPARENT)
-                    .group_press()
-                    .press_border(lit)
-                    .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-                    .a11y_hidden()
-            };
-            el = el
-                .press_group()
-                .child(edge("held-shade", [2.0, 0.0, 0.0, 2.0], p.spec.bevel_dark))
-                .child(edge("held-light", [0.0, 2.0, 2.0, 0.0], p.spec.bevel_light));
-        }
-        if tone == ButtonTone::Primary {
-            // The default button: one more black line round the bevel.
-            el = el.box_shadow(Shadow { spread: 1.0, color: p.spec.border_strong, ..Shadow::default() });
-        }
-    } else if solid && p.theme == crate::DirectionTheme::BraunFunctionalism {
-        el = el.border(1., Color::BLACK.alpha(0.4));
-    } else if let Some((top, bottom)) = m.rim {
-        el = el.border_gradient(bw, top, bottom);
-    }
-
-    match style {
-        SurfaceStyle::HardOffset | SurfaceStyle::PixelStep if solid && !flat => {
-            let d = crate::motion::hard_sink(p);
-            if live {
-                // The shadow is two strips of its own, so that a press can take it away: the
-                // face travels the shadow's depth and lands where the shadow was.
-                let strip = |key: &'static str| {
-                    rune::el()
-                        .key(key)
-                        .fill(p.spec.shadow_color)
-                        .group_press()
-                        .press_fill(Color::TRANSPARENT)
-                        .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
-                        .a11y_hidden()
-                };
-                let r = p.round(radius);
-                el = el
-                    .press_group()
-                    .child(strip("shadow-side").pin(None, Some(d), Some(-d), Some(-d)).w(d).corners([0.0, r, r, 0.0]))
-                    .child(strip("shadow-foot").pin(Some(d), None, Some(0.0), Some(-d)).h(d).corners([0.0, 0.0, 0.0, r]));
-            } else {
-                el = el.box_shadow(Shadow { x: d, y: d, blur: 0.0, color: p.spec.shadow_color, ..Shadow::default() });
-            }
-        }
-        SurfaceStyle::BevelClassic | SurfaceStyle::HardOffset | SurfaceStyle::PixelStep => {}
-        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => {}
-        _ if solid && p.theme == crate::DirectionTheme::BraunFunctionalism => {}
-        _ => {
-            if let Some(color) = m.contact {
-                el = el.box_shadow(Shadow { y: 1.0, blur: 2.0, color, ..Shadow::default() });
-            }
-            if let Some(color) = m.glint {
-                el = el.box_shadow(Shadow { y: 0.5, color, inset: true, ..Shadow::default() });
-            }
-        }
-    }
-
-    if live { crate::interact::control(el, p, m.hover, m.pressed) } else { el }
+/// Dither's answer: the curtain and the halo go under whatever `el` already holds. A press
+/// darkens the whole face, since an overlay would lie beneath the curtain.
+fn ignite(mut el: El, p: Paint, m: ButtonMaterial, radius: f32) -> El {
+    let (arrive, leave) = interact::hover_curves(p);
+    let content = std::mem::take(&mut el.children);
+    // Danger's hover is a wash; the curtain needs the colour it lands on.
+    let cloth = rune_kit::over(m.hover, rune_kit::over(m.fill, p.spec.bg_panel));
+    el.hover_group()
+        .hover_motion(arrive, leave)
+        .press_brightness(0.92)
+        .child(interact::sweep(p, cloth, radius))
+        .child(interact::halo(p, radius))
+        .children(content)
 }
 
 pub(crate) fn retune_kit(k: &mut rune_kit::Kit, spec: &ThemeSpec) {
@@ -564,34 +428,20 @@ impl Button {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let small = self.size == ButtonSize::Small;
-        let tone = if self.active == Some(true) {
-            ButtonTone::Primary
-        } else if small && self.tone == ButtonTone::Ghost && p.dark() && p.theme == crate::DirectionTheme::FrutigerAero {
-            // Compact toolbar actions need a visible contour over smoked glass.
-            ButtonTone::Neutral
-        } else {
-            self.tone
-        };
-        // Latching a micro-toggle changes its ink, not its depth.
-        let flat = small && self.tone != ButtonTone::Primary && p.spec.surface_style == SurfaceStyle::HardOffset;
-        let latched = self.active == Some(true) && p.theme == crate::DirectionTheme::RetroWin95;
-        let mut m = if latched { ButtonTone::Neutral } else { tone }.material(p);
-        // Braun action keys also take signal-orange faces in transport controls.
-        if small && tone == ButtonTone::Primary && p.dark() && p.theme == crate::DirectionTheme::BraunFunctionalism {
-            m.ink = Color::BLACK;
-            m.icon = m.ink;
-        }
-        let raw = p.theme == crate::DirectionTheme::RawText;
-        if tone == ButtonTone::Danger && (raw || p.theme == crate::DirectionTheme::TufteDataInk) {
-            m.ink = p.danger();
-            m.icon = m.ink;
-        }
-        if raw { m.lit = Some(p.spec.bg_panel); }
         let size = self.size;
-        let font = if latched {
-            rune::TextStyle { weight: 700., ..p.strong() }
-        } else if self.tone == ButtonTone::GhostMuted { p.row_title() } else { p.strong() };
+        let live = !self.disabled;
+        let tone = if self.active == Some(true) { ButtonTone::Primary } else { self.tone };
+        // Computah's default action wears a second ring instead of a reversed face, which there
+        // means "under the pointer". A latched tool is the one that stays reversed.
+        let ringed = p.theme == Computah && tone == ButtonTone::Primary && self.active.is_none();
+        let m = if ringed { ButtonTone::Neutral } else { tone }.material(p);
+        let lit = m.lit.filter(|_| live);
+        let brighten = |el: El| match lit {
+            Some(ink) => interact::reversed(el, ink),
+            None => el,
+        };
+
+        let font = if self.tone == ButtonTone::GhostMuted { p.row_title() } else { p.strong() };
         let square = self.icon_only && self.caps.is_empty();
         let side = if size == ButtonSize::Small { 28. } else { 30. };
         let height = if square { side } else { size.height(p) };
@@ -624,20 +474,15 @@ impl Button {
         if let Some(width) = self.min_width {
             el = el.min_w(if square { width.max(side) } else { width });
         }
-        let live = !self.disabled;
-        let lit = m.lit.filter(|_| live);
-        let brighten = |el: El| match lit {
-            Some(ink) => el.group_color(ink),
-            None => el,
-        };
-        let label = if raw { format!("[ {} ]", self.label) } else { self.label };
-        if let Some(glyph) = self.icon.filter(|_| !raw || self.icon_only) {
-            el = el.child(brighten(icon(glyph, size.glyph()).key("icon").color(m.icon).a11y_hidden()));
+
+        if let Some(glyph) = self.icon {
+            let glyph = brighten(icon(glyph, size.glyph()).key("icon").color(m.icon).a11y_hidden());
+            el = el.child(if live && !matches!(tone, ButtonTone::Primary | ButtonTone::Danger) { interact::glint(glyph, p) } else { glyph });
         }
         el = match self.rolling {
             _ if self.icon_only => el,
             Some(key) => {
-                let label = RollingText::new(key, label)
+                let label = RollingText::new(key, self.label)
                     .font(font)
                     .color(m.ink)
                     .reduced_motion(p.reduced_motion)
@@ -646,68 +491,52 @@ impl Button {
                 let el = if p.reduced_motion { el } else { el.motion(RollingText::SPRING).width_leads() };
                 el.child(brighten(label))
             }
-            None => el.child(brighten(text(label).key("label").font(font).color(m.ink).a11y_hidden())),
+            None => el.child(brighten(text(self.label).key("label").font(font).color(m.ink).a11y_hidden())),
         };
-        if let Some(ink) = lit {
-            el = el.hover_group().press_color(ink);
-        }
-
         if !self.caps.is_empty() {
-            let caps = if tone == ButtonTone::Primary || (m.fill.a == 1. && m.ink != p.text()) {
+            let on_face = p.theme == Computah || tone == ButtonTone::Primary || (m.fill.a == 1. && m.ink != p.text());
+            let caps = if on_face {
                 face_caps(p, &self.caps, m)
             } else {
                 crate::surface::mini_caps(p, "shortcut", &self.caps, 18.)
             };
             el = el.child(brighten(caps.a11y_hidden()));
         }
-        // The caller may enlarge a transport key after building it. Clamp the
-        // gel mask to the final box, not the nominal 30pt icon target.
-        let radius = if self.circle && p.spec.surface_style == SurfaceStyle::AquaGloss {
-            crate::surface::AQUA_CIRCLE
-        } else if self.circle || (tone == ButtonTone::Neutral && p.dark() && p.theme == crate::DirectionTheme::FrutigerAero) {
-            height / 2.
-        } else {
-            size.radius(p)
-        };
-        let mut el = if latched {
-            thread_local! {
-                static CHECKS: rune::Pixels = rune::Pixels::from_rgba(2, 2, vec![
-                    255,255,255,255, 0,0,0,0, 0,0,0,0, 255,255,255,255,
-                ]);
-            }
-            let face = CHECKS.with(|tile| el.fill(p.spec.bg_panel).pixels_tile(tile, [2., 2.])
-                .pixels_tint(latch_checks(p)).image_filter(rune::ImageFilter::Nearest));
-            crate::surface::bevel(face, p, false)
-        } else {
-            dress_face(el, p, tone, radius, live, flat)
-        };
+
+        let radius = if self.circle { height / 2. } else { size.radius(p) };
+        let mut el = face(el, p, m, radius);
         if self.circle { el = el.radius(radius); }
-        if !latched && self.active == Some(true) && p.spec.surface_style == SurfaceStyle::BevelClassic {
-            el = crate::surface::bevel(el, p, false);
+        if ringed {
+            let ring = rune::el().key("default-ring").pin(Some(-3.5), Some(-3.5), Some(-3.5), Some(-3.5));
+            el = el.child(ring.radius(radius + 3.5).border(1.5, p.text()).inert().a11y_hidden());
         }
-        if self.disabled {
-            use crate::DirectionTheme::*;
-            let alpha = match (p.dark(), p.theme, self.tone) {
-                (false, GameBoyDmg, ButtonTone::Neutral) => 0.65,
-                (false, ReceiptThermal | EditorialGrandeur, ButtonTone::Neutral) => 0.55,
-                _ => DISABLED_ALPHA,
-            };
-            return el.disabled(true).layer_opacity(alpha);
+        if !live {
+            return el.disabled(true).layer_opacity(DISABLED_ALPHA);
         }
-        let mut el = if self.focusable {
-            crate::interact::focus_ring(el.focusable(true).keyboard_focus_only(), p, 0.)
+        el = match p.theme {
+            Dither => ignite(el, p, m, radius),
+            Computah => el
+                .hover_group()
+                .hover_fill(m.hover)
+                .press_fill(m.pressed)
+                .hover_border(m.ink)
+                .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+                .press_motion(rune::Anim::INSTANT, rune::Anim::INSTANT),
+            _ => interact::control(el, p, m.hover, m.pressed),
+        };
+        if let Some(ink) = lit {
+            el = el.hover_group().press_color(ink);
+        }
+        el = if self.focusable {
+            interact::focus_ring(el.focusable(true).keyboard_focus_only(), p, if ringed { 3. } else { 0. })
         } else {
             el.focusable(false)
         };
         if let Some(press) = self.press {
             el = el.on_press(press);
         }
-        if flat { el } else { motion::tactile_press(el, p) }
+        motion::tactile_press(el, p)
     }
-}
-
-fn latch_checks(p: Paint) -> Color {
-    p.spec.bevel_light.alpha(if p.dark() { 0.28 } else { 0.6 })
 }
 
 fn cap_wash(m: ButtonMaterial) -> Color {
@@ -730,18 +559,16 @@ fn face_caps(p: Paint, keys: &[String], m: ButtonMaterial) -> El {
         family: p.spec.type_voice.mono_family, size: 10.5, line_height: 12.,
         weight: 500., italic: false, tracking: 0., ..p.k.ty.small_medium
     };
-    let chord = row().key("shortcut").center_y().gap(2.);
-    if crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
-        return chord.child(text(crate::surface::written_chord(p, keys)).font(font).color(ink).nowrap());
-    }
     let wash = cap_wash(m);
-    chord.children(keys.iter().enumerate().map(|(i, key)| {
+    row().key("shortcut").center_y().gap(2.).children(keys.iter().enumerate().map(|(i, key)| {
         let legend = if key.chars().count() == 1 { key.to_uppercase() } else { key.clone() };
         let cap = row().key(format!("cap-{i}")).min_w(18.).h(18.).px(4.).center()
             .border(p.hair, ink.alpha(0.52)).fill(wash);
-        let cap = if p.spec.surface_style == SurfaceStyle::AquaGloss {
-            cap.radius(4.).gradient(ink.alpha(0.16), ink.alpha(0.04))
-        } else { p.corner(cap, p.m.radii.sm.min(4.)) };
+        let cap = p.corner(cap, p.m.radii.sm.min(4.));
+        let cap = match m.lit {
+            Some(lit) => cap.group_border(lit.alpha(0.52)),
+            None => cap,
+        };
         cap.child(text(legend).font(font).color(ink).nowrap())
     }))
 }
@@ -749,144 +576,3 @@ fn face_caps(p: Paint, keys: &[String], m: ButtonMaterial) -> El {
 #[cfg(test)]
 #[path = "button_tests.rs"]
 mod tests;
-
-#[test]
-fn aqua_reserves_the_meniscus_for_primary_and_active_faces() {
-    for dark in [true, false] {
-        let p = Paint::themed(crate::DirectionTheme::FrutigerAero, dark, crate::Density::Standard, 1.);
-        let neutral = Button::new("Find").build(p);
-        assert!(neutral.vis.fill.a < 1.);
-        assert_eq!(ButtonTone::Neutral.material(p).ink, p.text());
-        assert!(!neutral.children.iter().any(|c| c.key_ref() == Some("meniscus")));
-        for button in [Button::new("EXT").active(true), Button::new("Apply").tone(ButtonTone::Primary)] {
-            let face = button.build(p);
-            assert_eq!(face.vis.fill, crate::surface::sapphire(p));
-            assert!(face.children.iter().any(|c| c.key_ref() == Some("meniscus")));
-        }
-    }
-}
-
-#[test]
-fn win95_latched_ink_reads_on_both_checker_squares() {
-    for dark in [true, false] {
-        let p = Paint::themed(crate::DirectionTheme::RetroWin95, dark, crate::Density::Standard, 1.);
-        let face = Button::new("EXT").active(true).build(p);
-        let ink = face.children.iter().find_map(|c| c.text.as_ref()).unwrap().color;
-        assert_eq!(ink, p.text());
-        for bg in [face.vis.fill, rune_kit::over(latch_checks(p), face.vis.fill)] {
-            assert!(crate::color::wcag(ink, bg) >= 4.5, "{dark} {bg:?}");
-        }
-    }
-}
-
-#[test]
-fn unfilled_tools_share_their_ink_with_external_legends() {
-    for theme in [crate::DirectionTheme::RawText, crate::DirectionTheme::TufteDataInk] {
-        for dark in [false, true] {
-            let p = Paint::themed(theme, dark, crate::Density::Standard, 1.);
-            let m = ButtonTone::Primary.material(p);
-            let tool = Button::icon_only("select", &crate::icons::PENCIL, "Select").active(true).build(p);
-            assert_eq!(tool.children[0].vis.icon.as_ref().unwrap().1, m.ink);
-            assert!(crate::color::wcag(m.ink, p.spec.bg_panel) >= 4.5);
-        }
-    }
-}
-
-#[test]
-fn light_stock_buttons_leave_the_white_field_behind() {
-    for theme in [crate::DirectionTheme::WarmPaper, crate::DirectionTheme::LiveDither] {
-        let p = Paint::themed(theme, false, crate::Density::Standard, 1.);
-        let face = Button::new("New message").build(p);
-        assert_ne!(face.vis.fill, p.spec.bg_control);
-        if theme == crate::DirectionTheme::LiveDither {
-            assert_eq!(face.children[0].key_ref(), Some("grain"));
-        }
-    }
-}
-
-#[test]
-fn braun_primary_shortcut_reads_on_its_own_face() {
-    let p = Paint::themed(crate::DirectionTheme::BraunFunctionalism, true, crate::Density::Standard, 1.);
-    let button = Button::new("Apply").tone(ButtonTone::Primary).shortcut_caps(&["Enter"]).build(p);
-    let caps = button.children.iter().find(|c| c.key_ref() == Some("shortcut")).unwrap();
-    let ink = caps.children[0].children[0].text.as_ref().unwrap().color;
-    let m = ButtonTone::Primary.material(p);
-    assert_eq!(ink, m.ink);
-    assert_eq!(cap_wash(m), ink.alpha(0.10));
-    assert!(crate::color::wcag(ink, rune_kit::over(cap_wash(m), m.fill)) >= 7.);
-}
-
-#[test]
-fn cap_wash_preserves_readable_primary_contrast() {
-    for theme in crate::DirectionTheme::ALL {
-        for dark in [true, false] {
-            let p = Paint::themed(theme, dark, crate::Density::Standard, 1.);
-            let m = ButtonTone::Primary.material(p);
-            let floor = crate::color::wcag(m.ink, m.fill).min(4.5);
-            assert!(crate::color::wcag(m.ink, rune_kit::over(cap_wash(m), m.fill)) >= floor, "{theme:?}");
-        }
-    }
-}
-
-#[test]
-fn tools_keep_their_name_and_speak_the_key_legends() {
-    let p = Paint::new(false, crate::Density::Standard, 2.);
-    let tool = Button::icon_only("compose", &crate::icons::PENCIL, "Compose").circle().active(true).build(p);
-    assert_eq!(tool.label_ref(), Some("Compose"));
-    let action = Button::new("Send").label("Send reply").shortcut_caps(&["Ctrl", "Enter"]).build(p);
-    assert_eq!(action.label_ref(), Some("Send reply  Ctrl Enter"));
-}
-
-#[test]
-fn dark_action_keys_read_against_their_actual_faces() {
-    use crate::DirectionTheme::*;
-    let paint = |theme| Paint::themed(theme, true, crate::Density::Standard, 1.25);
-    let p = paint(BraunFunctionalism);
-    let play = Button::new("Play").size(ButtonSize::Small).tone(ButtonTone::Primary).build(p);
-    let ink = play.children[0].text.as_ref().unwrap().color;
-    for fill in [play.vis.fill, crate::color::srgb(0xff773e)] {
-        assert!(crate::color::wcag(ink, fill) >= 7.);
-    }
-    let p = paint(SwissTypographic);
-    let compose = Button::new("New message").build(p);
-    assert!(crate::color::wcag(compose.vis.fill, crate::surface::control_fill(p, false)) >= 1.3);
-    let p = paint(FrutigerAero);
-    let mute = Button::new("M").size(ButtonSize::Small).tone(ButtonTone::Ghost).active(false).build(p);
-    assert_eq!(mute.vis.fill, ButtonTone::Neutral.material(p).fill);
-    assert!(mute.vis.fill.a > 0. && mute.vis.fill.a < 1.);
-}
-
-#[test]
-fn kinetic_switches_stay_flat_even_when_latched() {
-    for dark in [false, true] {
-        let p = Paint::themed(crate::DirectionTheme::KineticMenu, dark, crate::Density::Standard, 1.25);
-        let raised = |button: Button| button.build(p).children.iter().any(|c| c.key_ref() == Some("shadow-foot"));
-        for active in [false, true] {
-            assert!(!raised(Button::new("M").size(ButtonSize::Small).active(active)));
-        }
-        assert!(raised(Button::new("Play").size(ButtonSize::Small).tone(ButtonTone::Primary)));
-        assert!(raised(Button::new("New message")));
-    }
-}
-
-#[test]
-fn vanguard_primary_caps_match_the_label_and_clear_five_to_one() {
-    for &theme in crate::DirectionTheme::VANGUARD {
-        for dark in [false, true] {
-            let p = Paint::themed(theme, dark, crate::Density::Standard, 2.);
-            let button = Button::new("Report").size(ButtonSize::Small)
-                .tone(ButtonTone::Primary).shortcut_caps(&["Space"]).build(p);
-            let label = button.children.iter().find(|c| c.key_ref() == Some("label")).unwrap();
-            let chord = button.children.iter().find(|c| c.key_ref() == Some("shortcut")).unwrap();
-            let cap = &chord.children[0];
-            let ink = cap.text.as_ref().unwrap_or_else(|| cap.children[0].text.as_ref().unwrap()).color;
-            assert_eq!(ink, label.text.as_ref().unwrap().color);
-            if cap.text.is_none() {
-                assert_eq!(cap.vis.border(), ink.alpha(0.52));
-            }
-            let face = rune_kit::over(button.vis.fill, p.spec.bg_panel);
-            let ratio = crate::color::wcag(ink, rune_kit::over(cap.vis.fill, face));
-            assert!(ratio >= 5., "{theme:?} dark={dark}: {ratio}");
-        }
-    }
-}

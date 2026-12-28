@@ -932,7 +932,7 @@ mod runtime_tests {
             let mut rt = Runtime::new(
                 ScrubNumber::new(62., 0., 100., 1.).unwrap(),
                 |n, cx| {
-                    let p = Paint::from_cx_themed(cx, crate::DirectionTheme::RetroWin95, None, crate::Density::Compact);
+                    let p = Paint::from_cx_themed(cx, crate::DirectionTheme::Computah, None, crate::Density::Compact);
                     col().child(n.build(p, "size", "Size", |n: &mut ScrubNumber| n).w(100.))
                 },
                 (240., 52.),
@@ -1076,9 +1076,9 @@ mod media_tests {
             |s: &Model, _| {
                 let p = Paint::themed(
                     if s.theme {
-                        crate::DirectionTheme::WarmPaper
+                        crate::DirectionTheme::Editorial
                     } else {
-                        crate::DirectionTheme::Lens
+                        crate::DirectionTheme::Studio
                     },
                     s.dark,
                     if s.roomy {

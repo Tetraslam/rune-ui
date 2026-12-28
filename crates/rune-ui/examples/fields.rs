@@ -1,6 +1,6 @@
 //! Headless material proof. Run with `--out target/fields --frames 4`.
 #![forbid(unsafe_code)]
-use rune::{App, AppSpec, Cx, El, ShaderStatus, Tx, col, el, row};
+use rune::{App, AppSpec, Cx, El, ShaderStatus, Tx, col, el};
 use rune_ui::{
     DirectionTheme, Paint,
     color::srgb,
@@ -11,30 +11,23 @@ use std::cell::Cell;
 
 struct State {
     motion: DropMotion,
-    point: rune::Live<[f32; 2]>,
     staged: usize,
-    status: Cell<[ShaderStatus; 3]>,
+    status: Cell<[ShaderStatus; 2]>,
     views: Cell<usize>,
 }
 const SIZE: (f32, f32) = (800., 550.);
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.status.set(field::shaders().map(|spec| cx.shader_status(&spec)));
     s.views.set(s.views.get() + 1);
-    let theme = DirectionTheme::WarmPaper;
+    let theme = DirectionTheme::Dither;
     let p = Paint::from_cx_themed(cx, theme, Some(true), theme.recommended_density());
     let zone = ReactiveDropZone::new("intake", &s.motion, |s: &mut State| &mut s.motion)
         .extensions(&["PDF", "CSV", "XLSX"])
         .staged(s.staged)
-        .build(p, cx.renderer_kind(), |s, _| s.staged += 1, |s, files, _| s.staged += files.len(), |s, _| s.staged = 0);
-    let panel = || el().grow(1.).h_full().clip_rounded(16.);
-    col().w_full().h_full().padding(24.).gap(20.).fill(srgb(0x07090d)).child(zone).child(
-        row()
-            .w_full()
-            .h(208.)
-            .gap(20.)
-            .child(panel().child(field::ink(cx.renderer_kind(), if s.staged == 0 { 0.52 } else { 0.8 })))
-            .child(field::optical_surface(panel().key("optics"), cx.renderer_kind(), &s.point, p.reduced_motion)),
-    )
+        .build(p, cx, |s, _| s.staged += 1, |s, files, _| s.staged += files.len(), |s, _| s.staged = 0);
+    let drafting = Paint::from_cx_themed(cx, DirectionTheme::Drafting, Some(true), p.density);
+    col().w_full().h_full().padding(24.).gap(20.).fill(srgb(0x07090d)).child(zone)
+        .child(el().w_full().h(208.).fill(drafting.spec.bg_panel).child(field::grid_in(drafting, cx.renderer_kind())))
 }
 fn app() -> App<State> {
     App::new(AppSpec {
@@ -45,7 +38,6 @@ fn app() -> App<State> {
             "Fields",
             SIZE,
             || State {
-                point: rune::Live::new([0.42, 0.34]),
                 motion: DropMotion::default(),
                 staged: 0,
                 views: Cell::default(),
@@ -73,25 +65,33 @@ mod tests {
         assert_eq!(rt.wake_deadline(), None);
     }
     #[test]
-    fn held_hover_sleeps() {
+    fn held_hover_only_changes_live_uniforms() {
         let mut rt = app().headless_runtime(SIZE, Env::new(true, 1.));
+        rt.window_focus(true);
         for point in [(0., 0.), (100., 100.), (4., 4.)] {
             rt.pointer_move(point.0, point.1);
             for _ in 0..160 {
                 rt.frame(1. / 120.);
             }
-            quiet(&rt);
+            let phase = rt.state.motion.phase().get();
             let views = rt.state.views.get();
+            assert!(rt.state.motion.next_wake().is_some());
             for _ in 0..120 {
-                rt.frame(1. / 12.);
-                quiet(&rt);
+                rt.frame(1. / 60.);
             }
+            assert_ne!(phase, rt.state.motion.phase().get());
             assert_eq!(rt.state.views.get(), views);
         }
+        rt.window_focus(false);
+        for _ in 0..120 {
+            rt.frame(1. / 60.);
+        }
+        quiet(&rt);
     }
     #[test]
     fn reduced_hover_needs_no_clock() {
         let mut rt = app().headless_runtime(SIZE, Env::new(true, 1.));
+        rt.window_focus(true);
         rt.set_system_reduced_motion(true);
         rt.frame(0.);
         rt.frame(1.);
@@ -113,6 +113,7 @@ mod tests {
     fn drop_and_keyboard_stage_without_submitting() {
         use rune::{Key, KeyEvent, Mods};
         let mut rt = app().headless_runtime(SIZE, Env::new(true, 1.));
+        rt.window_focus(true);
         rt.frame(0.);
         let at = Some((100., 100.));
         rt.drag_files(vec!["sample.csv".into()], at);
@@ -120,7 +121,7 @@ mod tests {
             rt.frame(1. / 60.);
         }
         assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("Release to add files")));
-        quiet(&rt);
+        assert!(rt.state.motion.next_wake().is_some());
         rt.drop_files(vec!["sample.csv".into()], at);
         rt.frame(1. / 60.);
         assert_eq!(rt.state.staged, 1);
@@ -146,6 +147,7 @@ mod tests {
         let mut gpu = app().headless_stepper(HeadlessStepperConfig::default().size(SIZE.0, SIZE.1).scale(1.).fps(60.).settle_passes(0))?;
         // Disable only the diagnostic view replay, not the actual latching path.
         gpu.runtime_mut().check_live_only(false);
+        gpu.runtime_mut().window_focus(true);
         gpu.step_frames(8)?;
         let rest = gpu.read_rgba_buffer()?;
         gpu.runtime_mut().pointer_move(200., 125.);
@@ -159,28 +161,13 @@ mod tests {
         };
         assert!(diff(&rest.bytes, &hover.bytes, 40, 42, 220, 210) > 1000);
         assert!(diff(&zoomed.bytes, &hover.bytes, 40, 42, 220, 210) > 30, "phase froze after zoom");
-        quiet(gpu.runtime());
-        gpu.runtime_mut().pointer_move(500., 410.);
-        gpu.step_frames(75)?;
-        let a = gpu.read_rgba_buffer()?;
-        let views = gpu.state().views.get();
-        gpu.runtime_mut().pointer_move(720., 461.);
-        gpu.step_frames(2)?;
-        let b = gpu.read_rgba_buffer()?;
-        assert_eq!(views, gpu.state().views.get());
-        assert!(diff(&a.bytes, &b.bytes, 430, 320, 300, 180) > 5000);
-        gpu.runtime_mut().click("intake");
-        gpu.step_frames(70)?;
-        let c = gpu.read_rgba_buffer()?;
-        assert!(diff(&b.bytes, &c.bytes, 60, 340, 300, 100) > 5000);
-        assert_eq!(gpu.state().status.get(), [ShaderStatus::Ready; 3]);
+        assert_eq!(diff(&rest.bytes, &hover.bytes, 50, 330, 700, 160), 0, "hover escaped clip");
+        assert_eq!(gpu.state().status.get(), [ShaderStatus::Ready; 2]);
         gpu.runtime_mut().set_renderer_kind(rune::RendererKind::Cpu);
         gpu.runtime_mut().invalidate();
         gpu.step_frames(40)?;
         let control = gpu.read_rgba_buffer()?;
-        for (x, y, w, h) in [(40, 42, 220, 105), (45, 275, 310, 160), (430, 275, 300, 160)] {
-            assert!(diff(&control.bytes, &c.bytes, x, y, w, h) > 1000, "unchanged shader at {x},{y}");
-        }
+        assert!(diff(&control.bytes, &hover.bytes, 40, 42, 220, 105) > 1000);
         Ok(())
     }
 }

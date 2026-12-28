@@ -92,7 +92,7 @@ fn app(disk: FileBackend) -> io::Result<App<Archive>> {
         },
         normalize: Some,
     };
-    let theme = Slot::load("theme", (DirectionTheme::Lens, false), codec, saved, None)
+    let theme = Slot::load("theme", (DirectionTheme::Studio, false), codec, saved, None)
         .ok_or(io::ErrorKind::InvalidData)?;
     let &(direction, dark) = theme.get();
     let ws = WorkspaceState::new(direction, dark);
@@ -119,7 +119,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("field-notes-{}", std::process::id()));
         std::fs::create_dir(&dir)?;
         let disk = FileBackend::new(dir.join("prefs"));
-        for (theme, dark) in [(DirectionTheme::Lens, false), (DirectionTheme::WarmPaper, true)] {
+        for (theme, dark) in [(DirectionTheme::Studio, false), (DirectionTheme::Editorial, true)] {
             let mut rt = app(disk.clone())?.headless_runtime(SIZE, Env::new(dark, 1.));
             rt.state.ws.dark = Some(dark);
             rt.frame(0.);

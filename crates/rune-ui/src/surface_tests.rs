@@ -13,154 +13,83 @@ fn seen(rim: Color, ground: Color) -> f32 {
     lightness(rune_kit::over(rim, ground))
 }
 
-/// `fill` composited over an opaque `backdrop` the way the window blends it (in sRGB).
-fn glass_over(fill: Color, backdrop: Color) -> Color {
-    crate::color::mix_srgb(backdrop, fill.alpha(1.0), fill.a)
-}
-
-/// What a level's surface shows over the page it floats on: its own fill, or its glass over
-/// the blurred page.
-fn ground(level: SurfaceLevel, p: Paint) -> Color {
-    glass_over(level.fill(p), p.k.c.bg_base)
+#[test]
+fn studio_casts_posts_two_shadows_exactly() {
+    for (dark, contact, ambient) in [(false, 0.05, 0.07), (true, 0.40, 0.45)] {
+        let p = Paint::themed(DirectionTheme::Studio, dark, Density::Standard, 2.0);
+        for level in [SurfaceLevel::Panel, SurfaceLevel::Floating, SurfaceLevel::Overlay] {
+            assert_eq!(level.drops(p), [(1.0, 2.0, contact), (10.0, 30.0, ambient)], "{level:?}");
+            let shadows = level.shadows(p);
+            assert_eq!(shadows.len(), 2);
+            assert_eq!(shadows[0].color, p.shadow.alpha(contact), "{level:?} dark {dark}");
+            assert!(shadows.iter().all(|s| s.x == 0.0 && !s.inset));
+        }
+        assert!(SurfaceLevel::Card.shadows(p).is_empty(), "a card lies on its sheet");
+    }
 }
 
 #[test]
-fn every_level_is_lit_from_above_in_both_appearances() {
-    for p in paints() {
+fn computah_throws_one_hard_shadow_and_only_from_what_floats() {
+    for dark in [false, true] {
+        let p = Paint::themed(DirectionTheme::Computah, dark, Density::Standard, 2.0);
         for level in SurfaceLevel::ALL {
-            let (top, bottom) = level.rim(p);
-            let ground = ground(level, p);
-            let (t, b) = (seen(top, ground), seen(bottom, ground));
-            // A card's whisper rim may run flat; it is never lit from below.
-            if level == SurfaceLevel::Card {
-                assert!(t >= b, "{level:?} dark={}: top {t} never darker than bottom {b}", p.dark());
-            } else {
-                assert!(t > b, "{level:?} dark={}: top {t} should read brighter than bottom {b}", p.dark());
+            let shadows = level.shadows(p);
+            assert_eq!(shadows.len(), usize::from(level.floats()), "{level:?}");
+            assert!(shadows.iter().all(|s| (s.x, s.y, s.blur) == (2.0, 2.0, 0.0)), "{level:?}");
+        }
+    }
+}
+
+#[test]
+fn only_floating_things_cast_outside_studio() {
+    for theme in DirectionTheme::ALL.into_iter().filter(|t| *t != DirectionTheme::Studio) {
+        for dark in [false, true] {
+            let p = Paint::themed(theme, dark, Density::Standard, 2.0);
+            for level in SurfaceLevel::ALL {
+                assert_eq!(!level.shadows(p).is_empty(), level.floats(), "{} {level:?}", theme.id());
             }
         }
     }
 }
 
 #[test]
-fn higher_surfaces_cast_longer_shadows() {
-    for p in paints() {
-        let reach = |level: SurfaceLevel| level.drops(p).iter().map(|d| d.0 + d.1).fold(0.0, f32::max);
-        assert!(reach(SurfaceLevel::Card) < reach(SurfaceLevel::Floating));
-        assert!(reach(SurfaceLevel::Floating) < reach(SurfaceLevel::Overlay));
-    }
-}
-
-#[test]
-fn dark_rims_stay_understated_and_firm_up_only_a_little_with_height() {
-    let [dark, _] = paints();
-    let mut last = 0.0;
-    for level in [SurfaceLevel::Card, SurfaceLevel::Panel, SurfaceLevel::Floating, SurfaceLevel::Overlay] {
-        let (top, bottom) = level.rim(dark);
-        // A quiet line, never a glowing edge: no rim's top passes 15% white, and its bottom
-        // stays within a few points of its top so the sides never read as a gradient.
-        assert!(top.a <= 0.15, "{level:?} top {}", top.a);
-        assert!(top.a - bottom.a <= 0.051, "{level:?} {} → {}", top.a, bottom.a);
-        assert!(top.a >= last, "{level:?}: a higher surface's rim is never quieter");
-        last = top.a;
-    }
-}
-
-#[test]
-fn floating_and_overlay_rise_off_the_page_in_dark() {
-    let [dark, light] = paints();
-    for level in [SurfaceLevel::Floating, SurfaceLevel::Overlay] {
-        assert!(lightness(ground(level, dark)) > lightness(SurfaceLevel::Panel.fill(dark)), "{level:?}");
-        // In light the glass is paper: only its rim and shadow say how high it sits.
-        assert!(lightness(ground(level, light)) >= lightness(SurfaceLevel::Panel.fill(light)) - 0.01, "{level:?}");
-    }
-}
-
-#[test]
-fn a_card_sits_gently_lifted_off_the_panel_in_both_appearances() {
-    for p in paints() {
-        let (card, panel) = (SurfaceLevel::Card.fill(p), SurfaceLevel::Panel.fill(p));
-        assert_eq!(card, p.spec.bg_card);
-        assert_eq!(panel, p.spec.bg_panel);
-        let lift = crate::color::delta_e(card, panel);
-        assert!((0.005..0.08).contains(&lift), "dark {}: a card stands {lift:.3} off the panel", p.dark());
-        assert!(SurfaceLevel::Card.drops(p).is_empty(), "dark {}: a card casts no shadow", p.dark());
-        let (top, bottom) = SurfaceLevel::Card.rim(p);
-        assert!(top.a <= 0.09 && bottom.a <= 0.09, "dark {}: rim {} / {}", p.dark(), top.a, bottom.a);
-        let reach = |level: SurfaceLevel| level.drops(p).iter().map(|d| d.0 + d.1).fold(0.0, f32::max);
-        assert!(reach(SurfaceLevel::Overlay) > reach(SurfaceLevel::Panel), "dark {}", p.dark());
-        assert!(SurfaceLevel::Overlay.rim(p).1.a > SurfaceLevel::Card.rim(p).1.a, "dark {}", p.dark());
-    }
-}
-
-#[test]
-fn a_dark_overlay_plainly_floats_above_the_panel_behind_it() {
-    let [dark, _] = paints();
-    let panel = dark.k.c.bg_base;
-    let (overlay, floating) = (ground(SurfaceLevel::Overlay, dark), ground(SurfaceLevel::Floating, dark));
-    assert!(lightness(overlay) > lightness(floating), "overlay {overlay:?} floating {floating:?}");
-    let lift = crate::color::delta_e(overlay, panel);
-    assert!((0.02..0.14).contains(&lift), "a modal stands {lift:.3} off the panel");
-}
-
-#[test]
-fn only_floating_and_overlay_surfaces_are_frosted_glass() {
-    for p in paints() {
-        for level in [SurfaceLevel::Panel, SurfaceLevel::Card] {
-            assert_eq!(level.backdrop_blur(p), None, "{level:?}");
-            assert_eq!(level.fill(p).a, 1.0, "{level:?} stays opaque");
+fn every_edge_is_one_flat_visible_line() {
+    for theme in DirectionTheme::ALL {
+        for dark in [false, true] {
+            let p = Paint::themed(theme, dark, Density::Standard, 2.0);
+            for level in SurfaceLevel::ALL {
+                let (top, bottom) = level.rim(p);
+                assert_eq!(top, bottom, "{} {level:?}", theme.id());
+                let ground = level.fill(p);
+                assert_ne!(seen(top, ground), lightness(ground), "{} {level:?}: the edge shows", theme.id());
+            }
         }
-        let (floating, overlay) = (SurfaceLevel::Floating, SurfaceLevel::Overlay);
-        let (Some(near), Some(high)) = (floating.backdrop_blur(p), overlay.backdrop_blur(p)) else {
-            panic!("the glass levels blur what is behind them");
-        };
-        // A soft blur near the pointer; a tighter one under the overlay, whose dense tint carries
-        // it, so a bright shape behind never spreads into a smudge under its rows.
-        assert!((16.0..=20.0).contains(&near), "floating blur {near}");
-        assert!((10.0..=16.0).contains(&high) && high < near, "overlay blur {high}");
-        // Dense enough to read as a surface, open enough for the window's colour to breathe.
-        for level in [floating, overlay] {
-            let a = level.fill(p).a;
-            assert!((0.90..=0.98).contains(&a), "{level:?} dark={}: alpha {a}", p.dark());
-        }
-        assert!(overlay.fill(p).a > floating.fill(p).a, "an overlay holding a whole task is the denser glass");
     }
 }
 
 #[test]
-fn words_on_the_glass_keep_their_contrast_over_any_backdrop() {
+fn every_surface_is_opaque() {
+    for theme in DirectionTheme::ALL {
+        for dark in [false, true] {
+            let p = Paint::themed(theme, dark, Density::Standard, 2.0);
+            for level in SurfaceLevel::ALL {
+                assert_eq!(level.fill(p).a, 1.0, "{} {level:?}", theme.id());
+            }
+        }
+    }
+}
+
+#[test]
+fn words_keep_their_contrast_on_every_surface() {
     use crate::color::wcag;
-    for p in paints() {
-        let c = &p.k.c;
-        // The page itself, and the harshest thing that could sit behind the glass: a blurred
-        // field of the opposite extreme.
-        let worst = if p.dark() { Color::WHITE } else { Color::BLACK };
-        for level in [SurfaceLevel::Floating, SurfaceLevel::Overlay] {
-            for backdrop in [c.bg_deep, c.bg_base, c.layer_02, worst] {
-                let glass = glass_over(level.fill(p), backdrop);
-                let body = wcag(p.text(), glass);
-                assert!(body >= 7.0, "{level:?} dark={}: body text {body:.2}:1", p.dark());
+    for theme in DirectionTheme::ALL {
+        for dark in [false, true] {
+            let p = Paint::themed(theme, dark, Density::Standard, 2.0);
+            for level in SurfaceLevel::ALL {
+                let fill = level.fill(p);
+                assert!(wcag(p.text(), fill) >= 7.0, "{} {level:?} dark={dark}", theme.id());
+                assert!(wcag(p.muted(), fill) >= 4.5, "{} {level:?} dark={dark}", theme.id());
             }
-            for backdrop in [c.bg_deep, c.bg_base, c.layer_02] {
-                let glass = glass_over(level.fill(p), backdrop);
-                let quiet = wcag(p.muted(), glass);
-                assert!(quiet >= 4.5, "{level:?} dark={}: muted text {quiet:.2}:1", p.dark());
-            }
-        }
-    }
-}
-
-#[test]
-fn a_bright_heading_or_focus_ring_behind_the_overlay_leaves_no_blotch() {
-    use crate::color::delta_e;
-    // The page behind ⌘K: its background, a white heading and a blue focus ring. Through the
-    // overlay's glass, each may tint it no more than a hair apart from the plain page.
-    for p in paints() {
-        let c = &p.k.c;
-        let calm = glass_over(SurfaceLevel::Overlay.fill(p), c.bg_base);
-        for bright in [c.text_base, c.border_focus, Color::WHITE, Color::BLACK] {
-            let smudge = glass_over(SurfaceLevel::Overlay.fill(p), bright);
-            let seen = delta_e(calm, smudge);
-            assert!(seen < 0.035, "dark={}: {bright:?} shows through as {seen:.3}", p.dark());
         }
     }
 }
@@ -197,7 +126,6 @@ fn long_pane(_: &Pane, _: &mut rune::Cx<Pane>) -> rune::El {
         .w_full()
         .h_full()
         .child(crate::settings::SettingsShell::new("General", body).build(p))
-        .child(apply(rune::col().key("glass").size(80.0, 40.0), p, SurfaceLevel::Floating, 8.0))
 }
 
 #[test]
@@ -207,9 +135,6 @@ fn the_header_rule_follows_the_body_scroll_without_a_view_rebuild() {
     let info = |rt: &rune::Runtime<Pane>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
     let rule = |rt: &rune::Runtime<Pane>| info(rt, "header-rule").map(|e| e.opacity);
     assert_eq!(rule(&rt), Some(0.0), "at rest the header and body are one sheet");
-    let glass = info(&rt, "glass").map(|e| e.backdrop_blur);
-    let p = Paint::new(true, Density::Standard, 2.0);
-    assert_eq!(glass, SurfaceLevel::Floating.backdrop_blur(p), "floating surfaces frost what is behind");
     rt.update(|_, tx| tx.scroll_to_y("body", 400.0));
     for at in 1..=30 {
         rt.frame(at as f64 / 60.0);
@@ -271,15 +196,13 @@ fn a_control_field_lights_a_step_while_active_and_keeps_its_contact_line() {
 }
 
 #[test]
-fn a_control_rim_is_lit_from_above_and_quieter_than_a_floating_surface() {
-    for p in paints() {
-        // The field's own wash is translucent: what the rim sits on is that wash over the card.
-        let ground = rune_kit::over(control_fill(p, false), p.k.c.bg_base);
-        let (top, bottom) = control_rim(p);
-        assert!(seen(top, ground) > seen(bottom, ground), "dark: {}", p.dark());
-        let (floating_top, _) = SurfaceLevel::Floating.rim(p);
-        assert!(top.a <= floating_top.a + 0.021, "a field's rim never outshines a popover's");
-    }
+fn a_key_legend_is_eighteen_points_with_a_five_point_corner_and_a_lip() {
+    let p = Paint::themed(DirectionTheme::Studio, false, Density::Standard, 2.0);
+    let caps = mini_caps(p, "keys", &["k"], KBD_H);
+    let cap = &caps.children[0];
+    assert_eq!((KBD_H, KBD_RADIUS), (18.0, 5.0));
+    assert_eq!(cap.vis.fill, p.spec.bg_card);
+    assert_eq!(cap.vis.shadows.len(), 1, "one lip");
 }
 
 #[test]
@@ -330,8 +253,7 @@ fn rims_paint_the_same_edge_whichever_way_the_window_blends() {
         for level in SurfaceLevel::ALL {
             let (a_top, a_bottom) = level.rim(srgb);
             let (l_top, l_bottom) = linear(|| level.rim(linear_p));
-            assert!((a_top, a_bottom) != (l_top, l_bottom), "{level:?} dark={dark}: a linear window re-solves the rim");
-            let ground = ground(level, srgb);
+            let ground = level.fill(srgb);
             for (authored, resolved) in [(a_top, l_top), (a_bottom, l_bottom)] {
                 let want = srgb_pixel(authored, ground);
                 let got = linear_over(resolved, ground);
@@ -340,15 +262,6 @@ fn rims_paint_the_same_edge_whichever_way_the_window_blends() {
             }
         }
     }
-}
-
-#[test]
-fn in_an_srgb_window_the_rims_are_the_alphas_they_were_authored_as() {
-    let [dark, light] = paints();
-    let (top, bottom) = SurfaceLevel::Overlay.rim(dark);
-    assert_eq!((top, bottom), (Color::WHITE.alpha(0.15), Color::WHITE.alpha(0.10)), "sRGB blending is the identity");
-    let (top, bottom) = SurfaceLevel::Card.rim(light);
-    assert_eq!((top, bottom), (Color::BLACK.alpha(0.08), Color::BLACK.alpha(0.08)));
 }
 
 #[test]
@@ -369,7 +282,6 @@ fn controls_and_their_shadows_are_blend_correct_too() {
         let ground = page;
         let (a_top, a_bottom) = control_rim(srgb);
         let (l_top, l_bottom) = linear(|| control_rim(linear_p));
-        assert_ne!((a_top, a_bottom), (l_top, l_bottom));
         for (authored, resolved) in [(a_top, l_top), (a_bottom, l_bottom)] {
             let off = crate::color::delta_e(linear_over(resolved, ground), srgb_pixel(authored, ground));
             assert!(off < 0.01, "a control's rim keeps its pixel: {off:.4}");

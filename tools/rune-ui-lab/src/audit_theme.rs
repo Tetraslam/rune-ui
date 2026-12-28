@@ -1,8 +1,8 @@
 use crate::Appearance;
 use rune::{Color, Env, Runtime};
 use rune_ui::{
-    Density, DirectionTheme, Paint, Selection, TreeView,
-    color::{luminance, wcag},
+    Density, DirectionTheme, Paint, Selection, SpecimenPalette, TreeView,
+    color::wcag,
     tree::{Node, TreeModel},
 };
 
@@ -35,9 +35,6 @@ fn selected(p: Paint) -> Option<(Color, Color)> {
         .find(|e| e.role == "treeitem")?;
     Some((row.fill, label.text_color?))
 }
-fn bevel(steps: [f32; 4]) -> bool {
-    steps.windows(2).all(|pair| pair[0] - pair[1] >= 0.035)
-}
 fn ground(fill: Color, ink: Color, paper: Color, rules: bool) -> bool {
     wcag(ink, fill) >= 4.5 && (rules || wcag(fill, paper) >= 1.25)
 }
@@ -52,39 +49,49 @@ fn drift(fill: Color, ink: Color) -> Option<(f32, f32)> {
     let dc = (c - other).abs();
     (c > 0.14 && (dc > 0.05 || dh > 12.)).then_some((dc, dh))
 }
+/// Specimen is one direction with many palettes; all of this appearance's must hold.
+fn paints(theme: DirectionTheme, a: Appearance) -> Vec<(&'static str, Paint)> {
+    if theme != DirectionTheme::Specimen {
+        let p = Paint::themed(theme, a.dark, Density::Standard, a.scale);
+        return vec![("palette", p)];
+    }
+    SpecimenPalette::ALL
+        .iter()
+        .filter(|palette| palette.dark() == a.dark)
+        .map(|&palette| {
+            let p = Paint::themed_with_palette(theme, a.dark, Density::Standard, a.scale, palette);
+            (palette.id(), p)
+        })
+        .collect()
+}
 pub fn check(theme: DirectionTheme, a: Appearance, out: &mut Vec<String>) {
-    let p = Paint::themed(theme, a.dark, Density::Standard, a.scale);
-    let s = p.spec;
-    if theme == DirectionTheme::RetroWin95 {
-        let steps = [s.bevel_light, s.bg_panel, s.bevel_dark, s.border_strong].map(luminance);
-        if !bevel(steps) {
+    for (id, p) in paints(theme, a) {
+        let s = p.spec;
+        if let Some((dc, dh)) = drift(p.accent_fill(), p.accent()) {
+            out.push(format!("{id}: [PALETTE_COLLISION] accent fill/ink: chroma delta={dc:.4} (max 0.05), hue delta={dh:.2}° (max 12°)"));
+        }
+        let rules = s.idiom.selection == Selection::Rules;
+        let Some((fill, ink)) = selected(p) else {
             out.push(format!(
-                "palette: [BEVEL_MONOTONICITY] bevel: {steps:?} need descending steps >= 0.035"
+                "{id}: [TREE_SELECTION_GROUND] missing selected probe row or ink"
+            ));
+            continue;
+        };
+        if !ground(fill, ink, s.bg_sidebar, rules) {
+            out.push(format!(
+                "{id}: [TREE_SELECTION_GROUND] treeitem: ink/fill={:.3} need 4.5, fill/sidebar={:.3} need {}",
+                wcag(ink, fill),
+                wcag(fill, s.bg_sidebar),
+                if rules { "Rules exemption" } else { "1.25" }
             ));
         }
-    }
-    if let Some((dc, dh)) = drift(p.accent_fill(), p.accent()) {
-        out.push(format!("palette: [PALETTE_COLLISION] accent fill/ink: chroma delta={dc:.4} (max 0.05), hue delta={dh:.2}° (max 12°)"));
-    }
-    let rules = s.idiom.selection == Selection::Rules;
-    let Some((fill, ink)) = selected(p) else {
-        out.push("palette: [TREE_SELECTION_GROUND] missing selected probe row or ink".into());
-        return;
-    };
-    if !ground(fill, ink, s.bg_sidebar, rules) {
-        out.push(format!(
-            "palette: [TREE_SELECTION_GROUND] treeitem: ink/fill={:.3} need 4.5, fill/sidebar={:.3} need {}",
-            wcag(ink,fill), wcag(fill,s.bg_sidebar), if rules {"Rules exemption"}else{"1.25"}
-        ));
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn collapsed_bevel_and_accent() {
-        assert!(!bevel([1., 0.4, 0., 0.]));
-        assert!(bevel([1., 0.4, 0.1, 0.]));
+    fn accent_drift_and_ground() {
         let red = rune_ui::color::srgb(0xff3b30);
         assert!(drift(red, rune_ui::color::srgb(0xf07065)).is_some());
         assert!(drift(red, red).is_none());
@@ -94,14 +101,21 @@ mod tests {
     }
     #[test]
     fn selection_probe_realizes_all_skins() {
-        for &theme in crate::VANGUARD {
+        for theme in DirectionTheme::ALL {
             for dark in [false, true] {
-                let p = Paint::themed(theme, dark, Density::Standard, 2.);
-                let (fill, ink) = selected(p).unwrap();
-                assert!(
-                    fill.a > 0.99 && ink.a > 0.99,
-                    "{theme:?} {dark} {fill:?} {ink:?}"
-                );
+                let a = Appearance {
+                    dark,
+                    ..Default::default()
+                };
+                let paints = paints(theme, a);
+                assert!(!paints.is_empty(), "{theme:?} {dark}");
+                for (id, p) in paints {
+                    let (fill, ink) = selected(p).unwrap();
+                    assert!(
+                        fill.a > 0.99 && ink.a > 0.99,
+                        "{theme:?} {id} {dark} {fill:?} {ink:?}"
+                    );
+                }
             }
         }
     }

@@ -1,40 +1,28 @@
 //! How a direction answers the hand: what a hover looks like, how a press travels, where the
-//! keyboard's ring sits. One uniform grey overlay would make every direction the same machine;
-//! here each state is drawn in the direction's own material.
+//! keyboard's ring sits.
 //!
-//! - **Hover echoes the selection.** A row under the pointer shows a quieter form of what it
-//!   would look like selected: a dashed key line where selection is an outline, a faint bar
-//!   where it is a bar, hairlines where it is rules, a hollow pointer where it is a cursor.
-//!   The two operating systems from before hover existed (Windows 95, System 7) show none.
-//! - **Press is the material giving.** Studio controls squeeze, hard-offset ones sink into
-//!   their shadow, bevels invert, gels darken ([`crate::motion::tactile_press`]).
-//! - **Focus is the direction's own line.** A two-point accent halo in studio directions, a
-//!   heavy black frame in brutalist ones, a one-point inner rectangle in 1995.
+//! - **Dither** sweeps its lit ink in from the leading edge with the field's dots
+//!   behind it, ignites the rim and lights the glyph. Copy stays on a flat, checked colour.
+//! - **Computah** reverses, ink for paper, in the frame the pointer arrives.
+//! - **Drafting** rules the row off with one device pixel.
+//! - **Studio, Editorial and Specimen** wash toward the ink.
 //! - **Reduce Motion** lands every state at once; nothing here depends on travel to be read.
 
-use rune::{Anim, Color, Curve, Easing, El, el};
+use rune::{Anim, AnimExt, Color, Curve, Easing, El, Shadow, el};
 
-use crate::ornament;
-use crate::theme::{MotionProfile, Paint, Selection, SurfaceStyle};
+use crate::DirectionTheme::{self, Computah, Dither, Drafting};
+use crate::color::mix_srgb;
+use crate::reactive_field::{FieldInks, dots};
+use crate::theme::Paint;
 
 /// The keyboard ring a direction draws: `(width, offset from the edge, colour)`.
 pub fn ring(p: Paint) -> (f32, f32, Color) {
     let s = p.spec;
-    match s.surface_style {
-        SurfaceStyle::StudioLit | SurfaceStyle::SoftBloom => (2.0, 2.0, s.focus),
-        // A soft halo the width of the gel's own glow.
-        SurfaceStyle::AquaGloss => (3.0, 0.0, s.focus.alpha(0.78)),
-        // A second black frame, standing clear of the first.
-        // (On a dark ground the black frame cannot be seen, so the second one is the ink's.)
-        SurfaceStyle::HardOffset => {
-            let seen = crate::color::wcag(s.border_strong, s.bg_panel) >= 2.4;
-            (2.0, 3.0, if seen { s.border_strong } else { s.ink })
-        }
-        // The inner focus rectangle of a 1995 push button.
-        SurfaceStyle::BevelClassic => (1.0, -4.0, s.ink),
-        SurfaceStyle::PixelStep => (2.0, 3.0, s.ink),
-        SurfaceStyle::TechnicalHairline => (1.0, 3.0, s.focus),
-        SurfaceStyle::PrintOutline => (1.5, 2.5, s.focus),
+    match p.theme {
+        DirectionTheme::Studio | DirectionTheme::Editorial => (2.0, 2.0, s.focus),
+        DirectionTheme::Specimen | Drafting => (1.0, 3.0, s.focus),
+        Computah => (2.0, 2.0, s.ink),
+        Dither => (1.5, 2.0, FieldInks::of(p.dark()).rim),
     }
 }
 
@@ -50,63 +38,91 @@ pub fn ring_offset(p: Paint, nudge: f32) -> f32 {
 /// puts it (negative for a ring that must sit inside).
 pub fn focus_ring(el: El, p: Paint, nudge: f32) -> El {
     let (width, _, color) = ring(p);
-    let offset = ring_offset(p, nudge);
-    if p.theme == crate::DirectionTheme::RetroWin95 && let Some(key) = el.key_ref() {
-        // The tile is exactly two device pixels wide, including on fractional displays.
-        let width = p.hair;
-        thread_local! {
-            static DOTS: rune::Pixels = rune::Pixels::from_rgba(2, 2, vec![
-                255,255,255,255, 0,0,0,0, 0,0,0,0, 255,255,255,255,
-            ]);
-        }
-        let inset = Some((-offset).max(2.));
-        let pixel = DOTS.with(Clone::clone);
-        let edge = |name, l, t, r, b| rune::el().key(name).pin(l, t, r, b)
-            .pixels_tile(&pixel, [2. * width; 2]).pixels_tint(color).image_filter(rune::ImageFilter::Nearest);
-        let reveal = if p.reduced_motion { Anim::INSTANT } else { Curve::tween(0.055, Easing::EASE_OUT).into() };
-        let dots = rune::el().key("focus-dots").pin(inset, inset, inset, inset)
-            .group_focus_within(key.to_owned()).group_opacity(0., 1.).group_motion(reveal, reveal)
-            .a11y_hidden()
-            .child(edge("t", Some(0.), Some(0.), Some(0.), None).h(width))
-            .child(edge("b", Some(0.), None, Some(0.), Some(0.)).h(width))
-            .child(edge("l", Some(0.), Some(0.), None, Some(0.)).w(width))
-            .child(edge("r", None, Some(0.), Some(0.), Some(0.)).w(width));
-        return el.no_focus_ring().child(dots);
-    }
-    el.focus_ring(width, offset, color)
+    el.focus_ring(width, ring_offset(p, nudge), color)
 }
 
-/// The curves a hover arrives and leaves on: a quick rise, a short decay out, and no decay at
-/// all in directions that cut or under Reduce Motion.
+/// The curves a hover arrives and leaves on: a quick rise and a short decay, or neither under
+/// Reduce Motion. A ground that reverses under its copy never uses them; it cuts.
 pub fn hover_curves(p: Paint) -> (Anim, Anim) {
     let out = p.spec.motion.hover_out();
     if p.reduced_motion || out <= 0.0 {
         return (Anim::INSTANT, Anim::INSTANT);
     }
-    let arrive = match p.spec.motion {
-        // Light takes a moment to pool.
-        MotionProfile::Dreamy => Curve::tween(0.09, Easing::EASE_OUT).into(),
-        _ => Curve::tween(0.055, Easing::EASE_OUT).into(),
+    let ease = |secs| Curve::tween(secs, Easing::EASE_OUT).into();
+    // The curtain is the one hover with distance to cover.
+    if p.theme == Dither { (ease(0.18), ease(0.14)) } else { (ease(0.055), ease(out)) }
+}
+
+/// The colour a Dither curtain lays over `ground`. Dark takes the field's lit ink whole; Light
+/// takes a wash of the rim, so copy keeps its own ink while the edge passes under it.
+pub(crate) fn curtain(p: Paint, ground: Color) -> Color {
+    let inks = FieldInks::of(p.dark());
+    if p.dark() { inks.lit } else { mix_srgb(ground, inks.rim, 0.16) }
+}
+
+/// Steps the curtain crosses its host in.
+const FOLDS: u8 = 8;
+
+/// A layer that sweeps `fill` in from the leading edge while the nearest hover group is lit,
+/// clipped to `radius`. Put it before the host's content. `fill` must be opaque: each fold lies
+/// over the ones before it, so no seam can show between them.
+///
+/// The folds never move or scale. They light in turn, so Reduce Motion lands on the same tree.
+/// Neither this layer nor its parents may be `inert`: Rune holds an inert member's own
+/// `group_motion` at rest.
+pub(crate) fn sweep(p: Paint, fill: Color, radius: f32) -> El {
+    let (arrive, leave) = hover_curves(p);
+    let grain = FieldInks::of(p.dark()).rim.alpha(if p.dark() { 0.10 } else { 0.12 });
+    let fold = |i: u8| {
+        let arrive = if p.reduced_motion {
+            arrive
+        } else {
+            Curve::tween(0.07, Easing::EASE_OUT).delay(0.014 * f32::from(i))
+        };
+        el().key(format!("fold-{i}"))
+            .absolute(0.0, 0.0)
+            .w_frac(f32::from(i + 1) / f32::from(FOLDS))
+            .h_full()
+            .fill(fill)
+            .group_opacity(0.0, 1.0)
+            .group_motion(arrive, leave)
     };
-    (arrive, Curve::tween(out, Easing::EASE_OUT).into())
+    let host = el().key("curtain").absolute(0.0, 0.0).w_full().h_full().a11y_hidden();
+    p.corner(host, radius)
+        .clip_rounded(p.round(radius))
+        .group_opacity(0.0, 1.0)
+        .children((0..FOLDS).map(fold))
+        .child(dots(grain).key("curtain-grain"))
 }
 
-/// Whether rows answer the pointer at all. Windows 95 and System 7 lists do not: the pointer
-/// is the feedback, and a list that lights under it reads as a later decade.
-pub fn rows_hover(p: Paint) -> bool {
-    !(matches!(p.spec.surface_style, SurfaceStyle::BevelClassic | SurfaceStyle::PixelStep)
-        && p.spec.idiom.selection == Selection::Invert
-        && p.spec.bg_well.is_some())
-        && !is_system7(p)
+/// Dither's ignited rim and its soft halo, lit by the nearest hover group. Unclipped.
+pub(crate) fn halo(p: Paint, radius: f32) -> El {
+    let rim = FieldInks::of(p.dark()).rim;
+    let face = el().key("halo").absolute(0.0, 0.0).w_full().h_full().inert().a11y_hidden();
+    p.corner(face, radius)
+        .border(p.hair.max(1.0), rim.alpha(if p.dark() { 0.40 } else { 0.55 }))
+        .box_shadow(Shadow { blur: 30.0, spread: -8.0, color: rim.alpha(0.20), ..Shadow::default() })
+        .group_opacity(0.0, 1.0)
 }
 
-fn is_system7(p: Paint) -> bool {
-    p.spec.idiom.header == crate::theme::HeaderStyle::Striped
+/// A glyph that takes the rim's light while its hover group is lit. For a neutral ground only.
+pub(crate) fn glint(glyph: El, p: Paint) -> El {
+    if p.theme == Dither { glyph.group_color(FieldInks::of(p.dark()).rim) } else { glyph }
 }
 
-/// Dresses an unselected `row` (not yet given its content) to answer the pointer in the
-/// direction's own idiom. Call it where [`ornament::selected`] would be called for the
-/// selected row: the shapes it adds lie under the row's children.
+/// Sets every piece of copy and every glyph under `el` to `ink` while its hover group is lit,
+/// for a host whose ground reverses. Anything on an opaque chip of its own keeps its ink.
+pub(crate) fn reversed(mut el: El, ink: Color) -> El {
+    if el.vis.fill.a > 0.5 {
+        return el;
+    }
+    el.children = std::mem::take(&mut el.children).into_iter().map(|child| reversed(child, ink)).collect();
+    if el.text.is_some() || el.vis.icon.is_some() { el.group_color(ink) } else { el }
+}
+
+/// Dresses an unselected `row` (not yet given its content) to answer the pointer. Call it where
+/// [`crate::ornament::selected`] would be called for the selected row: the shapes it adds lie
+/// under the row's children.
 pub fn hover_row(row: El, p: Paint, radius: f32) -> El {
     hover_echo(row.hover_group(), p, radius)
 }
@@ -114,149 +130,121 @@ pub fn hover_row(row: El, p: Paint, radius: f32) -> El {
 /// [`hover_row`] for a row inside a hover group of its own making (a navigation item whose hit
 /// area is larger than what it paints): the same shapes, lit by the nearest group.
 pub fn hover_echo(row: El, p: Paint, radius: f32) -> El {
-    if !rows_hover(p) {
-        return p.corner(row, radius);
-    }
-    let s = p.spec;
-    let (arrive, leave) = if !p.reduced_motion && p.spec.motion == MotionProfile::Instant {
-        let quick = Curve::tween(0.05, Easing::EASE_OUT).into();
-        (quick, quick)
-    } else { hover_curves(p) };
-    // Hover is never the selection again at half strength: it is a mark of its own, and it
-    // stands a point clear of its neighbours so a hovered row never joins a selected one.
-    let under = |key: &str| el().key(key.to_owned()).pin(Some(0.0), Some(CLEAR), Some(0.0), Some(CLEAR)).a11y_hidden();
-    let lit = |shape: El, strength: f32| shape.group_opacity(0.0, strength).group_motion(arrive, leave);
-    let tint = s.ink.alpha(if p.dark() { 0.07 } else { 0.045 });
-    // A locator in the margin: a short upright stroke at the row's leading edge.
-    let tick = |color: Color, w: f32| el().key("hover-tick").pin(Some(0.0), Some(6.0), None, Some(6.0)).w(w).fill(color).a11y_hidden();
-    // The group's own track carries the curve; the shapes follow it.
+    let (arrive, leave) = hover_curves(p);
+    // The group's own track carries the curve; the shapes follow it. They stand a point clear
+    // of their neighbours, so a hovered row never joins a selected one.
     let row = p.corner(row, radius).hover_motion(arrive, leave);
-    match s.idiom.selection {
-        // Selection is a wash of the accent; hover is the paper going a shade toward the ink.
-        Selection::Wash => row.child(lit(p.corner(under("hover-wash"), radius).fill(tint), 1.0)),
-        // Selection reverses the row; hover only points at it from the margin.
-        // (With the faintest tint behind it, so the row is found on pale grounds too.)
-        Selection::Invert => row
-            .child(lit(p.corner(under("hover-tint"), radius.min(s.radii.sm)).fill(s.ink.alpha(if p.dark() { 0.09 } else { 0.06 })), 1.0))
-            .child(lit(tick(s.ink, s.border_width.max(2.0)), 1.0)),
-        // Selection owns the bar; hover is the neutral tint alone.
-        Selection::Bar => row.child(lit(under("hover-wash").fill(tint), 1.0)),
-        // Selection is the key line; hover is a flat tint inside where the line would be.
-        Selection::Outline => {
-            let inset = s.border_width.max(1.0) + 1.0;
-            row.child(lit(p.corner(el().key("hover-tint").pin(Some(inset), Some(inset), Some(inset), Some(inset)).a11y_hidden(), (radius - inset).max(0.0)).fill(s.accent.alpha(0.10)), 1.0))
-        }
-        // The slab's own backing, come forward on its lean before the slab does.
-        // (As an outline, so it shows on the red rail and the white page alike and never covers copy.)
-        Selection::Slab => row.child(lit(under("hover-slab").border(2.0, s.ink).slant(ornament::LEAN), 0.9)),
-        // Selection is ruled off; hover is the paper shifting between where the rules would be.
-        Selection::Rules => row.child(lit(under("hover-shift").fill(tint), 1.0)),
-        // The cursor, hollow: where it would land.
-        Selection::Cursor => row.child(lit(
-            el().key("hover-cursor").absolute(2.0, 0.0).h_full().center().a11y_hidden().child(ornament::pointer_hollow(s.ink)),
-            1.0,
-        )),
-        // Selection is a stroke of the marker across the row; hover is a tick of it.
-        Selection::Marker => row.child(lit(
-            // A dab of the marker in the margin, where a hand would tick the line.
-            el().key("hover-dab").pin(Some(3.0), Some(7.0), None, Some(7.0)).w(4.0).radius(2.0).fill(s.accent).rotate(ornament::TILT * 4.0).a11y_hidden(),
-            0.8,
-        )),
-        // The reticle closing in: the two leading corners only, inside the row.
-        Selection::Brackets => {
-            let w = s.border_width.max(1.0);
-            row.child(lit(el().key("hover-tl").pin(Some(3.0), Some(3.0), None, None).size(6.0, 6.0).border_sides([w, 0.0, 0.0, w], s.ink).a11y_hidden(), 0.7))
-                .child(lit(el().key("hover-bl").pin(Some(3.0), None, None, Some(3.0)).size(6.0, 6.0).border_sides([0.0, 0.0, w, w], s.ink).a11y_hidden(), 0.7))
-        }
-        // Selection is a lit gel; hover is a catchlight along the top edge of clear glass.
-        Selection::Gloss => row
-            .child(lit(p.corner(under("hover-glass"), radius).fill(Color::WHITE.alpha(if p.dark() { 0.05 } else { 0.30 })), 1.0))
-            .child(lit(
-                el().key("hover-glint").pin(Some(radius.max(4.0)), Some(CLEAR), Some(radius.max(4.0)), None).h(1.0).fill(Color::WHITE.alpha(if p.dark() { 0.35 } else { 0.9 })).a11y_hidden(),
-                1.0,
-            )),
+    let under = el().key("hover-wash").pin(Some(0.0), Some(1.0), Some(0.0), Some(1.0)).a11y_hidden();
+    let tint = p.text().alpha(if p.dark() { 0.07 } else { 0.045 });
+    match p.theme {
+        Dither => row.child(under.child(sweep(p, curtain(p, p.spec.bg_panel), radius))),
+        Drafting => row.child(
+            under.fill(tint).border_sides([p.hair, 0.0, p.hair, 0.0], p.text().alpha(0.28)).group_opacity(0.0, 1.0),
+        ),
+        // The caller's copy cannot be reversed from here, so the ground stays paper.
+        Computah => row.child(under.fill(p.text().alpha(0.10)).group_opacity(0.0, 1.0)),
+        _ => row.child(p.corner(under, radius).fill(tint).group_opacity(0.0, 1.0)),
     }
 }
 
-/// How far a hover mark stands clear of the row above and below.
-const CLEAR: f32 = 1.0;
-
-/// Gives a pressable control `el` the direction's hover and press over its own fill: an ink
-/// overlay in studio directions, a change of line in drawn ones, a change of light in glossy
-/// ones, and nothing but the press in the two old operating systems.
+/// Gives a pressable control `el` the direction's hover and press over its own fill, whatever
+/// its content: only a press may reverse the ink, because only a press reaches copy inside.
 pub fn control(el: El, p: Paint, hover: Color, pressed: Color) -> El {
     let s = p.spec;
     let (arrive, leave) = hover_curves(p);
-    let el = match s.surface_style {
-        // 1995: a button does not know the pointer is there until it is pressed.
-        SurfaceStyle::BevelClassic => return el,
-        SurfaceStyle::PixelStep => return invert(el.hover(hover), p),
-        SurfaceStyle::AquaGloss | SurfaceStyle::SoftBloom => el.hover_brightness(1.06).press_brightness(0.93),
-        // Print and instruments have two states of ink: held, the control reverses.
-        SurfaceStyle::TechnicalHairline | SurfaceStyle::PrintOutline => {
-            return invert(el.hover(hover).hover_border(s.ink).hover_motion(arrive, leave), p);
-        }
-        SurfaceStyle::HardOffset => el.hover(hover).press(pressed),
-        // A studio surface in a direction that cuts (a receipt, a title card) is still print.
-        SurfaceStyle::StudioLit if s.motion == MotionProfile::Instant => return invert(el.hover(hover), p),
-        SurfaceStyle::StudioLit => el.hover(hover).press(pressed),
-    };
-    el.hover_motion(arrive, leave)
-}
-
-/// A held control reverses, ink for paper, in the frame it is pressed.
-fn invert(el: El, p: Paint) -> El {
-    let s = p.spec;
-    // (An opaque overlay over the fill: a replacement fill does not show through a hover overlay.)
-    el.press(s.ink).press_color(s.bg_panel).press_border(s.ink).press_motion(Anim::INSTANT, Anim::INSTANT)
+    match p.theme {
+        Computah => el
+            .hover(s.ink.alpha(0.10))
+            .press(s.ink)
+            .press_color(s.bg_panel)
+            .press_border(s.ink)
+            .press_motion(Anim::INSTANT, Anim::INSTANT),
+        Drafting => el.hover(hover).hover_border(s.ink).press(pressed),
+        _ => el.hover(hover).press(pressed),
+    }
+    .hover_motion(arrive, leave)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{Density, DirectionTheme};
+    use crate::theme::Density;
+
+    fn paints() -> impl Iterator<Item = Paint> {
+        DirectionTheme::ALL
+            .into_iter()
+            .flat_map(|theme| [false, true].map(|dark| Paint::themed(theme, dark, Density::Standard, 2.0)))
+    }
 
     #[test]
     fn every_direction_has_a_ring_that_can_be_seen() {
-        for theme in DirectionTheme::ALL {
-            for dark in [false, true] {
-                let p = Paint::themed(theme, dark, Density::Standard, 2.0);
-                let (width, _, color) = ring(p);
-                assert!(width >= 1.0, "{}", theme.id());
-                let seen = rune_kit::over(color, p.spec.bg_panel);
-                let contrast = crate::color::wcag(seen, p.spec.bg_panel);
-                assert!(contrast >= 2.4, "{} dark={dark}: ring contrast {contrast:.2}", theme.id());
-            }
+        for p in paints() {
+            let (width, _, color) = ring(p);
+            assert!(width >= 1.0);
+            let contrast = crate::color::wcag(rune_kit::over(color, p.spec.bg_panel), p.spec.bg_panel);
+            assert!(contrast >= 2.4, "{} dark={}: ring contrast {contrast:.2}", p.theme.id(), p.dark());
         }
     }
 
     #[test]
     fn a_ring_asked_inside_stays_inside() {
-        for theme in DirectionTheme::ALL {
-            let p = Paint::themed(theme, false, Density::Standard, 2.0);
-            let _ = focus_ring(rune::row().key("r"), p, -2.0);
+        for p in paints() {
             assert!(ring_offset(p, -2.0) <= -2.0);
             assert!(ring_offset(p, 0.0) >= ring(p).1);
         }
     }
 
     #[test]
-    fn hover_decays_only_where_the_direction_moves() {
-        let cut = Paint::themed(DirectionTheme::RawText, false, Density::Standard, 2.0);
-        assert_eq!(hover_curves(cut), (Anim::INSTANT, Anim::INSTANT));
-        let studio = Paint::themed(DirectionTheme::BraunFunctionalism, false, Density::Standard, 2.0);
-        assert_ne!(hover_curves(studio).1, Anim::INSTANT);
-        assert_eq!(hover_curves(studio.with_reduced_motion(true)), (Anim::INSTANT, Anim::INSTANT));
-        assert!(!rows_hover(Paint::themed(DirectionTheme::RetroWin95, false, Density::Standard, 2.0)));
-        assert!(!rows_hover(Paint::themed(DirectionTheme::RetroClassicMac, false, Density::Standard, 2.0)));
-        assert!(rows_hover(cut));
+    fn hover_lands_at_once_only_under_reduced_motion() {
+        for p in paints() {
+            assert_eq!(hover_curves(p.with_reduced_motion(true)), (Anim::INSTANT, Anim::INSTANT));
+            assert_ne!(hover_curves(p).1, Anim::INSTANT);
+        }
     }
 
     #[test]
-    fn every_idiom_dresses_a_hovered_row() {
-        for theme in DirectionTheme::ALL {
-            for dark in [false, true] {
-                let p = Paint::themed(theme, dark, Density::Standard, 2.0);
+    fn copy_reads_on_the_curtain_from_edge_to_edge() {
+        for dark in [false, true] {
+            let p = Paint::themed(Dither, dark, Density::Standard, 2.0);
+            for ground in [p.spec.bg_panel, p.spec.bg_control, p.spec.bg_card] {
+                let contrast = crate::color::wcag(p.text(), curtain(p, ground));
+                assert!(contrast >= 7.0, "dark={dark}: {contrast:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_fold_lights_under_the_pointer_and_leaves_with_it() {
+        for reduced in [false, true] {
+            let p = Paint::themed(Dither, true, Density::Standard, 2.0).with_reduced_motion(reduced);
+            let view = |p: &Paint, _: &mut rune::Cx<Paint>| {
+                rune::col().size(200.0, 80.0).child(hover_row(rune::row().key("row").h(28.0), *p, 6.0))
+            };
+            let mut rt = rune::Runtime::new(p, view, (200.0, 80.0), rune::Env::new(true, 2.0));
+            let mut folds = |x: f32, y: f32| -> Vec<f32> {
+                rt.pointer_move(x, y);
+                (0..60).for_each(|_| _ = rt.frame(1.0 / 60.0));
+                let lit = |e: &rune::ElementInfo| e.key.as_deref().is_some_and(|k| k.starts_with("fold-"));
+                rt.elements().iter().filter(|e| lit(e)).map(|e| e.opacity).collect()
+            };
+            assert_eq!(folds(100.0, 70.0), [0.0; FOLDS as usize]);
+            assert_eq!(folds(100.0, 14.0), [1.0; FOLDS as usize], "reduced={reduced}");
+            assert_eq!(folds(100.0, 70.0), [0.0; FOLDS as usize]);
+        }
+    }
+
+    #[test]
+    fn a_reversed_row_leaves_opaque_chips_alone() {
+        let chip = rune::row().fill(Color::WHITE).child(rune::text("3"));
+        let row = reversed(rune::row().child(rune::text("Ada")).child(chip), Color::BLACK);
+        assert_eq!(row.children[0].vis.cold.group_color, Some(Color::BLACK));
+        assert_eq!(row.children[1].children[0].vis.cold.group_color, None);
+    }
+
+    #[test]
+    fn every_direction_dresses_rows_and_controls() {
+        for p in paints() {
+            for p in [p, p.with_reduced_motion(true)] {
                 let _ = hover_row(rune::row().key("row"), p, p.m.radii.md);
                 let _ = control(rune::row().key("button"), p, p.k.c.hover, p.k.c.pressed);
             }

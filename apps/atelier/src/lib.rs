@@ -127,7 +127,7 @@ pub struct Atelier {
 }
 impl Default for Atelier {
     fn default() -> Self {
-        let mut ws = WorkspaceState::from_env(DirectionTheme::BraunFunctionalism, true);
+        let mut ws = WorkspaceState::from_env(DirectionTheme::Studio, true);
         ws.sidebar.width = 236.;
         for (_, id, name, k, _) in TOOLS {
             assert!(
@@ -237,7 +237,7 @@ impl Atelier {
     }
     fn outliner_menu(&mut self, id: &str, mut pt: rune::PointerPress) {
         self.select(id);
-        pt.x = pt.x.clamp(6., (self.ws.sidebar.width - 182.).max(6.));
+        pt.x = pt.x.clamp(6., (self.ws.sidebar.width - 194.).max(6.));
         self.menu.open_for(id, pt);
     }
     fn activate(&mut self, t: Tool) {
@@ -427,18 +427,10 @@ fn view(s: &Atelier, cx: &mut Cx<Atelier>) -> El {
     if s.ws.palette.is_open() {
         let mut items: Vec<_> = TOOLS
             .into_iter()
-            .map(|(tool, id, label, key, glyph)| {
+            .map(|(_, id, label, key, glyph)| {
                 PaletteItem::new(id, label, "Modelling")
                     .keys(&[key])
                     .icon(glyph)
-                    .subtitle(match tool {
-                        Tool::Select => "Pick bodies or drag a selection box",
-                        Tool::Sketch => "Draw a constrained 2D profile",
-                        Tool::Fillet => "Round selected solid edges",
-                        Tool::Chamfer => "Bevel edges at a set angle",
-                        Tool::Array => "Repeat features around an axis",
-                        Tool::Measure => "Inspect dimensions and distances",
-                    })
             })
             .collect();
         items.extend(s.ws.appearance_items());
@@ -588,7 +580,7 @@ mod tests {
 
     #[test]
     fn edge_menu_stays_inside_the_narrowest_sidebar() {
-        for &theme in DirectionTheme::VANGUARD {
+        for &theme in &DirectionTheme::ALL {
             let mut s = Atelier::default();
             s.ws.set_theme(theme);
             s.ws.sidebar.width = 200.;

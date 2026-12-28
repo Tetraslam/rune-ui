@@ -1,6 +1,6 @@
 # rune-ui
 
-A native Rust desktop UI kit for [Rune](https://github.com/anomalyco/rune). Keep navigation, focus and playback in one window while changing the way it draws. The same selection can be a bar on paper, brackets on an instrument panel or inverse type in a System 7 window.
+A native Rust desktop UI kit for [Rune](https://github.com/anomalyco/rune). Keep navigation, focus and playback in one window while changing the way it draws. The same selection can be a bar on paper, brackets on an instrument panel or inverse type in a Computah card.
 
 [Agent playbook](docs/AGENT_GUIDE.md) · [Direction field guide](docs/DIRECTIONS.md) · [Benchmarks](docs/BENCHMARKS.md)
 
@@ -14,7 +14,7 @@ rune-ui = { path = "../rune-ui/crates/rune-ui" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "080b6271e3f0d3e15b2d7c0a718265217a6a8084" }
 ```
 
-This 15-line `src/main.rs` opens a Warm Paper window with a working appearance switch. The same example compiles as a [crate doctest](crates/rune-ui/src/lib.rs).
+This 15-line `src/main.rs` opens a Studio window with a working appearance switch. The same example compiles as a [crate doctest](crates/rune-ui/src/lib.rs).
 
 ```rust
 use rune::{App, AppSpec, Cx, El};
@@ -26,7 +26,7 @@ fn view(s: &Desk, cx: &mut Cx<Desk>) -> El {
     AppFrame::new("Desk", s, lens!(Desk => ws), body).no_sidebar().build(cx)
 }
 fn main() {
-    let init = || Desk { ws: WorkspaceState::new(DirectionTheme::WarmPaper, false) };
+    let init = || Desk { ws: WorkspaceState::new(DirectionTheme::Studio, false) };
     let mut spec = AppSpec::new("Desk", (960., 640.), init, view);
     (spec.fonts, spec.families) = (fonts::FONTS, fonts::FAMILIES);
     spec.poll = Some(|s, t, tx| s.ws.tick(t, tx, &mut []) | s.ws.layers.tick(t, tx));
@@ -49,52 +49,33 @@ cargo test -p rune-ui --example starter_workspace --example starter_instrument
 | [Behavior](crates/rune-ui/src/behaviors.rs), [physics](crates/rune-ui/src/physics.rs) and [preferences](crates/rune-ui/src/prefs.rs) | Route commands, move focus, resolve drag thresholds and validate saved values. Controllers use host time. |
 | Native Vulkan [reactive fields](crates/rune-ui/src/reactive_field.rs) and [atmospheres](crates/rune-ui/src/atmosphere.rs) | WGSL renders materials behind content. Live uniforms drive pointer light and ink without rebuilding the view. CPU rendering uses source artwork. |
 | [Desktop](crates/rune-ui/src/workspace.rs) and [direct manipulation](crates/rune-ui/src/controls_extra.rs) | `WorkspaceState` owns the sidebar, commands, layers and toasts. `AppFrame` mounts the shell. Bind grids, scrubbers and editors to app state. |
-| [Vanguard design systems](docs/DIRECTIONS.md) | `Paint` resolves type, geometry, selection, materials and motion for the current direction and appearance. |
+| [Trial directions](docs/DIRECTIONS.md) | `Paint` resolves type, geometry, selection, materials and motion for the current direction and appearance. |
 
-The workspace switcher cycles `DirectionTheme::VANGUARD`: 24 flagship design systems, each with Light and Dark skins (48 total). `DirectionTheme::EXPERIMENTAL` adds 3 directions (`HandDrawnSketch`, `Neobrutalism` and `Pico8`), bringing the catalogue to **27 directions and 54 skins**. Use `theme.tier()` to separate them in a picker.
+`DirectionTheme::ALL` lists Studio, Editorial, Specimen, Drafting, Computah and Dither. Choose **Specimen palette** in Ctrl+K to apply one of 20 palettes, or start with `RUNE_THEME=specimen RUNE_SPECIMEN_PALETTE=graphite-mint`. The [V2 contract](docs/VISION_V2.md) describes the current trial. The old catalogue and its apps are tagged `archive/v1-24-themes-10-apps`.
 
-The native Vulkan renderer uses [13 hardware-verified WGSL shaders](crates/rune-ui/src/reactive_field). The `warp`, `ink` and `light` families share `stock` and include nine window materials: `grain_gradient`, `lens_atmosphere`, `watercolor_wash`, `aero_aurora`, `riso`, `cyanotype`, `vellum_gold`, `art_deco` and `dmg_lcd`. Each material has a CPU fallback and requests zero idle frames.
-
-## 10 reference desktop apps
+## Reference apps
 
 | App | Study it for |
 | --- | --- |
 | [showcase](apps/showcase) | Mail, training runs, settings and command routing |
-| [kaleidoscope](apps/kaleidoscope) | Poster navigation, queue management and playback controls |
 | [telemetry](apps/telemetry) | Synthetic write-path replay and instrument readouts |
-| [folio](apps/folio) | Document navigation, nested citations, file intake and optical fields |
-| [meridian](apps/meridian) | Pull request diffs, inline replies and guarded merge |
 | [atelier](apps/atelier) | Parametric modelling, viewport selection and undoable scrubbing |
-| [synth](apps/synth) | Painting sequencer steps, adjusting dials and tracking stereo peaks |
-| [ledger](apps/ledger) | Spreadsheet formulas, multi-sheet undo and period breakdowns |
-| [loom](apps/loom) | Dragging transformer graph nodes and inspecting memory estimates |
-| [deck](apps/deck) | Sprint triage, four-column Kanban board, cross-column drag and burn-down |
 
 ## Headless lab
 
-[rune-ui-lab](tools/rune-ui-lab) replays inputs across **10 apps × 54 skins**. Run `--help` for the registered case names. `APP/CASE` isolates a failure; omit the case for a full run of the selected app.
+[rune-ui-lab](tools/rune-ui-lab) replays inputs across **3 apps × 6 directions × 2 appearances**. Run `--help` for the registered case names. `APP/CASE` isolates a failure; omit the case for a full run of the selected app.
 
 ```sh
 cargo run --release -p rune-ui-lab -- --help
 cargo run --release -p rune-ui-lab -- gate --app all --theme all --appearance both
 cargo run --release -p rune-ui-lab -- gallery --app showcase --out target/gallery --contact-sheet
+cargo run --release -p rune-ui-lab -- specimen-palettes --out target/palettes
 ```
 
-- `gate` checks layout, accessibility, motion and idle work across 540 cells per scale. Use `--theme vanguard` for the 480 flagship cells. `fuzz` explores event sequences and replays failing traces.
-- `audit-gpu` checks rendered pixels. `shader-proof` checks readiness, clipping and live changes across the 13 WGSL sources.
-- `loupe` enlarges a region. `filmstrip` records a sequence with timestamps. `gallery` makes a 6 × 4 Vanguard contact sheet per appearance. Inspect individual plates at native scale.
+- `gate` checks layout, accessibility, motion and idle work across 36 cells per scale. `fuzz` explores event sequences and replays failing traces.
+- `audit-gpu` checks rendered pixels. `shader-proof` checks readiness, clipping and live changes across warp and grid.
+- `loupe` enlarges a region. `filmstrip` records a sequence with timestamps. `gallery` makes a 3 × 2 contact sheet per appearance. Inspect individual plates at native scale.
 - `bench` enforces warm release timing budgets. See the [headless workflow](docs/AGENT_GUIDE.md#headless-verification) for exact commands.
-
-## Benchmarks
-
-The [10-app benchmark](docs/BENCHMARKS.md) covers 42,462 warm frames on Intel(R) Graphics (ARL), Vulkan, in release mode (`07e0af2`). All 20 app/scale pairs met the **120 Hz budget of < 8.33 ms** for CPU and GPU p99 separately (worst CPU p99: 8.027 ms; worst GPU p99: 7.679 ms).
-
-Showcase in Lens Light at 1280 × 800 logical points, three passes per scale:
-
-| Scale | Warm frames | CPU p99 | GPU p99 | Cold CPU | Cold GPU |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 1.25× | 2,865 | 8.027 ms | 4.244 ms | 53.067 ms | 5.669 ms |
-| 1.5× | 2,865 | 6.409 ms | 5.149 ms | 47.521 ms | 3.865 ms |
 
 ## Development
 

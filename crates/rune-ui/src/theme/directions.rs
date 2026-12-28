@@ -1,101 +1,40 @@
-//! Named design directions, ordered by release tier.
-use crate::surface::ThemeTier;
+//! The six trial directions, and the palettes [`DirectionTheme::Specimen`] can be set in.
+
 use std::sync::OnceLock;
 
 use crate::settings::ShellStyle;
 use crate::theme::Density;
 use crate::theme::spec::{DirectionCategory, ThemeSpec};
 
-#[path = "directions_editorial.rs"]
-mod editorial;
-#[path = "directions_expressive.rs"]
-mod expressive;
-#[path = "directions_technical.rs"]
-mod technical;
+#[path = "recipes.rs"]
+mod recipes;
 
-/// Every design direction in the kit. Each variant provides distinct Light and Dark [`ThemeSpec`]s
-/// governing surfaces, inks, accents, border geometry, elevation physics, radii, typography, and motion.
+/// Every design direction in the kit. Each provides Light and Dark [`ThemeSpec`]s governing
+/// surfaces, inks, borders, elevation, radii, typography and motion.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(usize)]
 pub enum DirectionTheme {
     #[default]
-    BraunFunctionalism,
-    WarmPaper,
-    HardwareSpecimen,
-    EvangelionNerv,
-    TufteDataInk,
-    SwissTypographic,
-    RawText,
-    LiveDither,
-    Lens,
-    Painterly,
-    UkiyoeWoodblock,
-    FrutigerAero,
-    RisographZine,
-    Blueprint,
-    IlluminatedManuscript,
-    ArtDeco,
-    MuseumArchive,
-    KineticMenu,
-    RetroClassicMac,
-    RetroWin95,
-    GameBoyDmg,
-    TransitSignage,
-    ReceiptThermal,
-    EditorialGrandeur,
-    HandDrawnSketch,
-    Neobrutalism,
-    Pico8,
+    Studio,
+    Editorial,
+    Specimen,
+    Drafting,
+    Computah,
+    Dither,
 }
-pub const THEME_COUNT: usize = 27;
+
+pub const THEME_COUNT: usize = 6;
 
 impl DirectionTheme {
-    /// Stable default picker order. Experimental directions require explicit opt-in.
-    pub const VANGUARD: &'static [Self] = Self::ALL.split_at(Self::HandDrawnSketch as usize).0;
-    pub const EXPERIMENTAL: &'static [Self] = Self::ALL.split_at(Self::HandDrawnSketch as usize).1;
-    pub const ALL: [Self; THEME_COUNT] = [
-        Self::BraunFunctionalism,
-        Self::WarmPaper,
-        Self::HardwareSpecimen,
-        Self::EvangelionNerv,
-        Self::TufteDataInk,
-        Self::SwissTypographic,
-        Self::RawText,
-        Self::LiveDither,
-        Self::Lens,
-        Self::Painterly,
-        Self::UkiyoeWoodblock,
-        Self::FrutigerAero,
-        Self::RisographZine,
-        Self::Blueprint,
-        Self::IlluminatedManuscript,
-        Self::ArtDeco,
-        Self::MuseumArchive,
-        Self::KineticMenu,
-        Self::RetroClassicMac,
-        Self::RetroWin95,
-        Self::GameBoyDmg,
-        Self::TransitSignage,
-        Self::ReceiptThermal,
-        Self::EditorialGrandeur,
-        Self::HandDrawnSketch,
-        Self::Neobrutalism,
-        Self::Pico8,
-    ];
+    /// Every direction, in picker order.
+    pub const ALL: [Self; THEME_COUNT] =
+        [Self::Studio, Self::Editorial, Self::Specimen, Self::Drafting, Self::Computah, Self::Dither];
+    /// The shipping set, which is all of them.
+    pub const VANGUARD: &'static [Self] = &Self::ALL;
+
     pub const fn all() -> &'static [Self] {
         &Self::ALL
     }
-    pub const fn tier(self) -> ThemeTier {
-        if self.index() < Self::VANGUARD.len() {
-            ThemeTier::Vanguard
-        } else {
-            ThemeTier::Experimental
-        }
-    }
-    // Legacy studio-motion fixtures outside the catalogue.
-    #[cfg(test)]
-    #[allow(non_upper_case_globals)]
-    pub const BentoGrid: Self = Self::LiveDither;
 
     pub const fn index(self) -> usize {
         self as usize
@@ -103,179 +42,83 @@ impl DirectionTheme {
 
     pub const fn id(self) -> &'static str {
         match self {
-            Self::WarmPaper => "warm-paper",
-            Self::EditorialGrandeur => "editorial-grandeur",
-            Self::TufteDataInk => "tufte-data-ink",
-            Self::MuseumArchive => "museum-archive",
-            Self::IlluminatedManuscript => "illuminated-manuscript",
-            Self::UkiyoeWoodblock => "ukiyo-e-woodblock",
-            Self::RisographZine => "risograph-zine",
-            Self::HandDrawnSketch => "hand-drawn-sketch",
-            Self::HardwareSpecimen => "hardware-specimen",
-            Self::BraunFunctionalism => "braun-functionalism",
-            Self::RawText => "raw-text",
-            Self::Blueprint => "blueprint",
-            Self::EvangelionNerv => "evangelion-nerv",
-            Self::ReceiptThermal => "receipt-thermal",
-            Self::SwissTypographic => "swiss-typographic",
-            Self::TransitSignage => "transit-signage",
-            Self::KineticMenu => "kinetic-menu",
-            Self::Neobrutalism => "neobrutalism",
-            Self::LiveDither => "live-dither",
-            Self::Lens => "lens",
-            Self::Painterly => "painterly",
-            Self::ArtDeco => "art-deco",
-            Self::RetroClassicMac => "retro-classic-mac",
-            Self::RetroWin95 => "retro-win95",
-            Self::FrutigerAero => "frutiger-aero",
-            Self::GameBoyDmg => "game-boy-dmg",
-            Self::Pico8 => "pico-8",
+            Self::Studio => "studio",
+            Self::Editorial => "editorial",
+            Self::Specimen => "specimen",
+            Self::Drafting => "drafting",
+            Self::Computah => "computah",
+            Self::Dither => "dither",
         }
     }
 
+    /// The direction called `id`. Preferences saved by v1 land on the nearest survivor; a v1
+    /// direction with no successor is `None`, so the caller falls back to its default.
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
-            "illustrated-serif" => Some(Self::WarmPaper),
-            "editorial-magazine" => Some(Self::EditorialGrandeur),
-            "scrapbook" => Some(Self::HandDrawnSketch),
-            "native-material" => Some(Self::RawText),
-            "schematic" => Some(Self::Blueprint),
-            "fui" => Some(Self::HardwareSpecimen),
-            "bento-grid" => Some(Self::LiveDither),
-            "title-card" => Some(Self::EvangelionNerv),
-            "bauhaus" => Some(Self::SwissTypographic),
-            "constructivism" => Some(Self::KineticMenu),
-            "memphis" => Some(Self::Neobrutalism),
-            "acid-graphics" => Some(Self::LiveDither),
-            "greco-futurism" => Some(Self::ArtDeco),
-            "solarpunk" => Some(Self::WarmPaper),
-            "skeuomorphism" => Some(Self::FrutigerAero),
-            "y2k-chrome" => Some(Self::FrutigerAero),
+            "braun-functionalism" => Some(Self::Studio),
+            "warm-paper" | "tufte-data-ink" | "editorial-grandeur" | "museum-archive" => Some(Self::Editorial),
+            "hardware-specimen" => Some(Self::Specimen),
+            "blueprint" => Some(Self::Drafting),
+            "raw-text" | "receipt-thermal" | "retro-classic-mac" => Some(Self::Computah),
+            "live-dither" => Some(Self::Dither),
             _ => Self::ALL.into_iter().find(|t| t.id() == id),
         }
     }
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::WarmPaper => "Warm Paper",
-            Self::EditorialGrandeur => "Editorial Grandeur",
-            Self::TufteDataInk => "Tufte Data-Ink",
-            Self::MuseumArchive => "Museum Archive",
-            Self::IlluminatedManuscript => "Illuminated Manuscript",
-            Self::UkiyoeWoodblock => "Ukiyo-e Woodblock",
-            Self::RisographZine => "Risograph Zine",
-            Self::HandDrawnSketch => "Hand-Drawn Sketch",
-            Self::HardwareSpecimen => "Hardware Specimen",
-            Self::BraunFunctionalism => "Braun Functionalism",
-            Self::RawText => "Raw Text",
-            Self::Blueprint => "Blueprint",
-            Self::EvangelionNerv => "Evangelion / NERV",
-            Self::ReceiptThermal => "Thermal Receipt",
-            Self::SwissTypographic => "Swiss Typographic",
-            Self::TransitSignage => "Transit Signage",
-            Self::KineticMenu => "Kinetic Menu",
-            Self::Neobrutalism => "Neobrutalism",
-            Self::LiveDither => "Live Dither",
-            Self::Lens => "Lens (KyoAni)",
-            Self::Painterly => "Painterly",
-            Self::ArtDeco => "Art Deco",
-            Self::RetroClassicMac => "Retro OS · Classic Mac",
-            Self::RetroWin95 => "Retro OS · Win95",
-            Self::FrutigerAero => "Frutiger Aero",
-            Self::GameBoyDmg => "Game Boy · DMG",
-            Self::Pico8 => "8-Bit · PICO-8",
+            Self::Studio => "Studio",
+            Self::Editorial => "Editorial",
+            Self::Specimen => "Specimen",
+            Self::Drafting => "Drafting",
+            Self::Computah => "Computah",
+            Self::Dither => "Dither",
         }
     }
 
     pub const fn category(self) -> DirectionCategory {
         match self {
-            Self::WarmPaper
-            | Self::EditorialGrandeur
-            | Self::TufteDataInk
-            | Self::MuseumArchive
-            | Self::IlluminatedManuscript
-            | Self::UkiyoeWoodblock
-            | Self::RisographZine
-            | Self::HandDrawnSketch => DirectionCategory::Editorial,
-
-            Self::HardwareSpecimen | Self::RawText | Self::Blueprint | Self::EvangelionNerv | Self::ReceiptThermal => {
-                DirectionCategory::Technical
-            }
-
-            Self::BraunFunctionalism | Self::SwissTypographic | Self::TransitSignage | Self::ArtDeco => DirectionCategory::Modernist,
-
-            Self::LiveDither | Self::Lens | Self::Painterly => DirectionCategory::Atmospheric,
-
-            Self::KineticMenu | Self::Neobrutalism => DirectionCategory::Expressive,
-
-            Self::RetroClassicMac | Self::RetroWin95 | Self::FrutigerAero | Self::GameBoyDmg | Self::Pico8 => DirectionCategory::Retro,
+            Self::Studio => DirectionCategory::Modernist,
+            Self::Editorial => DirectionCategory::Editorial,
+            Self::Specimen | Self::Drafting => DirectionCategory::Technical,
+            Self::Computah => DirectionCategory::Retro,
+            Self::Dither => DirectionCategory::Atmospheric,
         }
     }
 
     pub const fn summary(self) -> &'static str {
         match self {
-            Self::WarmPaper => "Stepped warm paper, ink-overlay states, viridian for what is yours, clear fields where you write.",
-            Self::EditorialGrandeur => "A Didone masthead on cotton stock, with claret small capitals and double rules.",
-            Self::TufteDataInk => "ET Book on its own near-white. Rules instead of boxes, nothing that is not data.",
-            Self::MuseumArchive => "A linen mount, serif object titles and monospaced accession labels under glass.",
-            Self::IlluminatedManuscript => "Vellum and iron-gall ink, rubrication for what begins, gold for the frame.",
-            Self::UkiyoeWoodblock => "Flat pigment planes, a sumi key line, a bokashi sky, the title in a cartouche.",
-            Self::RisographZine => "Two spot inks on uncoated stock, the second printed a point out of register.",
-            Self::HandDrawnSketch => "Archival paper by day, a drafting board by night: pen rules and hatched fields.",
-            Self::HardwareSpecimen => "A documented machine: light type, mono field names, a cell grid, green for live.",
-            Self::BraunFunctionalism => "Off-white and grey, black keys, one signal: orange by day, the ET55's yellow by night.",
-            Self::RawText => "The page is a plain-text document. Markdown is the chrome; links are blue.",
-            Self::Blueprint => "White line on Prussian blue, a drafting grid, field names in ruled cells.",
-            Self::EvangelionNerv => "Condensed instrument labels, amber structure and an inverted red plate for intervention.",
-            Self::ReceiptThermal => "A till roll on the counter: one mono measure, perforated rules, inverse print.",
-            Self::SwissTypographic => "A flat white field, one grotesque in two weights, shared axes, red used once.",
-            Self::TransitSignage => "Enamel signs by day, amber light boxes at night. Route discs mark each destination.",
-            Self::KineticMenu => "Vermilion selection slabs, condensed headlines and upright rows on poster stock.",
-            Self::Neobrutalism => "Flat colour, a two-point black line, a hard shadow that closes when you press.",
-            Self::LiveDither => "Ordered grain in the margins, with a warp that responds to focus and hover.",
-            Self::Lens => "Window light on a pale ground: one sharp reading surface in front of soft atmosphere.",
-            Self::Painterly => "Pigment pooling in the ground, a crisp hairlined sheet lying on it.",
-            Self::ArtDeco => "A San Francisco lobby: cream stone, old bronze lettering, a double rule for the cornice.",
-            Self::RetroClassicMac => "System 7: white windows on a one-point line, a pinstriped title, Chicago.",
-            Self::RetroWin95 => "Grey control surfaces, raised to press and sunken to fill, a solid navy caption.",
-            Self::FrutigerAero => "Sky and water behind glass. Gloss is kept for what you can press.",
-            Self::GameBoyDmg => "Olive LCD by day, backlit phosphor by night. Selection reverses the cells.",
-            Self::Pico8 => "Sixteen console colours, pixel lettering and a red or plum caption bar.",
+            Self::Studio => "Crisp sheets on warm stock, four ink tiers, contact and ambient shadow.",
+            Self::Editorial => "Source Serif for reading, Inter for the chrome, claret on archival paper.",
+            Self::Specimen => "A documented machine: mono field names, flat panels, twenty palettes.",
+            Self::Drafting => "Graphite on cotton vellum, chalk on charcoal, redlines in vermilion and ochre.",
+            Self::Computah => "Framed cards on desk stone by day, a thermal receipt by night.",
+            Self::Dither => "An ordered dither that wakes under focus, with clean text everywhere else.",
         }
     }
 
-    /// The font files this direction sets type in: the core trio plus its own display faces.
+    /// The font files this direction sets type in: the core faces plus its own.
     /// Pass it to `AppSpec::fonts` in place of [`fonts::FONTS`](crate::fonts::FONTS) to bundle
     /// only what one direction needs.
     pub fn fonts(self) -> &'static [&'static [u8]] {
-        static CACHE: [OnceLock<Vec<&'static [u8]>>; THEME_COUNT] = [const { OnceLock::new() }; THEME_COUNT];
-        CACHE[self.index()].get_or_init(|| {
-            let voice = self.spec(false).type_voice;
-            let mut files: Vec<&'static [u8]> = crate::fonts::CORE.to_vec();
-            let families = [
-                voice.display_family,
-                voice.body_family,
-                voice.mono_family,
-                voice.label_family,
-                voice.meta_family,
-                voice.reading_family,
-            ];
-            for family in families {
-                for &file in crate::fonts::files(family) {
-                    if !files.contains(&file) {
-                        files.push(file);
-                    }
-                }
-            }
-            files
-        })
+        if self == Self::Editorial { crate::fonts::FONTS } else { crate::fonts::CORE }
     }
 
-    /// Cached resolved [`ThemeSpec`] for this direction and appearance.
+    /// Cached resolved [`ThemeSpec`] for this direction and appearance. Specimen resolves to its
+    /// default palette; use [`ThemeSpec::for_specimen_palette`] for the others.
     pub fn spec(self, dark: bool) -> &'static ThemeSpec {
         static CACHE: [[OnceLock<ThemeSpec>; 2]; THEME_COUNT] =
             [const { [const { OnceLock::new() }; 2] }; THEME_COUNT];
-        CACHE[self.index()][usize::from(dark)].get_or_init(|| self.build_spec(dark))
+        if self == Self::Specimen {
+            return ThemeSpec::for_specimen_palette(SpecimenPalette::default().for_dark(dark));
+        }
+        CACHE[self.index()][usize::from(dark)].get_or_init(|| match self {
+            Self::Editorial => recipes::editorial(dark),
+            Self::Drafting => recipes::drafting(dark),
+            Self::Computah => recipes::computah(dark),
+            Self::Dither => recipes::dither(dark),
+            Self::Studio | Self::Specimen => recipes::studio(dark),
+        })
     }
 
     pub fn recommended_shell(self) -> ShellStyle {
@@ -285,28 +128,170 @@ impl DirectionTheme {
     pub fn recommended_density(self) -> Density {
         self.spec(false).recommended_density
     }
+}
 
-    fn build_spec(self, dark: bool) -> ThemeSpec {
+/// A palette for [`DirectionTheme::Specimen`]. Each is drawn for one appearance: thirteen on
+/// dark grounds and seven on light ones, with mid-tones on both sides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(usize)]
+pub enum SpecimenPalette {
+    #[default]
+    OxidePhosphor,
+    TungstenAmber,
+    AerospaceCobalt,
+    BraunPutty,
+    OscilloscopeMono,
+    TektronixCyan,
+    CopperLab,
+    CeramicIvory,
+    AnodizedSlate,
+    SwissRed,
+    SaffronCarbon,
+    TitaniumOlive,
+    LabAlabaster,
+    SignalCrimson,
+    GraphiteMint,
+    ParchmentUmber,
+    CobaltNight,
+    SandstoneTeal,
+    VolcanicOchre,
+    SilverAnode,
+}
+
+impl SpecimenPalette {
+    /// Every palette, in picker order.
+    pub const ALL: [Self; 20] = [
+        Self::OxidePhosphor,
+        Self::TungstenAmber,
+        Self::AerospaceCobalt,
+        Self::BraunPutty,
+        Self::OscilloscopeMono,
+        Self::TektronixCyan,
+        Self::CopperLab,
+        Self::CeramicIvory,
+        Self::AnodizedSlate,
+        Self::SwissRed,
+        Self::SaffronCarbon,
+        Self::TitaniumOlive,
+        Self::LabAlabaster,
+        Self::SignalCrimson,
+        Self::GraphiteMint,
+        Self::ParchmentUmber,
+        Self::CobaltNight,
+        Self::SandstoneTeal,
+        Self::VolcanicOchre,
+        Self::SilverAnode,
+    ];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub const fn id(self) -> &'static str {
         match self {
-            Self::WarmPaper
-            | Self::EditorialGrandeur
-            | Self::TufteDataInk
-            | Self::MuseumArchive
-            | Self::IlluminatedManuscript
-            | Self::UkiyoeWoodblock
-            | Self::RisographZine
-            | Self::HandDrawnSketch => editorial::build(self, dark),
-
-            Self::HardwareSpecimen
-            | Self::BraunFunctionalism
-            | Self::RawText
-            | Self::Blueprint
-            | Self::EvangelionNerv
-            | Self::ReceiptThermal
-            | Self::SwissTypographic
-            | Self::TransitSignage => technical::build(self, dark),
-
-            _ => expressive::build(self, dark),
+            Self::OxidePhosphor => "oxide-phosphor",
+            Self::TungstenAmber => "tungsten-amber",
+            Self::AerospaceCobalt => "aerospace-cobalt",
+            Self::BraunPutty => "braun-putty",
+            Self::OscilloscopeMono => "oscilloscope-mono",
+            Self::TektronixCyan => "tektronix-cyan",
+            Self::CopperLab => "copper-lab",
+            Self::CeramicIvory => "ceramic-ivory",
+            Self::AnodizedSlate => "anodized-slate",
+            Self::SwissRed => "swiss-red",
+            Self::SaffronCarbon => "saffron-carbon",
+            Self::TitaniumOlive => "titanium-olive",
+            Self::LabAlabaster => "lab-alabaster",
+            Self::SignalCrimson => "signal-crimson",
+            Self::GraphiteMint => "graphite-mint",
+            Self::ParchmentUmber => "parchment-umber",
+            Self::CobaltNight => "cobalt-night",
+            Self::SandstoneTeal => "sandstone-teal",
+            Self::VolcanicOchre => "volcanic-ochre",
+            Self::SilverAnode => "silver-anode",
         }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::OxidePhosphor => "Oxide Phosphor",
+            Self::TungstenAmber => "Tungsten Amber",
+            Self::AerospaceCobalt => "Aerospace Cobalt",
+            Self::BraunPutty => "Braun Putty",
+            Self::OscilloscopeMono => "Oscilloscope Mono",
+            Self::TektronixCyan => "Tektronix Cyan",
+            Self::CopperLab => "Copper Lab",
+            Self::CeramicIvory => "Ceramic Ivory",
+            Self::AnodizedSlate => "Anodized Slate",
+            Self::SwissRed => "Swiss Red",
+            Self::SaffronCarbon => "Saffron Carbon",
+            Self::TitaniumOlive => "Titanium Olive",
+            Self::LabAlabaster => "Lab Alabaster",
+            Self::SignalCrimson => "Signal Crimson",
+            Self::GraphiteMint => "Graphite Mint",
+            Self::ParchmentUmber => "Parchment Umber",
+            Self::CobaltNight => "Cobalt Night",
+            Self::SandstoneTeal => "Sandstone Teal",
+            Self::VolcanicOchre => "Volcanic Ochre",
+            Self::SilverAnode => "Silver Anode",
+        }
+    }
+
+    /// The palette named `name`, written as its id, its label or its variant: case, spaces,
+    /// hyphens and underscores do not matter.
+    pub fn parse(name: &str) -> Option<Self> {
+        fn letters(s: &str) -> impl Iterator<Item = char> + '_ {
+            s.trim().chars().filter(|c| !matches!(c, ' ' | '-' | '_')).map(|c| c.to_ascii_lowercase())
+        }
+        Self::ALL.into_iter().find(|p| letters(p.id()).eq(letters(name)))
+    }
+
+    /// Whether this palette sets light ink on a dark ground.
+    pub const fn dark(self) -> bool {
+        !matches!(
+            self,
+            Self::BraunPutty
+                | Self::CeramicIvory
+                | Self::SwissRed
+                | Self::LabAlabaster
+                | Self::ParchmentUmber
+                | Self::SandstoneTeal
+                | Self::SilverAnode
+        )
+    }
+
+    /// This palette if it already suits the appearance, otherwise its nearest relative that does.
+    /// Several dark palettes share a light one, so keep the chosen palette and call this when
+    /// painting: storing the result loses the choice.
+    pub const fn for_dark(self, dark: bool) -> Self {
+        if self.dark() == dark {
+            return self;
+        }
+        match self {
+            Self::OxidePhosphor | Self::GraphiteMint => Self::LabAlabaster,
+            Self::TungstenAmber | Self::TitaniumOlive | Self::VolcanicOchre => Self::ParchmentUmber,
+            Self::AerospaceCobalt | Self::OscilloscopeMono | Self::AnodizedSlate => Self::SilverAnode,
+            Self::TektronixCyan => Self::SandstoneTeal,
+            Self::CopperLab | Self::SaffronCarbon => Self::BraunPutty,
+            Self::SignalCrimson => Self::SwissRed,
+            Self::CobaltNight => Self::CeramicIvory,
+            Self::BraunPutty => Self::SaffronCarbon,
+            Self::CeramicIvory => Self::CobaltNight,
+            Self::SwissRed => Self::SignalCrimson,
+            Self::LabAlabaster => Self::OxidePhosphor,
+            Self::ParchmentUmber => Self::TungstenAmber,
+            Self::SandstoneTeal => Self::TektronixCyan,
+            Self::SilverAnode => Self::AnodizedSlate,
+        }
+    }
+}
+
+impl ThemeSpec {
+    /// The cached [`DirectionTheme::Specimen`] spec set in `palette`, in that palette's own
+    /// appearance.
+    pub fn for_specimen_palette(palette: SpecimenPalette) -> &'static ThemeSpec {
+        static CACHE: [OnceLock<ThemeSpec>; SpecimenPalette::ALL.len()] =
+            [const { OnceLock::new() }; SpecimenPalette::ALL.len()];
+        CACHE[palette.index()].get_or_init(|| recipes::specimen(palette))
     }
 }

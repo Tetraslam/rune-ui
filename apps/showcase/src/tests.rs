@@ -14,6 +14,7 @@ fn runtime(theme: DirectionTheme, dark: bool, view: View) -> Runtime<App> {
     let mut rt = Runtime::new(App::default(), frame::view, WINDOW, Env::new(dark, 2.0));
     rt.state.set_theme(theme);
     rt.state.dark = Some(dark);
+    rt.state.specimen_palette = rt.state.specimen_palette.for_dark(dark);
     rt.state.view = view;
     rt
 }
@@ -33,7 +34,7 @@ fn every_direction_draws_light_and_dark_and_carries_every_view() {
 
 #[test]
 fn every_overlay_draws() {
-    for theme in [DirectionTheme::BraunFunctionalism, DirectionTheme::RetroWin95, DirectionTheme::Neobrutalism, DirectionTheme::GameBoyDmg] {
+    for theme in DirectionTheme::ALL {
         for dialog in [Dialog::Compose, Dialog::Shortcuts, Dialog::SignOut, Dialog::StopRun(0)] {
             let mut rt = runtime(theme, false, View::Runs);
             rt.state.dialog = Some(dialog);
@@ -52,7 +53,7 @@ fn every_overlay_draws() {
 fn every_shell_and_density_draws() {
     for shell in ShellStyle::ALL {
         for density in Density::ALL {
-            let mut rt = runtime(DirectionTheme::WarmPaper, true, View::Mail(Mailbox::Inbox));
+            let mut rt = runtime(DirectionTheme::Studio, true, View::Mail(Mailbox::Inbox));
             rt.state.shell = shell;
             rt.state.density = density;
             rt.frame(0.0);
@@ -70,12 +71,28 @@ fn the_palette_reaches_every_direction_and_stepping_wraps() {
         assert_eq!(s.theme, theme);
         assert_eq!(s.shell, theme.recommended_shell());
     }
-    let &last = DirectionTheme::VANGUARD.last().expect("at least one flagship direction");
+    let &last = DirectionTheme::ALL.last().expect("six directions");
     s.set_theme(last);
     s.step_theme(1);
     assert_eq!(s.theme, DirectionTheme::ALL[0]);
     s.step_theme(-1);
     assert_eq!(s.theme, last);
+}
+
+#[test]
+fn every_specimen_palette_draws_in_its_own_appearance() {
+    use rune_ui::SpecimenPalette;
+    for palette in SpecimenPalette::ALL {
+        let mut rt = runtime(DirectionTheme::Specimen, palette.dark(), View::Settings);
+        rt.state.set_specimen_palette(palette);
+        rt.frame(0.0);
+        assert!(rt.presented("change-palette").is_some(), "{palette:?}");
+        assert_eq!(rt.state.is_dark(), palette.dark());
+        // Picking the other appearance has to change the palette, not just a flag it ignores.
+        rt.click(if palette.dark() { "appearance-seg-0" } else { "appearance-seg-1" });
+        rt.frame(0.1);
+        assert_ne!(rt.state.is_dark(), palette.dark(), "{palette:?}");
+    }
 }
 
 #[test]
@@ -249,7 +266,7 @@ mod geometry {
     #[test]
     fn a_narrow_window_squeezes_the_reader_before_the_list() {
         use rune_ui::split_pane::PRIMARY_MIN;
-        for theme in [DirectionTheme::WarmPaper, DirectionTheme::LiveDither, DirectionTheme::RetroWin95] {
+        for theme in DirectionTheme::ALL {
             let mut rt = Runtime::new(App::default(), frame::view, (940.0, 560.0), Env::new(false, 2.0));
             rt.state.set_theme(theme);
             rt.frame(1.0 / 60.0);
@@ -278,74 +295,8 @@ mod geometry {
     }
 
     #[test]
-    fn tiles_stand_one_gutter_from_everything() {
-        let tiled: Vec<DirectionTheme> =
-            DirectionTheme::ALL.into_iter().filter(|t| Paint::themed(*t, false, Density::Standard, 2.0).spec.tiled_panes).collect();
-        assert!(!tiled.is_empty());
-        for theme in tiled {
-            for shell in ShellStyle::ALL {
-                let rt = settled(theme, shell, View::Mail(Mailbox::Inbox));
-                let case = format!("{} {shell:?}", theme.id());
-                let (primary, detail) = (rect(&rt, "split-primary"), rect(&rt, "split-detail"));
-                let edge = match shell {
-                    ShellStyle::FloatingSidebar => right(rect(&rt, "island")),
-                    _ => right(rect(&rt, "sidebar")),
-                };
-                let gaps = [
-                    ("sidebar to tile", primary[0] - edge),
-                    ("tile to tile", detail[0] - right(primary)),
-                    ("tile to window", WINDOW.0 - right(detail)),
-                    ("above", primary[1]),
-                    ("below", WINDOW.1 - bottom(primary)),
-                ];
-                for (what, gap) in gaps {
-                    assert!(same(gap, GUTTER), "{case}: {what} is {gap}, not {GUTTER}");
-                }
-                if shell == ShellStyle::FloatingSidebar {
-                    let island = rect(&rt, "island");
-                    assert!(same(island[0], GUTTER) && same(island[1], GUTTER), "{case}: the island stands a gutter in");
-                    assert!(same(WINDOW.1 - bottom(island), GUTTER), "{case}: the island ends a gutter up");
-                    assert!(same(island[1], primary[1]) && same(bottom(island), bottom(primary)), "{case}: island and tiles align");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn wells_stand_one_gutter_from_everything() {
-        let welled: Vec<DirectionTheme> = DirectionTheme::ALL
-            .into_iter()
-            .filter(|t| Paint::themed(*t, false, Density::Standard, 2.0).spec.bg_well.is_some())
-            .collect();
-        assert!(!welled.is_empty());
-        for theme in welled {
-            for shell in [ShellStyle::FlushHairline, ShellStyle::FloatingSidebar] {
-                let rt = settled(theme, shell, View::Mail(Mailbox::Inbox));
-                let case = format!("{} {shell:?}", theme.id());
-                let mut wells = rects(&rt, "well");
-                wells.sort_by(|a, b| a[0].total_cmp(&b[0]));
-                assert_eq!(wells.len(), 2, "{case}");
-                let primary = rect(&rt, "split-primary");
-                let left_edge = primary[0] - rune_ui::surface::WELL_INSET;
-                assert!(same(wells[0][0] - left_edge, GUTTER), "{case}: pane edge to well is {}", wells[0][0] - left_edge);
-                assert!(same(wells[1][0] - right(wells[0]), GUTTER), "{case}: well to well is {}", wells[1][0] - right(wells[0]));
-                assert!(same(WINDOW.0 - right(wells[1]), GUTTER), "{case}: well to window is {}", WINDOW.0 - right(wells[1]));
-                // Under the wells: a gutter, the status bar, a gutter.
-                let status = rect(&rt, "status-cell");
-                assert!(same(status[1] - bottom(wells[0]), GUTTER), "{case}: well to status bar is {}", status[1] - bottom(wells[0]));
-                assert!(same(WINDOW.1 - bottom(status), GUTTER), "{case}: under the status bar is {}", WINDOW.1 - bottom(status));
-                assert!(same(status[0], wells[0][0]) && same(right(status), right(wells[1])), "{case}: the status bar runs the wells' width");
-            }
-        }
-    }
-
-    #[test]
     fn a_floating_panel_stands_one_gutter_in_on_every_side() {
         for theme in DirectionTheme::ALL {
-            let p = Paint::themed(theme, false, Density::Standard, 2.0);
-            if p.spec.tiled_panes {
-                continue;
-            }
             let rt = settled(theme, ShellStyle::FloatingPanel, View::Mail(Mailbox::Inbox));
             let (panel, sidebar) = (rect(&rt, "panel"), rect(&rt, "sidebar"));
             let gaps = [panel[0] - right(sidebar), WINDOW.0 - right(panel), panel[1], WINDOW.1 - bottom(panel)];
@@ -376,7 +327,7 @@ mod interaction {
     fn hover_shapes(rt: &Runtime<App>, row: &str) -> Vec<ElementInfo> {
         rt.elements()
             .into_iter()
-            .filter(|e| e.path.contains(row) && e.key.as_deref().is_some_and(|k| k.starts_with("hover-")))
+            .filter(|e| e.path.contains(row) && e.key.as_deref().is_some_and(|k| if rt.state.theme == DirectionTheme::Dither { k == "curtain" } else { k.starts_with("hover-") }))
             .collect()
     }
 
@@ -393,10 +344,6 @@ mod interaction {
             let mut rt = settled(theme, View::Mail(Mailbox::Inbox));
             let p = Paint::themed(theme, false, rt.state.density, 2.0);
             let id = theme.id();
-            if !interact::rows_hover(p) {
-                assert!(hover_shapes(&rt, ROW).is_empty(), "{id}: a list from before hover draws none");
-                continue;
-            }
             let rest = hover_shapes(&rt, ROW);
             assert!(!rest.is_empty(), "{id}: an unselected row carries its hover shapes");
             assert!(rest.iter().all(|e| e.opacity < 0.01), "{id}: at rest they are not seen");
@@ -438,7 +385,7 @@ mod interaction {
             rt.frame(1.1 + 1.0 / 60.0);
             rt.frame(1.6);
             let held = info(&rt, "change-direction");
-            let squeezes = !matches!(p.spec.surface_style, SurfaceStyle::HardOffset | SurfaceStyle::PixelStep | SurfaceStyle::BevelClassic)
+            let squeezes = !matches!(p.spec.surface_style, SurfaceStyle::HardOffset)
                 && p.spec.motion != MotionProfile::Instant;
             if squeezes {
                 assert!(held.scale < 0.985, "{}: a studio control squeezes under the press, scale {}", theme.id(), held.scale);
@@ -454,7 +401,7 @@ mod interaction {
     #[test]
     fn underlay_stretches_and_reverses_without_moving_the_labels() {
         for hz in [60, 120, 144] {
-            let mut rt = settled(DirectionTheme::WarmPaper, View::Mail(Mailbox::Inbox));
+            let mut rt = settled(DirectionTheme::Studio, View::Mail(Mailbox::Inbox));
             let dt = 1.0 / f64::from(hz);
             let labels = ["tab-people", "tab-notices", "tab-everything"];
             let anchors = labels.map(|key| info(&rt, key).rect);
@@ -491,7 +438,7 @@ mod interaction {
 
     #[test]
     fn reply_keeps_its_bottom_rail_and_reader_gap_on_both_legs() {
-        let mut rt = settled(DirectionTheme::WarmPaper, View::Mail(Mailbox::Inbox));
+        let mut rt = settled(DirectionTheme::Studio, View::Mail(Mailbox::Inbox));
         let bottom = |r: [f32; 4]| r[1] + r[3];
         let slot = info(&rt, "reply-slot").rect;
         let gap = slot[1] - bottom(info(&rt, "reader-scroll").rect);
@@ -514,7 +461,7 @@ mod interaction {
 
     #[test]
     fn toast_ink_is_opaque_in_both_directions() {
-        let mut rt = settled(DirectionTheme::WarmPaper, View::Mail(Mailbox::Inbox));
+        let mut rt = settled(DirectionTheme::Studio, View::Mail(Mailbox::Inbox));
         let mut tx = Tx::default();
         let id = rt.state.toasts.push(rune_ui::Toast::new("Archived").persistent(), &mut tx);
         let key = rune_ui::toast::toast_key(id);
@@ -557,7 +504,7 @@ mod interaction {
     #[test]
     fn tab_moves_a_visible_ring_through_the_window() {
         use rune::{Key, KeyEvent, Mods};
-        for theme in [DirectionTheme::BraunFunctionalism, DirectionTheme::RetroWin95, DirectionTheme::Neobrutalism, DirectionTheme::HardwareSpecimen] {
+        for theme in DirectionTheme::ALL {
             let mut rt = settled(theme, View::Settings);
             let mut seen = Vec::new();
             for step in 0..6 {
@@ -574,7 +521,7 @@ mod interaction {
 
     #[test]
     fn a_dialog_arrives_over_time_and_leaves_nothing_behind() {
-        for theme in [DirectionTheme::WarmPaper, DirectionTheme::Lens, DirectionTheme::RawText] {
+        for theme in DirectionTheme::ALL {
             let mut rt = settled(theme, View::Runs);
             let p = Paint::themed(theme, false, rt.state.density, 2.0);
             rt.update(|s, _| s.dialog = Some(Dialog::StopRun(0)));

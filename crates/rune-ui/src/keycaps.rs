@@ -1,16 +1,13 @@
-//! The one drawing of a shortcut's keys: low-profile scissor keys after Apple's Magic Keyboard,
-//! a flat face on a cap whose skirt shows below it, resting in a tray recessed into the card. A
-//! held key sinks its face into the skirt; the key's bounds never change, so a chord never
-//! shifts the layout around it.
+//! The one drawing of a shortcut's keys: a paper cap, eighteen points tall with a five-point
+//! corner, standing on a one-point lip, in a tray that holds the chord together. A held key goes
+//! down onto the page; the key's bounds never change, so a chord never shifts the layout around it.
 //!
-//! The light comes from above. A cap catches it on a hairline along its top edge and casts a
-//! tight contact shadow plus a soft one into the tray; the tray's top lip falls into shadow and
-//! its bottom lip catches the light.
+//! Specimen and Drafting rule their keys instead, and Computah frames them flat
+//! ([`crate::surface::KeyLook`]).
 
-use rune::{Color, Edge, El, Shadow, Shortcut, Spring, SpringPair, TextStyle, Transition, col, row, text};
-use rune_kit::Kit;
+use rune::{Edge, El, Shortcut, Spring, SpringPair, Transition, col, row, text};
 
-use crate::theme::Corners as _;
+use crate::surface::{self, KBD_H, KBD_RADIUS};
 use crate::theme::{KEYS, Paint};
 
 /// How big a key is: `Small` in a row's tray and a recorder, `Large` in an explainer or a
@@ -23,11 +20,10 @@ pub enum KeySize {
 }
 
 impl KeySize {
-    /// Height, skirt included.
     pub const fn height(self) -> f32 {
         match self {
-            Self::Small => 22.0,
-            Self::Large => 28.0,
+            Self::Small => KBD_H,
+            Self::Large => 24.0,
         }
     }
 
@@ -36,42 +32,24 @@ impl KeySize {
         self.height()
     }
 
-    /// The skirt showing below a key at rest.
-    pub const fn skirt(self) -> f32 {
-        match self {
-            Self::Small => 1.5,
-            Self::Large => 2.0,
-        }
-    }
-
-    /// A press sinks the face most of the way, leaving a hairline of skirt.
+    /// How far a held key goes down: the height of its lip.
     pub const fn travel(self) -> f32 {
-        self.skirt() - KEYS.rim
-    }
-
-    pub const fn face_radius(self) -> f32 {
-        match self {
-            Self::Small => 4.0,
-            Self::Large => 5.0,
-        }
+        1.0
     }
 
     /// Beside the legend on the face.
     pub const fn face_px(self) -> f32 {
         match self {
-            Self::Small => 6.0,
+            Self::Small => 5.0,
             Self::Large => 8.0,
         }
     }
 
-    /// The face between the cap's top rim and its skirt.
-    pub const fn face_h(self) -> f32 {
-        self.height() - KEYS.rim - self.skirt()
-    }
-
-    /// The face's corner plus the rim around it.
     pub const fn cap_radius(self) -> f32 {
-        self.face_radius() + KEYS.rim
+        match self {
+            Self::Small => KBD_RADIUS,
+            Self::Large => 6.0,
+        }
     }
 
     /// Concentric with the caps inside it.
@@ -91,15 +69,8 @@ impl KeySize {
     /// The legend's point size.
     pub const fn legend_px(self) -> f32 {
         match self {
-            Self::Small => 11.0,
+            Self::Small => 10.5,
             Self::Large => 13.0,
-        }
-    }
-
-    pub const fn legend(self) -> TextStyle {
-        match self {
-            Self::Small => TextStyle::new(self.legend_px(), 400.0).lh(14.0),
-            Self::Large => TextStyle::new(self.legend_px(), 400.0).lh(16.0),
         }
     }
 
@@ -115,17 +86,14 @@ impl KeySize {
     }
 }
 
-// The concentric radius table: face, cap, tray, recorder.
-const _: () = assert!(KeySize::Small.cap_radius() == 4.5);
-const _: () = assert!(KeySize::Small.tray_radius() == 7.5);
-const _: () = assert!(KeySize::Small.button_radius() == 9.5);
-const _: () = assert!(KeySize::Large.tray_radius() == 8.5);
-const _: () = assert!(KeySize::Small.tray_h() == 28.0 && KeySize::Large.tray_h() == 34.0);
-const _: () = assert!(KeySize::Small.travel() > 0.0 && KeySize::Large.travel() < KeySize::Large.skirt());
+// The concentric radius table: cap, tray, recorder.
+const _: () = assert!(KeySize::Small.cap_radius() == 5.0 && KeySize::Small.height() == 18.0);
+const _: () = assert!(KeySize::Small.tray_radius() == 8.0 && KeySize::Small.button_radius() == 10.0);
+const _: () = assert!(KeySize::Small.tray_h() == 24.0 && KeySize::Large.tray_h() == 30.0);
 
 /// A face sinks fast and comes back up a little slower, both without bounce.
 pub const KEY_DOWN: Spring = Spring::new(0.08, 0.0);
-pub const KEY_UP: Spring = Spring::new(0.18, 0.0);
+pub const KEY_UP: Spring = Spring::new(0.14, 0.0);
 /// The old legend is gone before the key's width closes over it.
 const LEGEND_OUT: Spring = Spring::new(0.1, 0.0);
 
@@ -133,52 +101,6 @@ const LEGEND_OUT: Spring = Spring::new(0.1, 0.0);
 /// once and a tray takes its new width in the same frame.
 pub fn key_motion(p: Paint, spring: Spring) -> Spring {
     if p.reduced_motion { Spring::NONE } else { spring }
-}
-
-/// The keys' material, from the kit: in light a warm porcelain face on a cap that shades to a
-/// warm-grey skirt; in dark a space-black face on a cap that falls to the deepest background.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Material {
-    pub cap_top: Color,
-    pub cap_bottom: Color,
-    pub face: Color,
-    pub ink: Color,
-    /// The cap's rim: the specular hairline along its top edge, fading down its sides to the
-    /// edge of its skirt.
-    pub rim_top: Color,
-    pub rim_bottom: Color,
-    /// The tight shadow under the cap and the soft one it casts at rest.
-    pub contact: f32,
-    pub cast: f32,
-}
-
-impl Material {
-    pub fn new(k: &Kit) -> Self {
-        let c = &k.c;
-        if k.dark {
-            Self {
-                cap_top: c.layer_03.mix(c.layer_04, 0.35),
-                cap_bottom: c.bg_deep,
-                face: c.bg_base.mix(c.layer_01, 0.6),
-                ink: c.text_base.mix(c.text_faint, 0.15),
-                rim_top: k.light(0.13),
-                rim_bottom: k.light(0.0),
-                contact: 0.8,
-                cast: 0.5,
-            }
-        } else {
-            Self {
-                cap_top: c.white,
-                cap_bottom: c.layer_04.mix(c.text_faint, 0.28).mix(c.warning.fg, 0.05),
-                face: c.layer_02.mix(c.warning.bg, 0.35),
-                ink: c.text_base.mix(c.text_muted, 0.15),
-                rim_top: c.white,
-                rim_bottom: k.dark_a(0.08),
-                contact: 0.2,
-                cast: 0.12,
-            }
-        }
-    }
 }
 
 /// One key in a tray whose keys can be down: which key it is, its legend, and whether it is
@@ -203,106 +125,42 @@ pub fn chord_text(legends: &[String]) -> String {
     if legends.iter().all(|legend| legend.chars().count() == 1) { legends.concat() } else { legends.join("+") }
 }
 
-/// One key. `down` sinks the face into the skirt, tightens the cap's shadow and shades the face
-/// toward its bottom edge. Set a `min_w` on it for a wide key (a space bar); the legend stays
-/// centred on the face.
+/// One key. `down` puts it flat on the page. Set a `min_w` on it for a wide key (a space bar);
+/// the legend stays centred on the face.
 pub fn keycap(p: Paint, key: impl Into<String>, label: &str, size: KeySize, down: bool) -> El {
     cap(p, key.into(), label, size, down, false)
 }
 
-/// Whether this direction's keys are flat legends, not sculpted caps: print, pixels, bevels,
-/// drawings and plain text have no moulded plastic in them.
-fn flat(p: Paint) -> bool {
-    use crate::surface::KeyLook;
-    !matches!(KeyLook::of(p), KeyLook::Cap | KeyLook::Gel)
-}
-
 fn cap(p: Paint, key: String, label: &str, size: KeySize, down: bool, rolls: bool) -> El {
-    if flat(p) {
-        // The same legend the direction sets beside a command, at this key's height. Held, it
-        // sits a point lower; there is no skirt to sink into.
-        let h = (size.height() - 6.0).max(16.0);
-        return col()
-            .key(key)
-            .label(label.to_owned())
-            .h(size.height())
-            .center()
-            .pt(if down { 1.0 } else { 0.0 })
-            .child(crate::surface::mini_caps(p, "flat", &[label], h));
-    }
-    let k = p.k;
-    let m = Material::new(k);
-    let pressed = if down { 1.0 } else { 0.0 };
-    let travel = size.travel() * pressed;
-    let legend =
-        text(label.to_owned()).font(size.legend()).color(m.ink).offset(0.0, size.legend_nudge(label)).a11y_hidden();
+    let legend = text(label.to_owned())
+        .font(surface::kbd_font(p, size.legend_px()))
+        .color(if down { p.text() } else { p.ink2 })
+        .offset(0.0, size.legend_nudge(label))
+        .nowrap()
+        .a11y_hidden();
     let legend = if rolls {
         legend.key(format!("legend-{label}")).transition(roll_for(p).springs(SpringPair::new(KEY_UP, LEGEND_OUT)))
     } else {
         legend.key("legend")
     };
-    let mut face = row()
-        .key("face")
-        .min_w(size.min_width() - 2.0 * KEYS.rim)
-        .h(size.face_h())
-        .px(size.face_px())
-        .center()
-        .rounded_for(p, size.face_radius())
-        .fill(m.face)
-        .gradient(k.light(0.03 - 0.03 * pressed), k.dark_a(0.02 + 0.06 * pressed))
-        .child(legend);
+    let mut face = row().key("cap").min_w(size.min_width()).h(size.height()).px(size.face_px()).center();
     if rolls {
-        face = face.clip_rounded(size.face_radius());
+        face = face.clip_rounded(p.round(size.cap_radius()));
     }
-    // Shadow offsets never spring, so the resting and pressed casts are two layers that trade
-    // strength.
-    let cast =
-        |y: f32, blur: f32, strength: f32| Shadow { y, blur, color: k.dark_a(m.cast * strength), ..Shadow::default() };
-    let cap = col()
-        .key("cap")
-        .px(KEYS.rim)
-        .pt(KEYS.rim)
-        .pb(size.skirt() - travel)
-        .rounded_for(p, size.cap_radius())
-        .fill(m.cap_bottom)
-        .gradient(m.cap_top, m.cap_bottom)
-        .border_gradient(p.hair.min(KEYS.rim), m.rim_top, m.rim_bottom)
-        .shadow(0.5, 0.5, k.dark_a(m.contact))
-        .box_shadow(cast(size.skirt(), 2.0 * size.skirt(), 1.0 - pressed))
-        .box_shadow(cast(KEYS.rim, 2.0, pressed))
-        .child(face);
-    col()
-        .key(key)
-        .label(label.to_owned())
-        .h(size.height())
-        .pt(travel)
+    let face = surface::kbd(face, p, size.cap_radius(), down)
+        .offset(0.0, if down { size.travel() } else { 0.0 })
         .motion(key_motion(p, if down { KEY_DOWN } else { KEY_UP }))
-        .child(cap)
+        .child(legend);
+    col().key(key).label(label.to_owned()).h(size.height()).child(face)
 }
 
-/// The recess's paint on any row: a well lit from above, its top lip in shadow and its bottom
-/// lip catching the light. A recorder's field is one long well.
+/// The tray's paint on any row: a tint a step off the page inside one hairline. A recorder's
+/// field is one long well.
 pub fn well(p: Paint, el: El, radius: f32) -> El {
-    if flat(p) {
-        // Flat legends lie on the page: no recess is cut for them.
-        return p.corner(el, radius);
-    }
-    let k = p.k;
-    let c = &k.c;
-    let (top, bottom, lip_top, lip_bottom, depth) = if k.dark {
-        (c.bg_deep, c.bg_base.mix(c.layer_01, 0.7), k.dark_a(0.5), k.light(0.09), 0.6)
-    } else {
-        (c.layer_04.mix(c.layer_03, 0.35), c.layer_03.mix(c.layer_02, 0.75), k.dark_a(0.11), k.light(0.95), 0.14)
-    };
-    el.rounded_for(p, radius)
-        .clip_rounded(radius)
-        .fill(bottom)
-        .gradient(top, bottom)
-        .border_gradient(p.hair.max(0.5), lip_top, lip_bottom)
-        .box_shadow(Shadow { y: 1.0, blur: 2.5, color: k.dark_a(depth), inset: true, ..Shadow::default() })
+    p.corner(el, radius).clip_rounded(p.round(radius)).fill(surface::tint(p, 0.04, 0.03)).border(p.hair, p.line)
 }
 
-/// The recess a chord's keys rest in. The well clips its keys, so while it springs to a new
+/// The tray a chord's keys rest in. The well clips its keys, so while it springs to a new
 /// chord's width they never poke out.
 pub fn tray(p: Paint, key: impl Into<String>, size: KeySize, keys: impl IntoIterator<Item = El>) -> El {
     well(p, row().key(key.into()).padding(KEYS.tray_pad).gap(KEYS.gap).center_y(), size.tray_radius()).children(keys)
@@ -357,15 +215,13 @@ pub fn tray_placeholder(p: Paint, key: impl Into<String>, size: KeySize, copy: &
 /// An empty tray's outline: a dashed hairline exactly where the tray would sit, around quiet
 /// copy ("Record shortcut"), so the slot reads as a place keys go.
 pub fn tray_empty(p: Paint, key: impl Into<String>, size: KeySize, copy: &str) -> El {
-    let k = p.k;
-    let outline = if k.dark { k.light(0.2) } else { k.dark_a(0.2) };
-    row()
+    let empty = row()
         .key(key.into())
         .h(size.tray_h())
         .px(10.0)
-        .center()
-        .radius(size.tray_radius())
-        .border(1.0, outline)
+        .center();
+    p.corner(empty, size.tray_radius())
+        .border(p.hair, p.edge)
         .border_dash(3.0, 2.5)
         .child(text(copy.to_owned()).key("placeholder").font(p.description()).color(p.muted()))
 }

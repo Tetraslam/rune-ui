@@ -53,7 +53,7 @@ fn diverged_run(path: &str, value: &str) -> bool {
 pub fn check(nodes: &[ElementInfo], theme: DirectionTheme, out: &mut Vec<String>) {
     for e in nodes.iter().filter(|e| crate::audit_layout::active(e)) {
         let key = e.key.as_deref().unwrap_or_default();
-        let status = theme == DirectionTheme::RawText
+        let status = theme == DirectionTheme::Computah
             && (e.role == "status"
                 || [
                     "nominal",
@@ -70,7 +70,7 @@ pub fn check(nodes: &[ElementInfo], theme: DirectionTheme, out: &mut Vec<String>
             .chain(e.label.iter().filter(|s| Some(*s) != e.text.as_ref()))
         {
             // The telemetry hero is unkeyed in the current demo.
-            let hero = theme == DirectionTheme::RawText
+            let hero = theme == DirectionTheme::Computah
                 && matches!(s.as_str(), "# Nominal" | "# Degraded" | "# Halted");
             inspect(
                 s,
@@ -104,7 +104,7 @@ mod tests {
         );
         rt.frame(0.);
         let mut out = vec![];
-        check(&rt.elements(), DirectionTheme::RawText, &mut out);
+        check(&rt.elements(), DirectionTheme::Computah, &mut out);
         assert_eq!(out.len(), 3, "{out:?}");
         for id in [
             "RAW_FLOAT_LEAK",

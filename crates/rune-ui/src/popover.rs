@@ -1,7 +1,7 @@
 //! Floating surfaces share the runtime's collision solver, focus return and menu aim tracker.
 //! Keep one TooltipGroup per toolbar and a HoverPath per citation stack. Pass the frame's
 //! monotonic clock when building; callbacks schedule just the next deadline, never a poll.
-use crate::{Paint, Tickable, physics::HoverIntent};
+use crate::{Paint, SurfaceLevel, Tickable, physics::HoverIntent};
 use rune::{El, PointerPress, Tx};
 pub use rune_kit::{MenuEntry as ContextEntry, MenuItem as ContextItem, Placement, Popover};
 
@@ -367,7 +367,7 @@ impl HoverCard<'_> {
             .gutter(if d == 0 { 6. } else { 24. })
             .trigger(trigger)
             .child(content)
-            .surface_fill(p.spec.bg_card)
+            .surface_fill(SurfaceLevel::Floating.fill(p))
             .open(self.path.visible(d, self.key, self.now))
             .on_hover_tx(move |s: &mut S, on, tx| {
                 if let Some(at) = access(s).dwell(d, &card, on, 0., tx.clock()) {
@@ -390,8 +390,12 @@ impl HoverCard<'_> {
                     tx.wake_at(at);
                 }
             })
-            .on_escape(move |s: &mut S, _| access(s).close_from(d))
-            .build(p.k, layer);
+            .on_escape(move |s: &mut S, _| access(s).close_from(d));
+        let trigger = if self.path.visible(d, self.key, self.now) {
+            trigger.build(&popup_kit(p, true), layer)
+        } else {
+            trigger.build(p.k, layer)
+        };
         if layer.len() > before
             && let Some(el) = layer.pop()
         {
@@ -401,7 +405,7 @@ impl HoverCard<'_> {
                 rune::Side::Left
             };
             layer.push(
-                crate::surface::apply(el, p, crate::surface::SurfaceLevel::Floating, p.m.radii.md)
+                crate::surface::apply(el, p, SurfaceLevel::Floating, p.m.radii.md)
                     .transition(crate::motion::popover(p, side, rune::Align::Center)),
             );
         }
@@ -458,6 +462,25 @@ impl HoverCard<'_> {
                 },
             ))
     }
+}
+
+/// The kit's popup and menu dressed as [`SurfaceLevel::Floating`]: the edge is one device pixel and it
+/// casts the direction's own shadows. `bare` leaves both off, for a body that goes on through
+/// [`crate::surface::apply`].
+pub(crate) fn popup_kit(p: Paint, bare: bool) -> rune_kit::Kit {
+    let mut kit = p.k.clone();
+    let mut metrics = kit.metrics.popover.take().unwrap_or_else(|| rune_kit::PopoverMetrics::kit(&kit));
+    metrics.border_width = if bare { 0. } else { p.hair };
+    metrics.border_color = Some(SurfaceLevel::Floating.rim(p).0);
+    kit.metrics.popover = Some(metrics);
+    let mut menu = kit.metrics.menu.take().unwrap_or_else(|| rune_kit::MenuMetrics::kit(&kit));
+    (menu.border_width, menu.standard_inner_border) = (p.hair, p.hair);
+    kit.metrics.menu = Some(menu);
+    kit.elevation.md = if bare { Vec::new() } else { SurfaceLevel::Floating.shadows(p) };
+    kit.elevation.floating = kit.elevation.md.clone();
+    // The kit recolours unblurred layers as rings; a hard shadow keeps its own ink.
+    kit.ring = None;
+    kit
 }
 
 fn menu_motion(bodies: &mut [El], p: Paint) {
@@ -526,7 +549,8 @@ impl ContextMenu {
         let trigger =
             trigger.on_secondary_press(move |s: &mut S, point, _: &mut Tx| access(s).open(point));
         let start = layer.len();
-        let trigger = self.menu(p, key, trigger, items, access).build(p.k, layer);
+        let menu = self.menu(p, key, trigger, items, access);
+        let trigger = if self.is_open() { menu.build(&popup_kit(p, false), layer) } else { menu.build(p.k, layer) };
         menu_motion(&mut layer[start..], p);
         trigger
     }
@@ -580,8 +604,12 @@ impl ContextMenu {
         layer: &mut Vec<El>,
     ) {
         let start = layer.len();
-        self.menu(p, key, rune::el(), items, access)
-            .build_overlay(p.k, layer);
+        let menu = self.menu(p, key, rune::el(), items, access);
+        if self.is_open() {
+            menu.build_overlay(&popup_kit(p, false), layer);
+        } else {
+            menu.build_overlay(p.k, layer);
+        }
         menu_motion(&mut layer[start..], p);
     }
     fn menu<S: 'static>(
@@ -594,8 +622,8 @@ impl ContextMenu {
     ) -> rune_kit::Menu {
         let mut menu = rune_kit::context_menu(key, trigger, self.point)
             .open_state(&self.state, move |s: &mut S| &mut access(s).state)
-            .surface_fill(p.spec.bg_card)
-            .border_color(p.spec.border_strong)
+            .surface_fill(SurfaceLevel::Floating.fill(p))
+            .border_color(SurfaceLevel::Floating.rim(p).0)
             .on_close(move |s: &mut S| access(s).close());
         for item in items {
             menu = match item.into_entry() {

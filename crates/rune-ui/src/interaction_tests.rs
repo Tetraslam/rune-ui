@@ -6,7 +6,7 @@ use crate::{
 use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
 
 fn paint() -> Paint {
-    Paint::themed(DirectionTheme::RawText, false, Density::Standard, 1.)
+    Paint::themed(DirectionTheme::Computah, false, Density::Standard, 1.)
 }
 fn mount<S: 'static>(state: S, view: fn(&S, &mut Cx<S>) -> El) -> Runtime<S> {
     let mut rt = Runtime::new(state, view, (800., 600.), Env::new(false, 1.));

@@ -14,7 +14,7 @@ struct Scope {
     clear: HoldState,
 }
 fn view(s: &Scope, cx: &mut Cx<Scope>) -> El {
-    let p = Paint::from_cx_themed(cx, DirectionTheme::BraunFunctionalism, None, Density::Standard);
+    let p = Paint::from_cx_themed(cx, DirectionTheme::Studio, None, Density::Standard);
     let db = s.gain.value();
     let amplitude = 10_f32.powf(db / 20.);
     let step = std::f32::consts::TAU * s.frequency.value() as f32 / 24_000.;

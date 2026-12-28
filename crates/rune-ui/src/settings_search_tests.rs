@@ -78,7 +78,7 @@ fn results_float_only_while_searching_in_both_appearances() {
 
 #[test]
 fn results_grow_out_of_the_field_like_a_picker_list() {
-    let studio = Paint::themed(crate::theme::DirectionTheme::BentoGrid, true, crate::theme::Density::Standard, 2.0);
+    let studio = Paint::themed(crate::theme::DirectionTheme::Studio, true, crate::theme::Density::Standard, 2.0);
     let t = motion::popover(studio, RESULTS_SIDE, RESULTS_ALIGN);
     assert_eq!(t.springs, motion::SNAP);
     assert_eq!(t.insertion.scale, motion::ENTER_SCALE);

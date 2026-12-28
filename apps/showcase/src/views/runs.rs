@@ -1,9 +1,9 @@
 //! Training runs: a table of figures beside the report on the one selected.
 
 use rune_kit::{Cell, TableColumn};
-use rune::{Align, Cx, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, Cx, El, ScrollSpec, col, el, row, text};
 use rune_ui::{
-    BentoGrid, Metric, ProgressRing, Button, ButtonSize, ButtonTone, CopyButton, DataTable, LineChart, Paint, Series, SplitPane, TabBar, TabItem, Toast, list,
+    BentoGrid, Metric, Button, ButtonSize, ButtonTone, CopyButton, DataTable, LineChart, Paint, Series, SplitPane, TabBar, TabItem, list,
     ornament, sparkline_about, surface, tabs,
 };
 
@@ -68,10 +68,10 @@ fn toolbar(s: &App, p: Paint) -> El {
 // Column headings and sizing exemplars are fixed. Keep one set of widths for
 // the active typography rather than reshaping all twelve labels per selection.
 fn column_min(p: Paint, key: &'static str, title: &str, sample: &str) -> f32 {
-    type Widths = std::collections::HashMap<(rune_ui::DirectionTheme, rune_ui::Density, bool, &'static str), f32>;
+    type Widths = std::collections::HashMap<(rune_ui::DirectionTheme, rune_ui::Density, &'static str), f32>;
     thread_local! { static WIDTHS: std::cell::RefCell<Widths> = Default::default(); }
     WIDTHS.with_borrow_mut(|widths| {
-        *widths.entry((p.theme, p.density, p.dark(), key)).or_insert_with(|| {
+        *widths.entry((p.theme, p.density, key)).or_insert_with(|| {
             let label = rune::text::measure(title, &[], p.label(), None).0;
             let value = rune::text::measure(sample, &[], p.tabular(p.row_title()), None).0;
             label.max(value).ceil() + 2.0 * p.m.row_px
@@ -116,7 +116,7 @@ fn table(s: &App, p: Paint, cx: &Cx<App>) -> El {
     .build(p, s, move |s, i, key| run_cell(s, p, visible[i], key), |_, _, _, _| {});
     let mut foot = p.m.row_px;
     if let Some([_, y, _, h]) = cx.layout("runs-table") {
-        let edge = y + h - foot - if p.spec.bg_well.is_some() { 2.0 * surface::WELL_INSET + 2.0 } else { 0.0 };
+        let edge = y + h - foot;
         for run in RUNS {
             if let Some([_, top, _, height]) = cx.layout_in("runs-scroll", run.id) && top < edge && edge < top + height {
                 foot += edge - top;
@@ -172,18 +172,24 @@ fn report(s: &App, p: Paint) -> El {
     if !diff.is_empty() {
         page = page.child(section(p, "config", &format!("Changed from {BASELINE}"), config(p, diff)));
     }
+    // Runs carry different figures and sections. With reduced motion the outgoing ones leave at
+    // once, or they would ride the new layout while they fade.
+    if p.reduced_motion {
+        page = page.instant_changes();
+    }
     col()
         .key("report")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .child(surface::well(
+        .child(
             page.key("report-scroll")
                 .scroll(ScrollSpec::default())
-                .scroll_fade(surface::edge_fade(p)),
-            p,
-        ).grow(1.0).min_h(0.0))
+                .scroll_fade(surface::edge_fade(p))
+                .grow(1.0)
+                .min_h(0.0),
+        )
 }
 
 fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> El {
@@ -201,7 +207,6 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
             .build(p),
         _ => CopyButton::new("copy-run", run.id, &s.copy_run, |s: &mut App| &mut s.copy_run)
             .label("Copy ID")
-            .on_copy(|s: &mut App, tx: &mut Tx| s.toast(Toast::new("Copied the run ID"), tx))
             .build(p),
     };
     col()
@@ -228,32 +233,9 @@ fn report_head(s: &App, p: Paint, index: usize, run: &Run, outcome: Outcome) -> 
                         .min_w(0.0)
                         .selectable(true),
                 )
-                .children(matches!(outcome, Outcome::Running { .. }).then(|| {
-                    ProgressRing::new("run-progress", run.progress()).label("Training progress").build(p).mt(6.)
-                }))
                 .child(action),
         )
-        .child(if p.theme == rune_ui::DirectionTheme::EvangelionNerv {
-            let (at, step) = match outcome {
-                Outcome::Running { step } => (0, step),
-                Outcome::Finished => (1, run.steps),
-                Outcome::Diverged { step } => (2, step),
-            };
-            let status = rune_ui::SharedEdgeStrip {
-                key: "run-status", labels: &["Training", "Finished", "Diverged"], active: Some(at),
-            };
-            let counter = rune_ui::SevenSeg { value: &step.to_string(), height: 28.0 }.build(p);
-            col().key("run-state").gap(10.0).w_full()
-                .child(status.readout(p))
-                .child(row().w_full().center_y().gap(10.0)
-                    .child(text(format!("Started {} · {}", run.started, run.wall)).font(p.description()).color(p.muted()).wrap().grow(1.0).min_w(0.0))
-                    .child(text("STEP").font(p.label()).color(p.accent()))
-                    .child(counter))
-        } else if p.spec.idiom.catalogue {
-            ornament::register(p, "run-state", &[("Started", run.started.to_owned()), ("Steps", thousands(run.steps)), ("Duration", run.wall.to_owned()), ("Against", BASELINE.to_owned())])
-        } else {
-            text(format!("Started {}. {state}.", run.started)).key("run-state").font(p.description()).color(p.muted()).wrap().w_full()
-        })
+        .child(text(format!("Started {}. {state}.", run.started)).key("run-state").font(p.tabular(p.description())).color(p.muted()).wrap().w_full())
         .child(text(data::note(run)).key("run-note").font(p.reading()).color(p.text()).wrap().w_full().pt(8.0).selectable(true))
 }
 

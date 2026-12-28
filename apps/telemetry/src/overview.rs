@@ -1,8 +1,7 @@
 use super::*;
 use rune_ui::{
-    ActionBand, DataTable, LineChart, Series, SevenSeg, SharedEdgeStrip, VoteCells,
+    DataTable, LineChart, Segmented, Series,
     data_table::{self, Cell, SortDir, TableState},
-    nerv_instruments::Vote,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -219,7 +218,7 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
     let (values, guide) = &curves.channels[usize::from(rate)];
     let n = values.len();
     let index = f.sample.unwrap_or(n - 1).min(n - 1);
-    let ink = if rate { p.success() } else { p.text() };
+    let ink = p.text();
     let (key, title, unit, ticks) = if rate {
         ("rate", "Throughput", "k req/s", [0., 6., 12., 18., 24.])
     } else {
@@ -235,12 +234,7 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
         ["−6h", "−4h30", "−3h", "−90m", "Now"],
         ["−60m", "−45m", "−30m", "−15m", "Now"],
     ];
-    let unit_label = match (p.theme == DirectionTheme::EvangelionNerv, rate) {
-        (true, true) => "\u{2002}k/s",
-        (true, false) => "\u{2002}ms",
-        (false, true) => "k/s",
-        (false, false) => "ms",
-    };
+    let unit_label = if rate { "k/s" } else { "ms" };
     let graph = LineChart::new(key, w - 40., h)
         .series(Series::new(
             if rate { "5 k/s" } else { "100 ms" },
@@ -269,148 +263,98 @@ fn chart(s: &App, p: Paint, w: f32, h: f32, rate: bool) -> El {
         )
         .child(graph)
 }
-pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
-    let alarm = s.incident == Incident::Alarm;
-    let halted = s.incident == Incident::Halted;
-    use Vote::{Approve, Refuse, Unknown};
-    let (status, speed, ingest, storage) = match s.incident {
-        Incident::Clear => ("Nominal", 1, Approve, Approve),
-        Incident::Alarm => ("Degraded", 2, Approve, Refuse),
-        Incident::Halted => ("Halted", 3, Unknown, Unknown),
+// The only thing on this screen allowed to raise its voice, and it is absent when nothing is wrong.
+fn incident(s: &App, p: Paint) -> Option<El> {
+    let (title, cause, remedy, lag) = match s.incident {
+        Incident::Clear => return None,
+        Incident::Alarm => (
+            "Replica lag",
+            "INC-4891 · Journal replica 07 is behind the leader. The safe limit is 30 s.",
+            "Halt writes before the replay buffer fills. Reads can continue.",
+            true,
+        ),
+        Incident::Halted => (
+            "Writes halted",
+            "INC-4891 · Journal replica 07 is catching up.",
+            "New writes queue at the edge. Reads stay online.",
+            false,
+        ),
     };
-    let uptime = 7 * 3600 + 24 * 60 + 36 + s.second;
-    let clock = format!(
-        "{:02}:{:02}:{:02}",
-        uptime / 3600,
-        uptime / 60 % 60,
-        uptime % 60
-    );
-    let clock = if alarm { "01:32".into() } else { clock };
-    let cadence = SharedEdgeStrip {
-        key: "cadence",
-        labels: &["FAST", "NORMAL", "SLOW", "STOP"],
-        active: Some(speed),
-    }
-    .readout(p);
-    let votes = VoteCells([
-        ("INGEST", ingest),
-        ("STORAGE", storage),
-        ("QUORUM", Approve),
-    ])
-    .build(p);
-    let display = p.display();
-    let natural = fonts::measure_cached(display, status).max(1.);
-    let nerv = p.theme == DirectionTheme::EvangelionNerv;
-    let squeeze = if nerv { 0.78 } else { 1. };
-    let large = rune::TextStyle {
-        size: (w * 0.045)
-            .min(60.)
-            .min((w * 0.32 - 30.) * display.size / natural)
-            * squeeze,
-        line_height: 68.,
-        ..p.display()
-    };
-    let hero = row()
-        .w_full()
-        .px(20.)
-        .h(if h < 700. || alarm { 92. } else { 112. })
-        .center_y()
-        .gap(24.)
-        .child(
-            col()
-                .w(fonts::measure_cached(large, status).ceil().max(128.) + 16.)
-                .child(tag(p, "CLUSTER STATE"))
-                .child(
-                    text(status)
-                        .font(large)
-                        .scale_xy(1., 1. / squeeze)
-                        .color(if alarm || halted {
-                            p.danger()
-                        } else if nerv {
-                            p.accent()
-                        } else {
-                            p.text()
-                        })
-                        .nowrap(),
-                ),
-        )
-        .child(
-            col().grow(1.).min_w(0.).gap(9.).child(cadence).child(
+    let copy = col()
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .gap(2.)
+        .child(text(title).font(p.title()).color(p.danger()))
+        .child(text(cause).font(p.row_title()).color(p.text()).wrap())
+        .child(text(remedy).font(p.row_title()).color(p.muted()).wrap());
+    let fill = p
+        .state(rune_ui::Tone::Danger)
+        .map_or(p.spec.bg_card, |state| state.bg);
+    Some(
+        row()
+            .key("lag")
+            .role("status")
+            .label(title)
+            .w_full()
+            .px(20.)
+            .py(14.)
+            .gap(24.)
+            .center_y()
+            .fill(fill)
+            .child(copy)
+            .children(lag.then(|| {
                 row()
-                    .w_full()
-                    .center_y()
-                    .gap(14.)
-                    .child(el().grow(1.).child(votes))
-                    .children((w > 1000.).then(|| {
-                        text(if alarm {
-                            "ACTION REQUIRED"
-                        } else if halted {
-                            "WRITES HALTED"
-                        } else {
-                            "ALL CLEAR"
-                        })
-                        .font(p.label())
-                        .color(if alarm || halted {
-                            p.danger()
-                        } else {
-                            p.success()
-                        })
-                    })),
-            ),
-        )
-        .child(
-            col()
-                .gap(8.)
-                .child(tag(
-                    p,
-                    if alarm {
-                        "REPLICA LAG · MM:SS"
-                    } else {
-                        "UPTIME · HH:MM:SS"
-                    },
-                ))
-                .child(
-                    SevenSeg {
-                        value: &clock,
-                        height: (w * 0.044).min(54.),
-                    }
-                    .alarm(alarm)
-                    .build(p),
-                ),
-        );
-    let range = SharedEdgeStrip {
-        key: "range",
-        labels: &["ALL", "6H", "1H"],
-        active: Some(s.fleet.range),
-    }
-    .selector(p, |s: &mut App, i| {
-        s.fleet.range = i;
-        s.fleet.sample = None;
-    });
-    let heading = |label| {
-        let title = text(label).font(p.label()).color(p.text());
-        if nerv {
-            row()
-                .px(8.)
-                .h(24.)
-                .center_y()
-                .border(1., p.spec.border)
-                .child(title)
-        } else {
-            title
-        }
-    };
+                    .items_baseline()
+                    .gap(5.)
+                    .child(
+                        text("92")
+                            .font(p.tabular(p.headline()))
+                            .color(p.danger())
+                            .nowrap(),
+                    )
+                    .child(text("s behind").font(p.meta()).color(p.text()).nowrap())
+            }))
+            .children(lag.then(|| {
+                Button::new("Review write halt")
+                    .key("lag-action")
+                    .on_press_tx(App::review)
+                    .build(p)
+            })),
+    )
+}
+pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
+    let band = incident(s, p);
+    let range = Segmented::new("range", &["24 h", "6 h", "1 h"], Some(s.fleet.range))
+        .label("Range")
+        .width(Some(204.))
+        .on_pick(|s: &mut App, i, _| {
+            s.fleet.range = i;
+            s.fleet.sample = None;
+        })
+        .build(p);
+    let heading = |label| text(label).font(p.strong()).color(p.text()).nowrap();
     let toolbar = row()
         .px(20.)
         .w_full()
-        .h(40.)
-        .gap(16.)
+        .h(48.)
+        .gap(12.)
         .center_y()
-        .child(heading("WRITE PATH"))
-        .child(tag(p, ["24H · 1 GAP (12 MIN)", "6H", "1H"][s.fleet.range]))
+        .child(heading("Write path"))
+        // A gap in the plot is explained only while it is on screen.
+        .children((s.fleet.range == 0).then(|| {
+            text("12 min without samples")
+                .font(p.meta())
+                .color(p.muted())
+                .nowrap()
+        }))
         .child(space())
-        .child(el().w(216.).child(range));
-    let alert_h = cx.layout_size("lag").map_or(156., |size| size[1]);
+        .child(range);
+    let alert_h = if band.is_some() {
+        cx.layout_size("lag").map_or(100., |size| size[1] + 1.)
+    } else {
+        0.
+    };
     // Reserve the full fleet when space permits, then scroll by whole rows.
     let mut fleet = p;
     if fleet.density == rune_ui::Density::Roomy && h < 820. {
@@ -422,20 +366,14 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
         rune_ui::Density::Roomy => (42., 44.),
     };
     let table_h = header + stride * SERVICES.len() as f32;
-    // The manuscript's taller chart titles would cost a whole row after trimming.
-    let chrome = if alarm {
-        318. + alert_h
-    } else if p.theme == DirectionTheme::IlluminatedManuscript {
-        346.
-    } else {
-        338.
-    };
+    // Header, toolbar, chart titles and axes, the services bar, and the rules between them.
+    let chrome = 233. + alert_h;
     let plot_h = (h - chrome - table_h).clamp(100., 320.);
-    let trim = row_trim(cx, p, "fleet-slot", stride, header);
-    // Hold-to-confirm and the uptime clock should not tessellate either plot.
+    let trim = row_trim(cx, "fleet-slot", stride, header);
+    // Hold-to-confirm and the replay clock should not tessellate either plot.
     let version = (
         p.theme,
-        p.dark(),
+        stock(p),
         p.density,
         p.reduced_motion,
         w.to_bits(),
@@ -452,17 +390,11 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
             .child(el().w(1.).fill(p.spec.border))
             .child(chart(s, p, (w - 1.) / 2., plot_h, true))
     });
-    let request = ActionBand {
-        title: "REPLICA LAG",
-        cause: "INC-4891 · Journal replica 07 is 92 s behind the leader. The safe limit is 30 s.",
-        remedy: "Pause writes before the replay buffer fills. Reads can continue.",
-        action: "Review write halt",
-    };
+    let banded = band.is_some();
     let top = col()
         .w_full()
-        .child(hero)
-        .child(rule(p))
-        .children(alarm.then(|| request.build(p, "lag", App::review)))
+        .children(band)
+        .children(banded.then(|| rule(p)))
         .child(toolbar)
         .child(rule(p))
         .child(charts)
@@ -472,16 +404,13 @@ pub(super) fn body(s: &App, p: Paint, w: f32, h: f32, cx: &Cx<App>) -> El {
         .w_full()
         .px(20.)
         .center_y()
-        .child(heading("SERVICES"))
-        .gap(16.)
-        .child(tag(
-            p,
-            if alarm || halted {
-                "8 SERVICES · 1 DEGRADED"
-            } else {
-                "8 SERVICES · HEALTHY"
-            },
-        ))
+        .child(heading("Services"))
+        .gap(8.)
+        .child(
+            text(SERVICES.len().to_string())
+                .font(p.tabular(p.meta()))
+                .color(p.muted()),
+        )
         .child(space())
         .child(action(
             p,

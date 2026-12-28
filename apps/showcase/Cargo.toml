@@ -1,6 +1,6 @@
 [package]
 name = "rune-ui-showcase"
-description = "The rune-ui specimen: one small working app (mail, training runs, settings) drawn in any of the 43 directions."
+description = "The rune-ui specimen: one small working app (mail, training runs, settings) drawn in any of the six directions."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

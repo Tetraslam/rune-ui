@@ -2,7 +2,7 @@ use super::*;
 use rune::{Color, ScrollSpec};
 use rune_ui::{
     CopyButtonState, FactRow, SplitPane, SplitState, TreeView,
-    color::srgb,
+    color::{mix_srgb, srgb, wcag},
     prefs::{Breakpoint, BreakpointMemory},
     tree::{Node, TreeModel},
 };
@@ -189,7 +189,16 @@ fn ink(p: Paint, idx: usize) -> Color {
             0x155494, 0x8247ab, 0x965600, 0x00714c, 0xb34527, 0x037288, 0x9a245e, 0x596500,
         ]
     };
-    srgb(palette[idx])
+    // Specimen grounds run from black through mid-tone to white. Pull a series toward the ink
+    // until its bar stands off whichever one it lands on.
+    let mut ink = srgb(palette[idx]);
+    for _ in 0..6 {
+        if wcag(ink, p.spec.bg_panel) >= 3. {
+            break;
+        }
+        ink = mix_srgb(ink, p.text(), 0.2);
+    }
+    ink
 }
 fn inspector(t: &Trace, p: Paint) -> El {
     let id = t.tree.cursor().unwrap_or("0");
@@ -200,17 +209,11 @@ fn inspector(t: &Trace, p: Paint) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(
-            row()
-                .h(32.)
-                .px(20.)
-                .center_y()
-                .child(tag(p, "SPAN INSPECTOR")),
-        )
+        .child(row().h(32.).px(20.).center_y().child(tag(p, "Span")))
         .child(rule(p));
     if let Some(node) = t.tree.get(id) {
         let duration = ink(p, span.service);
-        let duration = if rune_ui::color::wcag(duration, p.spec.bg_panel) >= 4.5 {
+        let duration = if wcag(duration, p.spec.bg_panel) >= 4.5 {
             duration
         } else {
             p.text()
@@ -254,20 +257,18 @@ fn inspector(t: &Trace, p: Paint) -> El {
         ("start.offset", format!("+{} ms", span.start)),
         ("end.offset", format!("+{} ms", span.start + span.len)),
         (
-            "status.code",
-            if event.is_some_and(|e| e.level == 5) {
-                "ERROR"
-            } else {
-                "OK"
-            }
-            .into(),
-        ),
-        (
             "deployment.zone",
             event.map_or_else(|| "iad-03".into(), |e| e.node.clone()),
         ),
         ("critical.path", span.critical.to_string()),
-    ] {
+    ]
+    .into_iter()
+    // A span that succeeded has no status worth a row.
+    .chain(
+        event
+            .is_some_and(|e| e.level == 5)
+            .then(|| ("status.code", "ERROR".to_owned())),
+    ) {
         let mut fact = FactRow::new(key, key, &value).monospace(true);
         if key == "span.id" {
             fact = fact.copy(&t.copy, |s: &mut App| &mut s.trace.copy, value);
@@ -276,13 +277,9 @@ fn inspector(t: &Trace, p: Paint) -> El {
             .child(rule(p))
             .child(fact.build(p).px(20.).py(5.).min_h(48.));
     }
-    panel = panel.child(rule(p)).child(
-        row()
-            .h(38.)
-            .px(20.)
-            .center_y()
-            .child(tag(p, "TIMING BREAKDOWN")),
-    );
+    panel = panel
+        .child(rule(p))
+        .child(row().h(38.).px(20.).center_y().child(tag(p, "Timing")));
     for (label, ms) in [
         ("Self time", span.len - span.children),
         ("Children", span.children),
@@ -309,7 +306,7 @@ fn inspector(t: &Trace, p: Paint) -> El {
         row().px(20.).h(36.).center_y().child(
             text("Quorum met · 3/3 fsyncs acknowledged")
                 .font(p.meta())
-                .color(p.success()),
+                .color(p.muted()),
         )
     }))
 }
@@ -349,7 +346,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, cx: &Cx<App>) -> El {
         rune_ui::Density::Standard => 31.,
         rune_ui::Density::Roomy => 39.,
     };
-    let trim = row_trim(cx, p, "span-slot", stride, 0.);
+    let trim = row_trim(cx, "span-slot", stride, 0.);
     let tree = TreeView::new(|s: &App| &s.trace.tree, |s| &mut s.trace.tree)
         .configure(|tree| {
             tree.row(|node, r| {
@@ -396,15 +393,7 @@ pub(super) fn body(s: &App, p: Paint, w: f32, cx: &Cx<App>) -> El {
                             text(format!("{} ms", span.len))
                                 .font(p.tabular(p.meta()))
                                 .color(if r.selected {
-                                    if p.theme == DirectionTheme::EvangelionNerv {
-                                        if p.dark() {
-                                            p.accent_on()
-                                        } else {
-                                            Color::WHITE
-                                        }
-                                    } else {
-                                        p.spec.select_ink
-                                    }
+                                    rune_ui::tree::selection(p).1
                                 } else {
                                     p.text()
                                 }),
@@ -428,40 +417,27 @@ pub(super) fn body(s: &App, p: Paint, w: f32, cx: &Cx<App>) -> El {
         .w_full()
         .h(32.)
         .center_y()
-        .child(row().w(names).pl(20.).child(tag(p, "OPERATION")))
+        .child(row().w(names).pl(20.).child(tag(p, "Operation")))
         .child(ruler)
         .child(space())
-        .child(tag(p, "MS").mr(12.));
-    let left = col()
-        .w_full()
-        .h_full()
-        .child(header)
-        .children(t.samples.is_empty().then(|| {
-            let mut track = rune_ui::SegmentedTrack::new("critical-path")
-                .label("Critical path by service (ms)")
-                .height(6.);
-            for &(service, ms) in &t.path {
-                track = track.segment(SERVICES[service], ms as f32, ink(p, service));
-            }
-            track.build(p).w(plot).ml(names)
-        }))
-        .child(rule(p))
-        .child(
-            col()
-                .key("span-slot")
-                .grow(1.)
-                .min_h(0.)
-                .pb(trim)
-                .child(tree),
-        );
+        .child(tag(p, "ms").mr(12.));
+    let left = col().w_full().h_full().child(header).child(rule(p)).child(
+        col()
+            .key("span-slot")
+            .grow(1.)
+            .min_h(0.)
+            .pb(trim)
+            .child(tree),
+    );
     let split = SplitPane::new("trace", left, inspector(t, p), pane, move |s: &mut App| {
         &mut s.trace.panes.0[bp as usize]
     })
     .build(p);
-    let (operation, summary) = if t.samples.is_empty() {
-        ("POST /v1/batches", "CRITICAL PATH")
+    let sampled = !t.samples.is_empty();
+    let operation = if sampled {
+        "Sampled events"
     } else {
-        ("Sampled events", "LOG SAMPLE")
+        "POST /v1/batches"
     };
     let details = ["Show details", "Hide details"][usize::from(pane.open)];
     let top = row()
@@ -471,26 +447,36 @@ pub(super) fn body(s: &App, p: Paint, w: f32, cx: &Cx<App>) -> El {
         .gap(18.)
         .center_y()
         .child(text(operation).font(p.title()).color(p.text()))
-        .child(tag(
-            p,
-            format!("{} SPANS · {} MS", t.tree.len(), t.duration),
-        ))
-        .children((w > 1000.).then(|| tag(p, &t.id)))
+        .child(
+            text(format!("{} spans · {} ms", t.tree.len(), t.duration))
+                .font(p.tabular(p.meta()))
+                .color(p.muted())
+                .nowrap(),
+        )
+        .children((w > 1000.).then(|| text(t.id.clone()).font(p.mono()).color(p.muted()).nowrap()))
         .child(space())
-        .child(tag(
-            p,
-            t.cursor.map_or_else(
-                || summary.into(),
-                |x| format!("+{:.2} ms", x * extent as f32),
-            ),
-        ))
+        .children(t.cursor.map(|x| {
+            text(format!("+{:.2} ms", x * extent as f32))
+                .font(p.tabular(p.meta()))
+                .color(p.text())
+                .nowrap()
+        }))
         .child(
             Button::new(details)
                 .key("toggle-inspector")
                 .on_press(move |s: &mut App| s.trace.panes.0[bp as usize].toggle())
                 .build(p),
         );
-    let mut legend = row().w_full().px(20.).gap(12.).h(46.).center_y();
+    // With room, the key also says how much of the critical path each service owns.
+    let path = !sampled && w > 1080.;
+    let mut legend = row()
+        .key("legend")
+        .w_full()
+        .px(20.)
+        .gap(12.)
+        .h(46.)
+        .center_y()
+        .children(path.then(|| tag(p, "Critical path")));
     for (i, service) in SERVICES
         .into_iter()
         .chain(["replicator", "compactor"])
@@ -503,7 +489,21 @@ pub(super) fn body(s: &App, p: Paint, w: f32, cx: &Cx<App>) -> El {
         }
         legend = legend
             .child(el().size(8., 8.).fill(ink(p, i)))
-            .child(text(service).font(p.meta()).color(p.text()));
+            .child(text(service).font(p.meta()).color(p.text()).nowrap());
+        let ms: usize = t
+            .path
+            .iter()
+            .filter(|(owner, _)| *owner == i)
+            .map(|(_, ms)| ms)
+            .sum();
+        if path && ms > 0 {
+            legend = legend.child(
+                text(format!("{ms} ms"))
+                    .font(p.tabular(p.meta()))
+                    .color(p.muted())
+                    .nowrap(),
+            );
+        }
     }
     col()
         .w_full()

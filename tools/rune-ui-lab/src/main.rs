@@ -8,42 +8,46 @@ mod gate;
 mod gpu;
 mod motion_oracle;
 mod tape;
-use rune_ui::DirectionTheme::{self, *};
+use rune_ui::DirectionTheme;
 use std::{
     path::PathBuf,
     process::{Command, ExitCode},
 };
 use tape::*;
 type Result<T = ()> = std::result::Result<T, String>;
-const HELP: &str = "rune-ui-lab gate|audit-gpu|loupe|filmstrip|perf|bench|gallery|fuzz [CASE|--all]
-  --app showcase|kaleidoscope|telemetry|folio|meridian|atelier|synth|ledger|loom|deck|all --theme ID|vanguard|all
+const HELP: &str = "rune-ui-lab gate|audit-gpu|loupe|filmstrip|perf|bench|gallery|specimen-palettes|shader-proof|fuzz [CASE|--all]
+  --app showcase|atelier|telemetry|all
+  --theme studio|editorial|specimen|drafting|computah|dither|all
   --appearance light|dark|both --scale 1|1.25|1.5|2 --size WxH [--jobs N]
   loupe --out DIR [--strict] [--key SELECTOR] [--zoom 4|8] [--pad PX]
   filmstrip --out FILE.png [--crop SELECTOR] [--frames N] [--fps N] [--diff]
   audit-gpu [--out DIR] [--jobs N]
   perf [--runs N] [--json FILE] [--budget-p99-ms MS] [--budget-cold-ms MS]
   bench [--scale 1.25|1.5] [--runs 3] [--budget 8.33] [--budget-cold-ms MS] [--json FILE] (release only)
-  gallery --out DIR [--app showcase|kaleidoscope|telemetry|folio|meridian|atelier|synth|ledger|loom|deck] [--scene NAME] [--contact-sheet] [--min-delta-e 1.5]
+  gallery --out DIR [--app showcase|atelier|telemetry] [--scene NAME] [--contact-sheet] [--min-delta-e 1.5]
+  specimen-palettes --out DIR [--scene NAME] [--scale N] [--size WxH] [--min-delta-e 1.5]
   fuzz [--seed N] [--steps N] [--trace Compose,Esc,Wait]
   shader-proof [--scale N]
 
-Omit CASE to run every tape. APP/CASE selects one. Default: showcase, app-native
-appearance, 1280x800 at 2x. Loupe is strict by default. Use --key seven-seg for
-telemetry uptime. Filmstrip writes native pixels and a timestamp CSV; --diff
-adds signed RGB below the strip (neutral 128). Perf budgets both warm CPU and
-GPU p99, failing on missing timing. Fuzz --trace replays showcase layer events.";
+Omit CASE to run every tape. APP/CASE selects one. Default: showcase in studio,
+app-native appearance, 1280x800 at 2x. Bench covers every app and direction.
+Gallery renders one app in all six directions, light and dark; --contact-sheet
+adds a 3x2 sheet of each. Specimen-palettes renders showcase in all 20 palettes,
+each on its own light or dark ground, and always writes a 5x4 sheet.
+Loupe is strict by default. Use --key seven-seg for telemetry uptime.
+Filmstrip writes native pixels and a timestamp CSV; --diff adds signed RGB
+below the strip (neutral 128). Perf budgets both warm CPU and GPU p99, failing
+on missing timing. Fuzz --trace replays showcase layer events.";
 struct Registration {
     id: &'static str,
-    theme: DirectionTheme,
     dark: bool,
     cases: &'static [Case],
     scenes: fn() -> Vec<&'static str>,
     run: fn(&Options, DirectionTheme) -> Result,
 }
-const fn register<S: Demo>(theme: DirectionTheme, dark: bool) -> Registration {
+const fn register<S: Demo>(dark: bool) -> Registration {
     Registration {
         id: S::ID,
-        theme,
         dark,
         cases: S::CASES,
         scenes: || S::spec().scenes.iter().map(|s| s.0).collect(),
@@ -51,18 +55,10 @@ const fn register<S: Demo>(theme: DirectionTheme, dark: bool) -> Registration {
     }
 }
 const APPS: &[Registration] = &[
-    register::<rune_ui_showcase::App>(BraunFunctionalism, false),
-    register::<kaleidoscope::Library>(Lens, true),
-    register::<telemetry::App>(EvangelionNerv, true),
-    register::<rune_ui_folio::Folio>(EditorialGrandeur, false),
-    register::<meridian::Meridian>(HardwareSpecimen, true),
-    register::<atelier::Atelier>(BraunFunctionalism, true),
-    register::<synth::Synth>(BraunFunctionalism, false),
-    register::<ledger::Ledger>(BraunFunctionalism, false),
-    register::<loom::Loom>(BraunFunctionalism, false),
-    register::<deck::Deck>(BraunFunctionalism, false),
+    register::<rune_ui_showcase::App>(false),
+    register::<atelier::Atelier>(true),
+    register::<telemetry::App>(true),
 ];
-const VANGUARD: &[DirectionTheme] = DirectionTheme::VANGUARD;
 fn main() -> ExitCode {
     match cli() {
         Ok(()) => ExitCode::SUCCESS,
@@ -130,6 +126,7 @@ fn cli() -> Result {
     let mut app = String::from("showcase");
     let bench = o.cmd == "bench";
     let gallery = o.cmd == "gallery";
+    let palettes = o.cmd == "specimen-palettes";
     if bench {
         if cfg!(debug_assertions) {
             return Err("bench requires --release".into());
@@ -222,7 +219,7 @@ fn cli() -> Result {
             "--out"
                 if matches!(
                     o.cmd.as_str(),
-                    "loupe" | "filmstrip" | "gallery" | "audit-gpu"
+                    "loupe" | "filmstrip" | "gallery" | "specimen-palettes" | "audit-gpu"
                 ) =>
             {
                 o.out = Some(v.into())
@@ -242,8 +239,8 @@ fn cli() -> Result {
                 o.budget = Some(budget)
             }
             "--budget-cold-ms" if o.cmd == "perf" || bench => o.budget_cold_ms = Some(positive()?),
-            "--scene" if gallery => o.scene = Some(v),
-            "--min-delta-e" if gallery => o.min_delta_e = positive()?,
+            "--scene" if gallery || palettes => o.scene = Some(v),
+            "--min-delta-e" if gallery || palettes => o.min_delta_e = positive()?,
             "--json" if o.cmd == "perf" || bench => json = Some(v),
             "--trace" if o.cmd == "fuzz" => o.trace = Some(v),
             "--steps" if o.cmd == "fuzz" => o.steps = n(100000)?,
@@ -253,6 +250,13 @@ fn cli() -> Result {
     }
     if o.cmd == "shader-proof" {
         return gpu::shader::proof(o.a.scale);
+    }
+    if palettes {
+        // Each palette owns its ground, so there is no appearance to choose.
+        if theme.is_some() || modes.is_some() || o.name.is_some() || app != "showcase" {
+            return Err(HELP.into());
+        }
+        return gpu::gallery::specimen_palettes(&o);
     }
     if gallery {
         if theme.is_some() || modes.is_some() || o.name.is_some() || app == "all" {
@@ -267,7 +271,7 @@ fn cli() -> Result {
                 "unknown {app} scene {scene}; choose from {scenes:?}"
             ));
         }
-        theme = Some("vanguard".into());
+        theme = Some("all".into());
         modes = Some(vec![false, true]);
         let out = o.out.as_ref().ok_or("gallery requires --out DIR")?;
         std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -278,21 +282,13 @@ fn cli() -> Result {
         vec![o.a.scale]
     };
     let mut cells = vec![];
-    for &Registration {
-        id,
-        theme: default,
-        dark,
-        ..
-    } in APPS
-    {
+    for &Registration { id, dark, .. } in APPS {
         if app != "all" && app != id {
             continue;
         }
         let themes = match theme.as_deref() {
-            None if bench => vec![FrutigerAero, Lens, Painterly, LiveDither],
-            None => vec![default],
-            Some("all") => DirectionTheme::ALL.to_vec(),
-            Some("vanguard") => VANGUARD.to_vec(),
+            None if !bench => vec![DirectionTheme::Studio],
+            None | Some("all") => DirectionTheme::ALL.to_vec(),
             Some(t) => {
                 vec![DirectionTheme::from_id(t).ok_or_else(|| format!("unknown theme {t}"))?]
             }
@@ -365,6 +361,7 @@ fn cli() -> Result {
                             .env("RUNE_THEME", t)
                             .env("RUNE_DARK", if d { "1" } else { "0" })
                             .env("RUNE_VIEW", "inbox")
+                            .env_remove("RUNE_SPECIMEN_PALETTE")
                             .env_remove("DISPLAY")
                             .env_remove("WAYLAND_DISPLAY")
                             .env_remove("WAYLAND_SOCKET")

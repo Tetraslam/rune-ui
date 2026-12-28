@@ -133,6 +133,6 @@ fn nav_items_dress_for_their_shell() {
 
 #[test]
 fn a_collapsed_island_takes_its_shadow_with_it() {
-    let reach = ISLAND_DROPS.iter().flatten().map(|(y, blur, _)| y + blur).fold(0.0, f32::max);
+    let reach = surface::SHEET_DARK.iter().chain(&surface::SHEET_LIGHT).map(|(y, blur, _)| y + blur).fold(0.0, f32::max);
     assert!(ISLAND_CLEAR >= reach, "{ISLAND_CLEAR} clears a {reach} pt fall");
 }

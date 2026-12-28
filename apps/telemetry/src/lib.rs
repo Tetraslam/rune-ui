@@ -35,7 +35,7 @@ pub struct App {
 }
 impl Default for App {
     fn default() -> Self {
-        let mut ws = WorkspaceState::from_env(DirectionTheme::EvangelionNerv, true);
+        let mut ws = WorkspaceState::from_env(DirectionTheme::Studio, true);
         ws.sidebar.open = false;
         Self {
             ws,
@@ -60,6 +60,7 @@ impl App {
     /// Pick the appearance before the first frame without changing process-wide environment.
     pub fn appearance(&mut self, theme: DirectionTheme, dark: bool) {
         self.ws.set_theme(theme);
+        self.ws.specimen_palette = self.ws.specimen_palette.for_dark(dark);
         self.ws.dark = Some(dark);
     }
 
@@ -185,14 +186,9 @@ fn action(p: Paint, button: Button, hint: &'static str, keys: &[&str]) -> El {
     target(button, "shortcut", |caps| caps.key(hint))
 }
 // Measure the fixed parent, not the trimmed viewport, so the remainder stays
-// constant on relayout. Recessed controls also reserve the bevel and inset.
-fn row_trim(cx: &Cx<App>, p: Paint, slot: &str, stride: f32, header: f32) -> f32 {
-    let well = if p.spec.bg_well.is_some() {
-        2. * rune_ui::surface::WELL_INSET + 4.
-    } else {
-        0.
-    };
-    cx.layout_with(slot, move |r| (r[3] - well - header).max(0.) % stride)
+// constant on relayout.
+fn row_trim(cx: &Cx<App>, slot: &str, stride: f32, header: f32) -> f32 {
+    cx.layout_with(slot, move |r| (r[3] - header).max(0.) % stride)
         .unwrap_or_default()
 }
 fn rule(p: Paint) -> El {
@@ -201,8 +197,18 @@ fn rule(p: Paint) -> El {
 fn space() -> El {
     el().grow(1.)
 }
-fn tag(p: Paint, t: impl Into<String>) -> El {
-    text(t.into()).font(p.label()).color(p.muted()).nowrap()
+fn tag(p: Paint, t: impl AsRef<str>) -> El {
+    text(p.format_label(t.as_ref()))
+        .font(p.label())
+        .color(p.muted())
+        .nowrap()
+}
+// Cached views outlive a direction change, so their version has to name the colours they were
+// drawn in. Specimen swaps whole palettes under one theme id.
+fn stock(p: Paint) -> [u32; 16] {
+    let bits = |c: rune::Color| [c.r, c.g, c.b, c.a].map(f32::to_bits);
+    let [a, b, c, d] = [p.spec.bg_panel, p.text(), p.muted(), p.accent()].map(bits);
+    std::array::from_fn(|i| [a, b, c, d][i / 4][i % 4])
 }
 fn view(s: &App, cx: &mut Cx<App>) -> El {
     cx.keyboard_focus_only();
@@ -215,11 +221,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
     )
     .on_pick(|s: &mut App, id| s.go(id))
     .build(p);
-    let (play, status) = if s.playing.is_some() {
-        ("Pause", "REPLAY · 1×")
-    } else {
-        ("Play", "REPLAY · PAUSED")
-    };
+    let play = if s.playing.is_some() { "Pause" } else { "Play" };
     let head = row()
         .w_full()
         .px(20.)
@@ -227,10 +229,9 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         .center_y()
         .gap(20.)
         .child(text("Relay").font(p.title()).color(p.text()))
-        .children((w > 960.).then(|| tag(p, "EDGE · IAD-03")))
+        .children((w > 960.).then(|| text("iad-03").font(p.mono()).color(p.muted()).nowrap()))
         .child(tabs.shrink().min_w(0.))
         .child(space())
-        .children((w > 980.).then(|| tag(p, status)))
         .child(
             Button::new(play)
                 .key("play")
@@ -311,7 +312,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
         items.push(if s.incident == Incident::Clear {
             PaletteItem::new("alarm", "Simulate replica lag", "Replay")
         } else {
-            PaletteItem::new("reset", "Restore healthy cluster", "Replay")
+            PaletteItem::new("reset", "Clear the incident", "Replay")
         });
         items.extend(s.ws.appearance_items());
         CommandPalette::new(

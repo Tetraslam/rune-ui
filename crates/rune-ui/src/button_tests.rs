@@ -374,3 +374,73 @@ fn tooltip_skips_blank_parts() {
     assert_eq!(tooltip(Some("Saves it"), "Save", Some(" ")), Some("Saves it".to_owned()));
     assert_eq!(tooltip(None, "", Some("⌘S")), Some("⌘S".to_owned()));
 }
+
+// ---------------------------------------------------------------------------------------------
+// The six directions.
+
+fn directions() -> impl Iterator<Item = Paint> {
+    crate::DirectionTheme::ALL
+        .into_iter()
+        .flat_map(|theme| [false, true].map(|dark| Paint::themed(theme, dark, Density::Standard, 1.25)))
+}
+
+fn part<'a>(el: &'a El, key: &str) -> Option<&'a El> {
+    el.children.iter().find(|c| c.key_ref() == Some(key))
+}
+
+#[test]
+fn labels_read_at_rest_hovered_and_pressed_in_every_direction() {
+    for p in directions() {
+        for tone in [ButtonTone::Primary, ButtonTone::Neutral, ButtonTone::Ghost, ButtonTone::GhostMuted] {
+            let m = tone.material(p);
+            for (state, (fill, ink)) in ["rest", "hover", "pressed"].into_iter().zip(m.seen(p.spec.bg_panel).into_iter().zip(m.inks())) {
+                let ratio = wcag(ink, fill);
+                assert!(ratio >= 4.5, "{:?} dark={} {tone:?} {state}: {ratio:.2}", p.theme, p.dark());
+            }
+        }
+    }
+}
+
+#[test]
+fn dither_draws_the_curtain_under_the_copy() {
+    for dark in [false, true] {
+        let p = Paint::themed(Dither, dark, Density::Standard, 2.0);
+        let button = Button::new("Extract").icon(p.k.glyph.check).build(p);
+        let at = |key: &str| button.children.iter().position(|c| c.key_ref() == Some(key));
+        assert_eq!((at("curtain"), at("halo")), (Some(0), Some(1)));
+        assert!(at("icon") > at("halo") && at("label") > at("halo"));
+        assert!(part(&Button::new("Off").disabled(true).build(p), "curtain").is_none(), "a disabled button does not answer");
+    }
+}
+
+#[test]
+fn computah_reverses_on_hover_and_rings_only_the_default_action() {
+    for dark in [false, true] {
+        let p = Paint::themed(Computah, dark, Density::Standard, 1.25);
+        let default = Button::new("OK").tone(ButtonTone::Primary).build(p);
+        assert_eq!(default.vis.fill, p.spec.bg_control);
+        assert_eq!(default.vis.radius, PUSH_RADIUS);
+        assert_eq!(default.vis.cold.hover_fill, Some(p.text()));
+        assert!(part(&default, "default-ring").is_some());
+        assert_eq!(part(&default, "label").and_then(|l| l.vis.cold.group_color), Some(p.spec.bg_panel));
+        assert!(part(&Button::new("Cancel").build(p), "default-ring").is_none());
+        let latched = Button::new("Grid").active(true).build(p);
+        assert_eq!(latched.vis.fill, p.spec.primary_fill);
+        assert!(part(&latched, "default-ring").is_none());
+    }
+}
+
+#[test]
+fn key_legends_on_a_primary_face_match_its_label() {
+    for p in directions() {
+        let button = Button::new("Send").label("Send reply").tone(ButtonTone::Primary).shortcut_caps(&["Ctrl", "Enter"]).build(p);
+        assert_eq!(button.label_ref(), Some("Send reply  Ctrl Enter"));
+        let ink = |el: Option<&El>| el.and_then(|e| e.text.as_ref()).map(|t| t.color);
+        let cap = part(&button, "shortcut").map(|chord| &chord.children[0]);
+        let Some(label) = ink(part(&button, "label")) else { panic!("{:?}: no label", p.theme) };
+        assert_eq!(ink(cap.map(|c| &c.children[0])), Some(label));
+        let face = rune_kit::over(button.vis.fill, p.spec.bg_panel);
+        let ground = cap.map_or(face, |c| rune_kit::over(c.vis.fill, face));
+        assert!(wcag(label, ground) >= 4.5, "{:?} dark={}", p.theme, p.dark());
+    }
+}

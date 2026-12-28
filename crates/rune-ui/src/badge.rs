@@ -84,13 +84,12 @@ impl Badge {
             .or_else(|| p.state(self.tone).map(|state| state.icon))
             .unwrap_or(if self.tone == Tone::Accent { p.spec.accent } else { p.spec.border_strong });
         let colors = TagColors { wash: fill, rim: (border, border), ink, signal, toned };
-        let on = ornament::tag_ink(p, colors);
-        let lead = self.icon.map(|glyph| icon(glyph, 11.5).color(on).a11y_hidden());
+        let lead = self.icon.map(|glyph| icon(glyph, 11.5).color(ink).a11y_hidden());
         let trail = self.on_remove.map(|remove| {
             p.corner(row().key("remove").size(16.0, 16.0).center(), p.m.radii.xs)
                 .hover_fill(p.k.c.hover)
                 .on_press(remove)
-                .child(icon(&icons::CLOSE, 10.0).color(on).a11y_hidden())
+                .child(icon(&icons::CLOSE, 10.0).color(ink).a11y_hidden())
         });
         ornament::tag(
             p,
@@ -147,39 +146,23 @@ impl AttachmentChip {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let mut chip = if p.theme == crate::DirectionTheme::TufteDataInk || crate::surface::KeyLook::of(p) == crate::surface::KeyLook::Written {
-            // Where the direction writes instead of drawing, a file is a line of the text: its
-            // name in the link ink, then its size, with a receipt's leaders between where
-            // the direction rules its figures off that way.
+        let mut chip = if p.spec.idiom.leaders {
+            // On a receipt a file is a line of the text: its name in the link ink, dotted
+            // leaders, then its size.
             let label = match &self.size_label {
                 Some(size) => format!("{} {size}", self.filename),
                 None => self.filename.clone(),
             };
             let mut line = row().key(self.key).h(24.0).gap(8.0).center_y().role("link").label(label);
             line = line.hover_group().child(text(self.filename).font(p.row_title()).color(p.spec.accent_ink).nowrap().group_color(p.text()));
-            if p.spec.idiom.leaders {
-                line = line.w_full().child(crate::ornament::leader(p, p.spec.border_strong));
-            }
+            line = line.w_full().child(ornament::leader(p, p.spec.border_strong));
             if let Some(sz) = self.size_label {
                 line = line.child(text(sz).font(p.tabular(p.meta())).color(p.muted()).nowrap());
             }
             line
         } else {
             let shell = row().key(self.key).h(26.0).pl(8.0).pr(8.0).gap(6.0).center_y();
-            let shell = if p.theme == crate::DirectionTheme::RetroWin95 {
-                crate::surface::bevel(shell.fill(p.spec.bg_panel), p, true)
-            } else if p.theme == crate::DirectionTheme::FrutigerAero {
-                crate::surface::crystal_rim(p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(1., p.spec.border_strong), p)
-            } else if p.spec.sketch {
-                shell.fill(p.spec.bg_control).children(crate::sketch::frame(p, p.spec.border_strong))
-            } else {
-                let rim = if p.theme == crate::DirectionTheme::SwissTypographic && !p.dark() {
-                    p.spec.border_strong
-                } else {
-                    p.spec.border
-                };
-                p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(p.spec.border_width.max(0.5), rim)
-            };
+            let shell = p.corner(shell, p.m.radii.sm).fill(p.spec.bg_control).border(p.spec.border_width.max(p.hair), p.spec.border);
             let mut chip = crate::interact::control(shell, p, p.k.c.hover, p.k.c.pressed)
                 .child(icon(&icons::PAPERCLIP, 12.5).color(p.muted()).a11y_hidden())
                 // A filename is content, not a label: it keeps the body face and its own case.
@@ -213,7 +196,7 @@ mod tests {
 
     #[test]
     fn badge_and_attachment_chip_build() {
-        for theme in [DirectionTheme::WarmPaper, DirectionTheme::FrutigerAero, DirectionTheme::GameBoyDmg] {
+        for theme in DirectionTheme::ALL {
             let p = Paint::themed(theme, false, Density::Standard, 2.0);
             let _ = Badge::new("Priority").tone(Tone::Warning).build(p);
             let _ = AttachmentChip::new("att-1", "report.pdf").size_label("1.4 MB").build(p);

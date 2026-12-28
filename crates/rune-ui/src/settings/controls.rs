@@ -22,7 +22,7 @@ pub(super) fn switch_slot(switch: El) -> El {
 fn switch_target_surrounds_each_direction_face() {
     use crate::{DirectionTheme, SettingsRow};
     use rune::{Cx, Env, Runtime};
-    for &theme in DirectionTheme::VANGUARD {
+    for theme in DirectionTheme::ALL {
         let mut rt = Runtime::new(
             (theme, false),
             |s, _: &mut Cx<(DirectionTheme, bool)>| {
@@ -48,9 +48,9 @@ fn switch_target_surrounds_each_direction_face() {
     }
 }
 
-/// The critically damped `0.26s` spring a disclosure folds open and shut on. One spring both
+/// The critically damped `0.16s` spring a disclosure folds open and shut on. One spring both
 /// ways, so reversing mid-fold keeps its velocity and never jolts.
-pub const DISCLOSURE_SPRING: Spring = Spring::new(0.26, 0.0);
+pub const DISCLOSURE_SPRING: Spring = Spring::new(0.16, 0.0);
 /// Depth of the moving bottom-edge feather while a disclosure folds open or shut.
 pub const DISCLOSURE_FEATHER: f32 = 12.0;
 /// Closing rows stay opaque until this share of their exit is left, then fade: by then the
@@ -148,7 +148,11 @@ impl<S: 'static> SettingsSelect<S> {
                 }
             });
         }
-        select.build(p.k, layer)
+        if open_now {
+            select.build(&crate::popover::popup_kit(p, false), layer)
+        } else {
+            select.build(p.k, layer)
+        }
     }
 }
 
@@ -232,11 +236,7 @@ impl SettingsDisclosure {
         };
         // One caret that turns a quarter on the fold's own spring, rather than two glyphs that
         // swap: the turn is part of the same motion as the fold.
-        let spring = if p.spec.motion == crate::theme::MotionProfile::Studio {
-            DISCLOSURE_SPRING
-        } else {
-            p.spec.motion.disclosure_springs().enter
-        };
+        let spring = DISCLOSURE_SPRING;
         let turn: Anim = if p.reduced_motion { Anim::INSTANT } else { spring.into() };
         let chevron = icon(p.k.glyph.caret_right, 14.0)
             .key("chevron")

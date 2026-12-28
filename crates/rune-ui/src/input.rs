@@ -14,7 +14,7 @@ use crate::theme::Paint;
 type SubmitCb<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
 pub(crate) fn leading_icon(p: Paint, glyph: &'static Icon, ink: Color) -> Option<El> {
-    (p.theme != crate::DirectionTheme::RawText).then(|| icon(glyph, 14.).color(ink).a11y_hidden())
+    (p.theme != crate::DirectionTheme::Computah).then(|| icon(glyph, 14.).color(ink).a11y_hidden())
 }
 
 /// A single-line themed text input with optional label, leading icon, placeholder, and inline

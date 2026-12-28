@@ -2,10 +2,10 @@
 //! geometry and paint each style gives the shell, its sidebar controls, its navigation and a
 //! modal's content-inset scrim.
 
-use rune::{Color, El, Shadow, col, el};
+use rune::{Color, El, col, el};
 
 use super::sidebar::{EDGE, SIDEBAR_MIN, SidebarState};
-use crate::surface::{self, RIM};
+use crate::surface;
 use crate::theme::{PANEL_INSET, PANEL_RADIUS, Paint};
 
 /// How the settings window frames its sidebar and its content.
@@ -18,7 +18,7 @@ pub enum ShellStyle {
     /// Recessed sidebar beside a floating rounded content panel.
     #[default]
     FloatingPanel,
-    /// Full-bleed content beside a flush sidebar separated by a crisp 0.5pt hairline.
+    /// Full-bleed content beside a flush sidebar separated by one crisp device-pixel hairline.
     FlushHairline,
     /// Full-bleed content beside a sculpted floating rounded sidebar island.
     FloatingSidebar,
@@ -35,13 +35,11 @@ const ISLAND_GAP: f32 = 4.0;
 const _: () = assert!(ISLAND_GAP <= PANEL_INSET);
 /// The flush sidebar's content inset from its hairline.
 const FLUSH_END: f32 = 10.0;
-/// The island's drops as `(y, blur, black alpha)` in (dark, light), farthest first.
-const ISLAND_DROPS: [[(f32, f32, f32); 2]; 2] = [[(8.0, 24.0, 0.40), (1.0, 3.0, 0.30)], [(6.0, 20.0, 0.07), (1.0, 3.0, 0.05)]];
 /// The macOS traffic lights start 19 points in and 25 points down; the island frames them with
 /// its own padding to spare on both axes.
 const _: () = assert!(ISLAND_INSET + ISLAND_PAD < 19.0 && ISLAND_INSET + ISLAND_PAD < 25.0, "the island frames the lights");
 /// How far past the window's left edge a collapsed island travels, so its shadow leaves too.
-pub(crate) const ISLAND_CLEAR: f32 = ISLAND_DROPS[0][0].0 + ISLAND_DROPS[0][0].1;
+pub(crate) const ISLAND_CLEAR: f32 = surface::SHEET_DARK[1].0 + surface::SHEET_DARK[1].1;
 
 /// How navigation items dress in a style.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -154,11 +152,6 @@ impl ShellStyle {
         if self == Self::FloatingSidebar { ISLAND_GAP } else { 0.0 }
     }
 
-    /// A tile's inset from the sidebar's edge: one gutter from an island or a flush seam.
-    pub(crate) fn tile_pl(self) -> f32 {
-        PANEL_INSET
-    }
-
     /// Where the pane header starts in the window with the sidebar collapsed.
     pub(crate) fn collapsed_header_left(self) -> f32 {
         match self {
@@ -211,21 +204,9 @@ impl ShellStyle {
 /// The sculpted island under a floating sidebar (or the compact top bar).
 pub(crate) fn island(p: Paint, key: &str) -> El {
     let style = ShellStyle::FloatingSidebar;
-    let ground = style.ground(p);
-    let r = if p.m.radii.xl == 0.0 { 0.0 } else { p.m.radii.xl.min(ISLAND_RADIUS) };
-    let glass = matches!(p.theme, crate::DirectionTheme::Lens | crate::DirectionTheme::FrutigerAero);
-    let fill = style.sidebar_ground(p);
-    let fill = if glass { fill.alpha(if p.dark() { 0.82 } else { 0.74 }) } else { fill };
-    let mut shape = surface::apply_fill(col().key(key.to_owned()), p, surface::SurfaceLevel::Panel, r, fill);
-    if glass { shape = shape.backdrop_blur(18.); }
-    let drops = if p.dark() { ISLAND_DROPS[0] } else { ISLAND_DROPS[1] };
-    for (y, blur, alpha) in drops {
-        let color = rune::theme::for_blend(p.spec.shadow_color.alpha(alpha), ground);
-        shape = shape.box_shadow(Shadow { y, blur, color, ..Shadow::default() });
-    }
-    let m = p.spec.material;
-    let print = if p.theme == crate::DirectionTheme::Painterly { m.ground.scaled(0.7) } else { m.sidebar };
-    crate::material::printed(shape, print, p.hair, r)
+    let r = p.round(ISLAND_RADIUS);
+    let shape = surface::apply_fill(col().key(key.to_owned()), p, surface::SurfaceLevel::Panel, r, style.sidebar_ground(p));
+    crate::material::printed(shape, p.spec.material.sidebar, p.hair, r)
 }
 
 /// The island's shape, filling its sidebar slot less its inset at the top, left and bottom.
@@ -243,15 +224,13 @@ pub(crate) fn island_frame(p: Paint) -> El {
 
 /// The flush sidebar's one crisp full-height hairline along its end edge, `width` in.
 pub(crate) fn hairline(p: Paint, width: f32) -> El {
-    let hair = p.hair.max(RIM);
     let style = ShellStyle::FlushHairline;
-    el().key("sidebar-seam").absolute(width - hair, 0.0).w(hair).h_full().fill(style.seam(p)).a11y_hidden()
+    el().key("sidebar-seam").absolute(width - p.hair, 0.0).w(p.hair).h_full().fill(style.seam(p)).a11y_hidden()
 }
 
-/// The compact top bar's foot line in the flush style, `hair` tall along its bottom.
+/// The compact top bar's foot line in the flush style, along its bottom.
 pub(crate) fn bar_rule(p: Paint) -> El {
-    let hair = p.hair.max(RIM);
-    el().key("topbar-seam").w_full().h(hair).fill(ShellStyle::FlushHairline.seam(p)).a11y_hidden()
+    el().key("topbar-seam").w_full().h(p.hair).fill(ShellStyle::FlushHairline.seam(p)).a11y_hidden()
 }
 
 #[cfg(test)]

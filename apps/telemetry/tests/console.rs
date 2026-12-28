@@ -137,8 +137,6 @@ fn pinned_tail_releases_and_rejoins() {
 fn tracks_stay_aligned_through_collapse() {
     let mut rt = mount("waterfall");
     let ruler = rt.presented("ruler").unwrap().0;
-    let path = rt.presented("critical-path").unwrap().0;
-    assert!((path[0] - ruler[0]).abs() < 1. && (path[2] - ruler[2]).abs() < 1.);
     for i in 0..22 {
         let rect = rt.presented(&format!("track-{i}")).unwrap().0;
         assert!((rect[0] - ruler[0]).abs() < 1., "{rect:?} {ruler:?}");
@@ -176,7 +174,7 @@ fn scenes_and_navigation() {
 
 #[test]
 fn resting_fleet_shows_the_entire_replicator_row() {
-    for &theme in rune_ui::DirectionTheme::VANGUARD {
+    for &theme in &rune_ui::DirectionTheme::ALL {
         for dark in [false, true] {
             let mut rt = telemetry::app().headless_runtime((1280., 800.), Env::new(dark, 2.));
             rt.state.appearance(theme, dark);
@@ -200,19 +198,8 @@ fn resting_fleet_shows_the_entire_replicator_row() {
 
 #[test]
 fn scene_matrix_has_live_content() {
-    use rune_ui::DirectionTheme::*;
     let spec = spec();
-    for theme in [
-        EvangelionNerv,
-        HardwareSpecimen,
-        BraunFunctionalism,
-        LiveDither,
-        SwissTypographic,
-        Lens,
-        IlluminatedManuscript,
-        Blueprint,
-        RetroWin95,
-    ] {
+    for theme in rune_ui::DirectionTheme::ALL {
         for dark in [false, true] {
             for (id, scene) in spec.scenes {
                 let mut s = (spec.init)();
@@ -271,7 +258,7 @@ fn slash_filters_live_and_historical_events() {
 }
 
 #[test]
-fn decision_contrast_across_vanguard() {
+fn decision_contrast_across_directions() {
     let spec = spec();
     let scene = spec
         .scenes
@@ -280,7 +267,7 @@ fn decision_contrast_across_vanguard() {
         .unwrap()
         .1;
     let mut failed = Vec::new();
-    for &theme in rune_ui::DirectionTheme::VANGUARD {
+    for &theme in &rune_ui::DirectionTheme::ALL {
         for dark in [true, false] {
             let mut s = (spec.init)();
             s.appearance(theme, dark);

@@ -76,10 +76,14 @@ const SIDEBAR_TOP: f32 = 12.0;
 /// The direction this window is drawn in, and the way to change it. It is the one thing about
 /// this app that is always true, so it takes the place an account switcher would.
 fn switcher(s: &App, p: Paint) -> El {
-    let appearance = if p.dark() { "Dark" } else { "Light" };
+    let appearance = match (s.theme, p.dark()) {
+        (rune_ui::DirectionTheme::Specimen, _) => s.specimen_palette.for_dark(p.dark()).label(),
+        (_, true) => "Dark",
+        (_, false) => "Light",
+    };
     p.corner(row().key("direction-switcher").w_full().h(44.0).px(p.m.sidebar_px).gap(10.0).center_y(), p.m.radii.md)
         .role("button")
-        .label(format!("{} {} · {appearance}, change direction", s.theme.label(), s.theme.category().short()))
+        .label(format!("{} · {appearance}, change direction", s.theme.label()))
         .focusable(true)
         .focus_ring(2.0, 0.0, p.k.c.border_focus)
         .hover(p.k.c.hover)
@@ -94,7 +98,7 @@ fn switcher(s: &App, p: Paint) -> El {
                 .min_w(0.0)
                 .child(text(s.theme.label()).key("direction-name").font(p.strong()).color(p.text()).truncate())
                 .child(
-                    text(format!("{} · {appearance}", s.theme.category().short()))
+                    text(appearance)
                         .key("direction-meta")
                         .font(p.meta())
                         .color(p.faint())
