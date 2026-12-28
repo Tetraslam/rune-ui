@@ -6,6 +6,17 @@ use rune::{El, Key, KeyEvent, row, text};
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::Paint;
 
+/// Cycle a host's visible view tabs. Mount only outside dialogs and forms.
+/// Returns `None` for modified or editor-owned Tab, and for an absent current tab.
+pub fn cycle_tab<T: Copy + Eq>(ev: &KeyEvent, typing: bool, tabs: &[T], current: T) -> Option<T> {
+    if typing || ev.key != Key::Tab || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
+        return None;
+    }
+    let at = tabs.iter().position(|&tab| tab == current)?;
+    let delta = if ev.mods.shift { tabs.len() - 1 } else { 1 };
+    Some(tabs[(at + delta) % tabs.len()])
+}
+
 /// State machine for a two-key prefix chord (e.g. pressing `g` arms Go-To navigation).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ChordState {
@@ -193,6 +204,7 @@ mod tests {
     fn list_key_respects_typing_guard() {
         assert_eq!(dispatch_list_key(&ev(Key::Text("j".into())), true), None);
         assert_eq!(dispatch_list_key(&ev(Key::Text("j".into())), false), Some(ListKeyAction::Move(1)));
+        assert_eq!(dispatch_list_key(&ev(Key::Text("g".into())), false), None);
         assert_eq!(dispatch_list_key(&ev(Key::Enter), false), Some(ListKeyAction::Open));
     }
 }

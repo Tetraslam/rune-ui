@@ -683,3 +683,161 @@ fn workspace_shortcuts_preserve_view_commands_and_modal_ownership() {
     assert!(rt.state.layers.hit("dialog").is_none());
     assert!(rt.state.dialog.is_none());
 }
+
+#[test]
+fn keyboard_tab_cycles_inbox_without_visiting_chrome() {
+    use rune::{Key, KeyEvent, Mods};
+    let mut rt = live();
+    for (shift, split) in [(false, Split::Notices), (false, Split::Everything), (false, Split::People), (true, Split::Everything)] {
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods { shift, ..Mods::NONE } });
+        rt.frame(0.01);
+        assert_eq!(rt.state.split, split);
+        assert_eq!(rt.presented_focus_key(), Some(format!("tab-{}", split.key()).as_str()));
+    }
+    press(&mut rt, Key::Text("c".into()));
+    press(&mut rt, Key::Tab);
+    assert_eq!(rt.state.split, Split::Everything);
+    assert_eq!(rt.presented_focus_key(), Some("compose-subject-input"));
+}
+
+#[test]
+fn keyboard_mail_escape_returns_to_thread_and_keeps_reply() {
+    use rune::Key;
+    let mut rt = live();
+    for trigger in ["r", "/"] {
+        press(&mut rt, Key::Text(trigger.into()));
+        press(&mut rt, Key::Text("j".into()));
+        if trigger == "r" { assert_eq!(rt.state.composer.body.text, "j"); }
+        else { assert_eq!(rt.state.search.query(), "j"); }
+        press(&mut rt, Key::Escape);
+        assert!(!rt.state.is_typing());
+        assert!(!rt.state.composer.body.focused && !rt.state.search.edit.focused);
+        let row = format!("row-{}", rt.state.open_thread().unwrap().id);
+        assert_eq!(rt.presented_focus_key(), Some(row.as_str()));
+        let before = rt.state.list.selected;
+        press(&mut rt, Key::Text("j".into()));
+        assert_eq!(rt.state.list.selected, before + 1);
+        assert_eq!(rt.state.composer.body.text, "j");
+    }
+}
+
+#[test]
+fn keyboard_settings_walk_search_and_toggle() {
+    use rune::Key;
+    let mut rt = live();
+    rt.update(|s, _| { s.set_theme(DirectionTheme::Studio); s.dark = Some(false); s.go(View::Settings); });
+    rt.frame(1.);
+    let ch = |t: &str| Key::Text(t.into());
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("change-direction"));
+    press(&mut rt, ch("j"));
+    assert_eq!(rt.presented_focus_key(), Some("appearance-seg-0"));
+    press(&mut rt, Key::Right);
+    assert_eq!(rt.state.dark, Some(true));
+    press(&mut rt, Key::Down);
+    let density = rt.state.density;
+    press(&mut rt, ch("l"));
+    assert_ne!(rt.state.density, density);
+    press(&mut rt, Key::Down);
+    let shell = rt.state.shell;
+    press(&mut rt, Key::Left);
+    assert_ne!(rt.state.shell, shell);
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("switch"));
+    press(&mut rt, ch(" "));
+    assert!(!rt.state.settings.snippets);
+    press(&mut rt, ch("/"));
+    rt.paste("quiet");
+    rt.frame(0.01);
+    assert_eq!(rt.state.settings.nav.search.query().text, "quiet");
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("switch"));
+    press(&mut rt, Key::Enter);
+    assert!(rt.state.settings.quiet_hours);
+    press(&mut rt, ch("/"));
+    press(&mut rt, ch("k"));
+    assert_eq!(rt.state.settings.nav.search.query().text, "k");
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.settings.nav.search.is_active());
+    press(&mut rt, ch("k"));
+    press(&mut rt, ch(" "));
+    assert!(!rt.state.settings.notify_runs);
+}
+
+#[test]
+fn keyboard_settings_picker_recorders_and_account() {
+    use rune::Key;
+    for theme in DirectionTheme::ALL {
+        let mut rt = live();
+        rt.update(|s, _| { s.set_theme(theme); s.go(View::Settings); });
+        rt.frame(1.);
+        let jump = |rt: &mut Runtime<App>, query: &str| {
+            press(rt, Key::Text("/".into()));
+            rt.paste(query);
+            rt.frame(0.01);
+            press(rt, Key::Enter);
+        };
+        if theme == DirectionTheme::Specimen {
+            press(&mut rt, Key::Down);
+            press(&mut rt, Key::Down);
+            assert_eq!(rt.presented_focus_key(), Some("change-palette"));
+            let old = rt.state.specimen_palette;
+            press(&mut rt, Key::Right);
+            assert_ne!(rt.state.specimen_palette, old);
+        }
+        jump(&mut rt, "mark a thread read");
+        assert_eq!(rt.presented_focus_key(), Some("mark-read-trigger"), "{theme:?}");
+        press(&mut rt, Key::Enter);
+        assert!(rt.state.settings.mark_read_picker.is_open());
+        press(&mut rt, Key::Down);
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.settings.mark_read, 1);
+        jump(&mut rt, "all shortcuts");
+        assert_eq!(rt.presented_focus_key(), Some("all-shortcuts"));
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.dialog, Some(Dialog::Shortcuts), "{theme:?}");
+        press(&mut rt, Key::Escape);
+        rt.frame(1.);
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.presented_focus_key(), Some("rec-palette"));
+        press(&mut rt, Key::Enter);
+        assert!(rt.state.settings.palette_key.is_recording());
+        rt.physical_input(rune::PhysicalInput::Key {
+            key: rune::PhysicalKeyCode::Escape, mods: rune::Mods::NONE, pressed: true,
+            repeat: false, text: None, consumed_mods: rune::Mods::NONE,
+        });
+        rt.frame(0.01);
+        assert!(!rt.state.settings.palette_key.is_recording());
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.presented_focus_key(), Some("rec-compose"));
+        press(&mut rt, Key::Down);
+        assert_eq!(rt.presented_focus_key(), Some("reveal"));
+        press(&mut rt, Key::Text(" ".into()));
+        assert!(rt.state.token_shown);
+        press(&mut rt, Key::Down);
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.dialog, Some(Dialog::SignOut));
+    }
+}
+
+#[test]
+fn hover_cursors_distinguish_search_text_and_controls() {
+    use rune::Cursor;
+    let mut rt = live();
+    let hover = |rt: &mut Runtime<App>, key, expected| {
+        rt.settle_all();
+        rt.frame(0.01);
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(rt.cursor(), expected, "{key}");
+    };
+    hover(&mut rt, "nav-settings", Cursor::Pointer);
+    press(&mut rt, rune::Key::Text("/".into()));
+    rt.paste("j");
+    rt.frame(0.01);
+    hover(&mut rt, "search-input", Cursor::Text);
+    hover(&mut rt, "search-clear", Cursor::Pointer);
+    press(&mut rt, rune::Key::Escape);
+    press(&mut rt, rune::Key::Text(",".into()));
+    hover(&mut rt, "switch", Cursor::Pointer);
+}

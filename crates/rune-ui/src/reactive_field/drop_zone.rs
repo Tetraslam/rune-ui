@@ -226,6 +226,7 @@ fn activate<S: 'static>(button: El, action: impl Fn(&mut S, &mut Tx) + 'static) 
     let action = std::rc::Rc::new(action);
     let keys = action.clone();
     button
+        .cursor(rune::Cursor::Pointer)
         .on_press(move |s: &mut S, tx: &mut Tx| action(s, tx))
         .on_key(move |s: &mut S, ev, tx| {
             if ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
@@ -270,7 +271,15 @@ impl<'a, S: 'static> ReactiveDropZone<'a, S> {
         Self::new(key, (lens.get)(host), lens.get_mut)
     }
     /// Host-owned file review between the stable target and its submit action.
-    pub fn rows(mut self, rows: El) -> Self {
+    pub fn rows(mut self, mut rows: El) -> Self {
+        // Review rows belong to the host. Only their actions (e.g. Remove) are buttons.
+        fn actions(node: &mut El) {
+            if node.handlers.on_press.is_some() {
+                *node = std::mem::replace(node, rune::el()).cursor(rune::Cursor::Pointer);
+            }
+            node.children.iter_mut().for_each(actions);
+        }
+        actions(&mut rows);
         self.rows = Some(rows);
         self
     }

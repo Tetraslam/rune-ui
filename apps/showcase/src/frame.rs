@@ -8,7 +8,7 @@ use rune_ui::{
 };
 
 use crate::data::Mailbox;
-use crate::state::{App, PRIMARY, View};
+use crate::state::{App, PRIMARY, RunFilter, Split, View};
 use crate::{commands, overlays, views};
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -21,12 +21,13 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         View::Settings => views::settings::view(s, p, &mut layer),
     };
     let settings = s.view == View::Settings;
+    if settings && s.dialog.is_none() && !s.palette.is_open() { cx.press_on_return(); }
     // A caption bar names the window, as an operating system's does.
     let title = if settings { s.view.title().to_owned() } else { format!("{} \u{2013} Tidewater", s.view.title()) };
     let shell = AppShell::new(title, body).fill_body(!settings).style(s.shell).sidebar_toggle(false).sidebar_top(SIDEBAR_TOP);
     // Settings is a page with a title. The working views lead with their own toolbar, and keep
     // a header only where the direction's header is a structure of its own.
-    let shell = if settings { shell.header(true) } else { shell.header_idiomatic() };
+    let shell = if settings { shell.header(true).action(views::settings::search(s, p, &mut layer)) } else { shell.header_idiomatic() };
     let line = status(s);
     // A window with nothing to count has no status line at all.
     let shell = if line.is_empty() { shell } else { shell.status(line) };
@@ -44,6 +45,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .collect();
         rune_ui::ChordBar::new(prefix.key, hints).mount(p, &mut layer);
     }
+    if !settings && s.dialog.is_none() && !s.palette.is_open() {
+        layer.push(el().key("view-keys").absolute(0., 0.).key_layer(view_key));
+    }
     overlays::mount(s, p, &mut layer);
     if s.palette.is_open() {
         CommandPalette::new(&s.palette, commands::items(s), |s: &mut App| &mut s.palette, commands::run)
@@ -56,6 +60,35 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .on_action(|s: &mut App, _id, action, tx: &mut Tx| s.toast_action(action, tx))
         .mount(p, cx, &mut layer);
     rune_kit::root(window, layer)
+}
+
+fn view_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    use rune_ui::keyboard::cycle_tab;
+    if s.dialog.is_some() || s.palette.is_open() || !s.layers.entries().is_empty() {
+        return false;
+    }
+    if s.mailbox().is_some() && ev.key == rune::Key::Escape && views::mail::exit_editor(s, tx) {
+        return true;
+    }
+    let typing = tx.text_focused() || s.is_typing();
+    let key = match s.view {
+        View::Mail(Mailbox::Inbox) if s.list.picked.is_empty() => {
+            let Some(next) = cycle_tab(ev, typing, &Split::ALL, s.split) else { return false };
+            s.split = next;
+            s.list = rune_ui::ListState::new();
+            next.key()
+        }
+        View::Runs => {
+            let Some(next) = cycle_tab(ev, typing, &RunFilter::ALL, s.run_filter) else { return false };
+            s.run_filter = next;
+            if let Some(&first) = s.visible_runs().first() { s.select_run(first); }
+            next.key()
+        }
+        _ => return false,
+    };
+    s.commands.cancel();
+    tx.focus(format!("tab-{key}"), true);
+    true
 }
 
 /// What the open view holds, for windows that have a status line.

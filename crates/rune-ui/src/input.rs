@@ -78,6 +78,7 @@ impl<S: 'static> TextField<S> {
         let on_submit = self.on_submit.clone();
         let mut input = crate::surface::caret(text_input(&self.value, p.row_title()), p, p.row_title())
             .key(format!("{}-input", self.key))
+            .cursor(rune::Cursor::Text)
             .single_line()
             .caret_blink(false)
             .min_h(28.0)
@@ -237,6 +238,7 @@ impl<S: 'static> Composer<S> {
 
         let editor = crate::surface::caret(text_input(&self.state.body, p.reading()), p, p.reading())
             .key(input_key.clone())
+            .cursor(rune::Cursor::Text)
             .label(self.placeholder.clone())
             .wrap()
             .rich_style(rich_style(p))
